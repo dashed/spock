@@ -195,7 +195,7 @@ pub(crate) fn lower(program: &Program) -> Result<Lowered<'_>, Error> {
             live.properties.push(Liveness { name, locals, parts: liveness });
         }
     }
-    if !live.properties.is_empty() {
+    if !live.properties.is_empty() || branch.uses_fair_paths() {
         for fairness in &program.model.fairness {
             let fair = fair(&mut lowered, fairness, &mut live.fns);
             live.fairness.push(fair);

@@ -37,7 +37,7 @@ use crate::{
     hash, live, past,
     properties::{self, Live, Lowered},
     report::{
-        Coverage, ENGINE_FAILED, Ending, Options, Outcome, Report, State, Value, decode,
+        Coverage, ENGINE_FAILED, Ending, Options, Outcome, Report, State, Value, Witness, decode,
         decode_fields, decode_overflowing, decode_state,
     },
     rt::{Error, Heap},
@@ -421,6 +421,7 @@ fn checked(
                     depth: 0,
                     elapsed: started.elapsed(),
                     outcome: temporal_error(err),
+                    witnesses: Vec::new(),
                     unchecked: program.model.properties.iter().map(|p| p.name.clone()).collect(),
                 };
                 return (report, None);
@@ -445,6 +446,7 @@ fn checked(
             depth: 0,
             elapsed: started.elapsed(),
             outcome: failed(&*panic),
+            witnesses: Vec::new(),
             unchecked: Vec::new(),
         };
         (report, None)
@@ -474,6 +476,7 @@ pub(crate) fn seed(program: &Program, options: &Options, backend: Backend) -> Se
             depth: 0,
             elapsed: started.elapsed(),
             outcome: failed(&*panic),
+            witnesses: Vec::new(),
             unchecked: Vec::new(),
         })
     })
@@ -488,6 +491,7 @@ fn seed_here(program: &Program, options: &Options, backend: Backend) -> Seed {
             depth: 0,
             elapsed: started.elapsed(),
             outcome: temporal_error(err),
+            witnesses: Vec::new(),
             unchecked: program.model.properties.iter().map(|p| p.name.clone()).collect(),
         })
     };
@@ -528,6 +532,7 @@ fn seed_here(program: &Program, options: &Options, backend: Backend) -> Seed {
         depth,
         outcome,
         elapsed: started.elapsed(),
+        witnesses: Vec::new(),
         unchecked: unchecked.clone(),
     };
     let compiled = match compile(program, initial, &[], &mut heap, backend) {
@@ -650,6 +655,7 @@ fn run(
         depth,
         outcome,
         elapsed: started.elapsed(),
+        witnesses: Vec::new(),
         unchecked: Vec::new(),
     };
     if past.plan.is_some()
@@ -698,8 +704,10 @@ fn run(
     if !branch.formulas.is_empty() {
         let why = if !program.model.symmetry.is_empty() {
             Some("symmetry")
-        } else if !program.model.fairness.is_empty() {
-            Some("model fairness")
+        } else if !program.model.fairness.is_empty() && branch.uses_ordinary_paths() {
+            Some(
+                "model fairness on ordinary path operators (use possibly_fair for fair reachability)",
+            )
         } else if !program.model.constraints.is_empty()
             || !program.model.step_constraints.is_empty()
         {
@@ -757,6 +765,7 @@ fn run(
         };
         // The workers wait at the start of a task whenever this thread runs, so if it panics
         // they are released, and the check reports the bug.
+        let mut witnesses = Vec::new();
         let mut coverage = None;
         let levels = std::panic::catch_unwind(AssertUnwindSafe(|| {
             let (mut outcome, depth) = match search.initial() {
@@ -780,7 +789,7 @@ fn run(
                     return (outcome, depth, true, unchecked);
                 }
                 if shared.record {
-                    let (outcome, unchecked) = search.temporal(live, branch, past);
+                    let (outcome, unchecked) = search.temporal(live, branch, past, &mut witnesses);
                     return (outcome, depth, true, unchecked);
                 }
             }
@@ -793,6 +802,7 @@ fn run(
                 let coverage = coverage.filter(|_| outcome == Outcome::Ok || search.budget_spent);
                 let mut report = report(search.distinct, search.generated, depth, outcome);
                 report.unchecked = unchecked;
+                report.witnesses = witnesses;
                 (report, live, coverage)
             }
             Err(panic) => {
@@ -1078,6 +1088,7 @@ impl Search<'_, '_> {
         live: &Live,
         branch: &branch::Properties<'_>,
         past: &past::Properties,
+        witnesses: &mut Vec<Witness>,
     ) -> (Outcome, Vec<String>) {
         let ids: Arc<[StateId]> = self.frontiers.iter().flat_map(|f| f.iter().copied()).collect();
         if ids.is_empty() {
@@ -1110,7 +1121,8 @@ impl Search<'_, '_> {
             }
         }
         if !branch.formulas.is_empty() {
-            let (outcome, mut unchecked) = self.branching(branch, &ids, graph.clone(), &initial);
+            let (outcome, mut unchecked) =
+                self.branching(branch, &live.fairness, &ids, graph.clone(), &initial, witnesses);
             if outcome != Outcome::Ok {
                 unchecked.extend(past.names.iter().cloned());
                 return (outcome, unchecked);
@@ -1153,6 +1165,26 @@ impl Search<'_, '_> {
         Ok(graph)
     }
 
+    /// Instantiate binder domains for a linear property or for the model's fair continuations.
+    fn temporal_plan<T>(
+        &mut self,
+        first: StateId,
+        make: impl FnOnce(&mut live::Env<'_, '_, '_>) -> Result<T, Error>,
+    ) -> Result<T, Error> {
+        let shared = self.shared;
+        let vars = shared.compiled.vars;
+        // SAFETY: first is from the initial frontier of this set, and the workers wait.
+        let any = &as_words(unsafe { shared.seen.get(first) })[..vars];
+        let mut env = live::Env {
+            params: &shared.compiled.params,
+            store: shared.store,
+            heap: &mut self.heap,
+            vm: &mut self.walk,
+            any,
+        };
+        make(&mut env)
+    }
+
     /// Plans LTL here, has the workers evaluate its predicates, then searches the product.
     fn liveness(
         &mut self,
@@ -1162,17 +1194,7 @@ impl Search<'_, '_> {
         initial: &[u32],
     ) -> Outcome {
         let shared = self.shared;
-        let vars = shared.compiled.vars;
-        // SAFETY: every id here came from this set, and the workers wait.
-        let any = as_words(unsafe { shared.seen.get(ids[0]) })[..vars].to_vec();
-        let mut env = live::Env {
-            params: &shared.compiled.params,
-            store: shared.store,
-            heap: &mut self.heap,
-            vm: &mut self.walk,
-            any: &any,
-        };
-        let plan = match live::plan(live, &mut env) {
+        let plan = match self.temporal_plan(ids[0], |env| live::plan(live, env)) {
             Ok(plan) => plan,
             Err(err) => return temporal_error(err),
         };
@@ -1264,26 +1286,44 @@ impl Search<'_, '_> {
     fn branching(
         &mut self,
         branch: &branch::Properties<'_>,
+        fairness: &[properties::Fair],
         ids: &Arc<[StateId]>,
         graph: Arc<live::Graph>,
         initial: &[u32],
+        witnesses: &mut Vec<Witness>,
     ) -> (Outcome, Vec<String>) {
+        let remaining =
+            |k: usize| branch.formulas[k..].iter().map(|(name, _)| (*name).to_owned()).collect();
+        let mut check = branch::Check::new(&graph);
+        if !fairness.is_empty() {
+            let seeds = self.fair_cycle_seeds(fairness, ids, graph.clone(), initial);
+            match seeds {
+                Ok(seeds) => check = check.with_fair_cycles(&seeds),
+                Err(err) => return (temporal_error(err), remaining(0)),
+            }
+        }
         let plan = live::state_plan(&branch.predicates);
-        let eval = Arc::new(live::Eval::new(&plan, graph));
+        let eval = Arc::new(live::Eval::new(&plan, graph.clone()));
         if let Some(err) =
             run_live(self.shared, self.crew.as_mut(), &eval, ids, live::Job::formulas(&plan))
         {
-            let unchecked = branch.formulas.iter().map(|(name, _)| (*name).to_owned()).collect();
-            return (temporal_error(err), unchecked);
+            return (temporal_error(err), remaining(0));
         }
         let values = eval.values();
-        let check = branch::Check::new(&eval.graph);
         for (k, (name, formula)) in branch.formulas.iter().enumerate() {
-            let Some(failure) =
-                check.failure(formula, initial, |f, s| values.state(branch.indices[&f], s))
-            else {
-                continue;
-            };
+            let failure =
+                match check.decide(formula, initial, |f, s| values.state(branch.indices[&f], s)) {
+                    branch::Decision::Holds => continue,
+                    branch::Decision::Witness { kind, states } => {
+                        let trace = match self.witness_trace(ids, &states) {
+                            Ok(trace) => trace,
+                            Err(err) => return (temporal_error(err), remaining(k)),
+                        };
+                        witnesses.push(Witness { name: (*name).to_owned(), kind, trace });
+                        continue;
+                    }
+                    branch::Decision::Fails(failure) => failure,
+                };
             let states: Vec<_> = failure.states.iter().map(|&s| ids[s as usize]).collect();
             let mut trace = vec![self.values(states[0])];
             for step in states.windows(2) {
@@ -1297,14 +1337,39 @@ impl Search<'_, '_> {
                     Ending::Back { to, step: self.step_into(last, states[to]) }
                 }
             };
-            let unchecked =
-                branch.formulas[k + 1..].iter().map(|(name, _)| (*name).to_owned()).collect();
             return (
                 Outcome::TemporalViolated { name: (*name).to_owned(), trace, ending },
-                unchecked,
+                remaining(k + 1),
             );
         }
         (Outcome::Ok, Vec::new())
+    }
+
+    /// A successful example must replay: a missing action on a *change* is not a stutter.
+    fn witness_trace(&mut self, ids: &[StateId], path: &[u32]) -> Result<Vec<State>, Error> {
+        let mut trace = vec![self.values(ids[path[0] as usize])];
+        for edge in path.windows(2) {
+            let step = self.step_into(ids[edge[0] as usize], ids[edge[1] as usize]);
+            if step.action.is_none() {
+                return Err(Error::new("could not replay a reachability witness edge"));
+            }
+            trace.push(step);
+        }
+        Ok(trace)
+    }
+
+    fn fair_cycle_seeds(
+        &mut self,
+        fairness: &[properties::Fair],
+        ids: &Arc<[StateId]>,
+        graph: Arc<live::Graph>,
+        initial: &[u32],
+    ) -> Result<Vec<bool>, Error> {
+        let plan = self.temporal_plan(ids[0], |env| live::Continuations::new(fairness, env))?;
+        let eval = Arc::new(live::Eval::new(&plan.predicates, graph));
+        plan.cycle_seeds(&eval.values(), initial, |job| {
+            run_live(self.shared, self.crew.as_mut(), &eval, ids, job).map_or(Ok(()), Err)
+        })
     }
 
     fn progress(&mut self, depth: u32) {

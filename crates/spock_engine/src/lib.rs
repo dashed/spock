@@ -32,7 +32,9 @@ pub(crate) mod types;
 pub(crate) mod vm;
 pub mod writes;
 
-pub use report::{Coverage, Ending, Options, Outcome, Report, State, Status, Value};
+pub use report::{
+    Coverage, Ending, Options, Outcome, Report, State, Status, Value, Witness, WitnessKind,
+};
 pub use rt::MAX_ELEMENTS;
 pub use search::Seed;
 

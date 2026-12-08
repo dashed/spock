@@ -44,6 +44,23 @@ pub struct Report {
     /// stopped before (RFD0006): the outcome is about the rest of the model, their other parts
     /// included.
     pub unchecked: Vec<String>,
+    /// Examples for successful reachability queries, separate from a failure's trace.
+    pub witnesses: Vec<Witness>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Witness {
+    pub name: String,
+    pub kind: WitnessKind,
+    /// One shortest prefix from Init to a qualifying target. Not an infinite fair run.
+    pub trace: Vec<State>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum WitnessKind {
+    Reachability,
+    FairReachability,
 }
 
 /// What a `--cover` search found for one goal: an action, a guard, a row of conditions or a

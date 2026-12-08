@@ -354,6 +354,12 @@ Under `eventually`, a step counts only if it changes the state, as in TLA+'s `<<
 and `next.hr != s.hr` narrows that to `hr`. A step predicate needs `always` or `eventually`
 around it.
 
+To ask about alternative paths instead, `possibly(P)` asks if a target is reachable
+and `possibly_fair(P)` additionally requires a fair continuation after visiting it.
+Both check every initial state; a successful top-level query can show one shortest
+prefix. See [RFD0012](RFD0012-branching-and-bounded-properties.md) for bounds, examples
+and the supported combinations. Neither operator is linear `eventually(P)`.
+
 Fairness says which actions must eventually happen:
 
 ```rust

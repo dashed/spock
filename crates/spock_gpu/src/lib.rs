@@ -432,6 +432,7 @@ pub fn check_with_options(
             PackedOutcome::Ok { distinct, generated, depth } => {
                 let report = Report {
                     outcome: Outcome::Ok,
+                    witnesses: Vec::new(),
                     distinct,
                     generated,
                     depth,
@@ -448,6 +449,7 @@ pub fn check_with_options(
             PackedOutcome::MaxDistinctExceeded { distinct, generated, depth } => {
                 let max = options.max_distinct.unwrap_or(distinct);
                 let report = Report {
+                    witnesses: Vec::new(),
                     outcome: Outcome::Error {
                         message: format!("stopped after {distinct} distinct states (limit {max})"),
                         span: None,

@@ -199,6 +199,8 @@ struct Json<'a> {
     seconds: f64,
     unchecked: &'a [String],
     trace: Vec<Step<'a>>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    witnesses: Vec<ReachabilityWitness<'a>>,
     /// A branching prefix or an initial state outside a probability region is not a violating run.
     #[serde(skip_serializing_if = "Option::is_none")]
     trace_kind: Option<&'static str>,
@@ -211,6 +213,13 @@ struct Json<'a> {
     back_step: Option<BackStep<'a>>,
     #[serde(flatten, skip_serializing_if = "Option::is_none")]
     assessment: Option<&'a Assessment>,
+}
+
+#[derive(Serialize)]
+struct ReachabilityWitness<'a> {
+    name: &'a str,
+    kind: spock_engine::WitnessKind,
+    trace: Vec<Step<'a>>,
 }
 
 #[derive(Serialize)]
@@ -286,6 +295,15 @@ pub fn report_assessed(
         seconds: report.elapsed.as_secs_f64(),
         unchecked: &report.unchecked,
         trace: report.outcome.trace().iter().map(|state| Step { program, state }).collect(),
+        witnesses: report
+            .witnesses
+            .iter()
+            .map(|w| ReachabilityWitness {
+                name: &w.name,
+                kind: w.kind,
+                trace: w.trace.iter().map(|state| Step { program, state }).collect(),
+            })
+            .collect(),
         trace_kind: match report.outcome {
             Outcome::TemporalViolated { ending: Ending::Branch, .. } => Some("branching_prefix"),
             Outcome::TemporalViolated { ending: Ending::Probability, .. } => {
@@ -341,6 +359,7 @@ pub fn spec_error_assessed(
         unchecked: &[],
         trace: Vec::new(),
         trace_kind: None,
+        witnesses: Vec::new(),
         back_to: None,
         back_step: None,
         assessment,

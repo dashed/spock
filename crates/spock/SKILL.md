@@ -339,6 +339,12 @@ most two state changes, not two seconds or two checks. A deadlock outside `P` fa
 with a large bound. Try `spock check specs/recovery_choices.spock`. For the supported
 fragment and restrictions see RFD0012. These operators are available starting in v0.13.0.
 
+On current main, `possibly_fair(P)` asks for a path to P that can **continue fairly**.
+Try `spock check specs/fair_recovery.spock --model fair --json`. Successful top-level
+`possibly` and `possibly_fair` queries show one shortest prefix in `witnesses`, not
+in the counterexample `trace`. Every initial is checked even though only one example
+is shown. The prefix alone does not prove an infinite run is fair.
+
 To check a history, write `always(State::shipped ==> once(State::signed))`. The sign-off
 must have happened on the very path that shipped the item. `since(P, Q)` starts at Q;
 `previously(P)` is initially false and counts even a stutter, while `prev_distinct(P)`
