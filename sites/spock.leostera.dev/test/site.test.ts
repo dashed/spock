@@ -63,7 +63,7 @@ describe('spock.leostera.dev worker', () => {
     const workflow = guide.slice(guide.indexOf('## Workflow in a project'));
     expect(workflow).toContain('spec/<protocol>.spock');
     for (const command of [
-      'spock test spec/',
+      'spock spec/',
       'spock check spec/protocol.spock --model small',
       'spock check --gpu spec/protocol.spock --model large',
       'spock prove spec/protocol.spock --model any_n --triage-depth 6',
@@ -103,7 +103,8 @@ describe('spock.leostera.dev worker', () => {
       '`--quiet` prints `.` or `E` per model',
       '`--ignore-expect` gives raw actual-outcome exits',
       'one report per model as JSON lines, with `expected`, `expectation_matched` and `passed`',
-      '`spock test --json` keeps its version-1 aggregate document',
+      '`spock test` is removed: run `spock check` with the same arguments.',
+      'Bare `spock` is `spock check` with the same arguments.',
       'It counts obligations, never states',
       'It never matches `expect = invariant(..)`, even when triage reaches its pre-state',
     ]) expect(section).toContain(fact);

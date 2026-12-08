@@ -68,7 +68,7 @@ without `--root`: its nearest `spec` ancestor, else its directory (RFD0020).
 
 `assert_model_ok` asserts that the explicit-state check's actual outcome is ok. It doesn't
 read the model's `expect` or prove abstract models; check bug models and suites with
-`spock check` or `spock test`, which grade `expect` (RFD0021).
+`spock check`, which grades `expect` (RFD0021).
 
 To compose with an existing `tracing_subscriber` pipeline or translate existing domain
 events and span fields without adding `target: "spock"` calls, use `spock_trace::tracing::Layer`:

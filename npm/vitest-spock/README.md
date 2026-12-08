@@ -20,7 +20,7 @@ currently gives 0.13.0; unreleased main specs may use `exists`, `Nat` and rooted
 that older binaries cannot parse. See the [migration guide](../../docs/migration.md).
 
 Model-regression checks and runtime conformance answer different questions. On main,
-`spock check` / `prove` / `test` grade `expect`; an expected bug can pass that suite while
+`spock check` / `prove` grade `expect`; an expected bug can pass that suite while
 its actual report remains a violation. The Node `runSpockCheck` and `runSpockProve`
 transports request `--ignore-expect` and return raw actual statuses/reports. They do not
 convert a known counterexample into an implementation pass. `runSpockTrace` and

@@ -6,15 +6,15 @@ version is assumed here. To reproduce 0.13.0 examples, use the `v0.13.0` checkou
 
 ## Check a project, not one model at a time
 
-`spock`, `spock test`, `spock check` and `spock prove` share recursive discovery under
-`./spec`, explicit files/directories, exact `--model NAME` and substring `--filter SUBSTR`.
-An explicit file may contain several models; all selected models run. Libraries discovered
-inside a directory are skipped as cases, but an explicitly selected model-less file is an
-error. Missing directories and empty selections are errors, not passing empty suites.
+`spock check` and `spock prove` share recursive discovery under `./spec`, explicit
+files/directories, exact `--model NAME` and substring `--filter SUBSTR`. An explicit file
+may contain several models; all selected models run. Libraries discovered inside a
+directory are skipped as cases, but an explicitly selected model-less file is an error.
+Missing directories and empty selections are errors, not passing empty suites.
 
 ```sh
 spock check spec/ --workers 2
-spock test spec/ --quiet
+spock check spec/ --quiet
 spock prove spec/ --model bounded
 spock fmt --check spec/
 ```
@@ -26,9 +26,28 @@ only: dots/E, unexpected details, then a summary. Full output includes expected 
 traces. Proof progress goes to stderr with real phases and obligation counts, never invented
 state counts; quiet and JSON suppress it.
 
+## Run suites with `spock check`, not `spock test`
+
+`spock test` is removed. Run `spock check` with the same arguments: every path and option
+of `spock test` means the same to `spock check`. Bare `spock` now runs `spock check`, so
+`spock`, `spock spec/` and `spock --filter foo` keep working, with check's output and
+exits. `spock test ...` is a usage error (exit 2) that names the replacement; it is never
+read as a path named `test`.
+
+```sh
+0.13.0: spock test spec/ --filter bank --json
+main:   spock check spec/ --filter bank --json
+```
+
+Two things change for scripts. `--json` prints check's JSON lines, one actual report per
+model with `expected`, `expectation_matched` and `passed`, instead of the version-1
+aggregate document (`passed`, `failed`, `results`): count the rows whose `passed` is true.
+Exits follow check's policy below instead of test's 0/1: a model that doesn't load or
+errors exits 150, not 1, and unknown or unchecked work exits 15.
+
 ## Separate regression success from the actual answer
 
-All three suite commands grade each model's `expect`. A model with
+Both suite commands grade each model's `expect`. A model with
 `expect = invariant(State::below_two);` passes its regression test when that invariant
 really fails. Its actual report still says `invariant` and retains the counterexample.
 A suite pass is **not** a claim that every selected model is safe.
@@ -36,7 +55,6 @@ A suite pass is **not** a claim that every selected model is safe.
 | Interface | Exit policy |
 | --- | --- |
 | Default `check` / `prove` | 0: all expectations match; 1: unexpected semantic answer; 15: incomplete/unknown; 150: source/checker/infrastructure error |
-| `test` | Existing aggregate contract: 0: all cases match; 1: a case fails, including case errors; 150: selection/discovery or infrastructure failure |
 | `check --ignore-expect` / `prove --ignore-expect` | Actual outcome exits, including 10/assumption, 11/deadlock (check), 12/invariant or proof obligation, 13/property, 15/unknown and 150/error |
 
 Use `--ignore-expect` in scripts that inspect raw verdicts or require the old exit codes:
@@ -47,8 +65,8 @@ spock check spec/main.spock --model bug --ignore-expect --json
 
 Check/prove JSON is **JSON lines**, one actual report per selected case, with additive
 `expected`, `expectation_matched` and `passed`. Do not parse several lines as one JSON
-object. `spock test --json` keeps its version-1 aggregate document. `spock trace` does not
-use `expect` to turn a bad observation into a match; its exit policy is unchanged.
+object. `spock trace` does not use `expect` to turn a bad observation into a match; its
+exit policy is unchanged.
 
 Unknown, unchecked requirements, errors and empty proof scope do not pass expectation
 grading. An induction counterexample (CTI) is not necessarily reachable. Bounded triage

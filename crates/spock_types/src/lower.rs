@@ -4617,7 +4617,7 @@ impl<'a> Lowerer<'a> {
     }
 
     /// `expect = ok | deadlock | assumption[(f)] | invariant[(f)] | step_property[(f)]
-    /// | property[(f)]`: what `spock test` expects the model to produce.
+    /// | property[(f)]`: what a suite (`spock check`, `spock prove`) expects the model to produce.
     fn expect_setting(&self, value: &Expr, m: &ir::Model) -> R<crate::Expect> {
         let help = "expect is `ok`, `deadlock`, `assumption`, `invariant`, `step_property` or \
                     `property`";

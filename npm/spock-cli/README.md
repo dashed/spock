@@ -53,7 +53,8 @@ bun run spock skill                         # print coding-agent SKILL.md
 
 Full reports retain expected counterexamples. `--quiet` changes presentation, not grading.
 Check/prove `--json` emits actual-report JSONL with `expected`, `expectation_matched` and
-`passed`; test keeps its version-1 aggregate. Use `--ignore-expect` for raw engine exits.
+`passed`; bare `spock` is `spock check`, and `spock test` is removed. Use `--ignore-expect`
+for raw engine exits.
 The default check/prove exits are 0/matched, 1/unexpected, 15/incomplete and 150/error.
 Unknown/unchecked work or an empty proof scope does not become a proof success. A CTI can
 be unreachable; proof progress counts real obligations, not explored states.

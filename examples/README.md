@@ -3,13 +3,13 @@
 These small, standalone specs each ask one question about a system. Try the working model, then run its intentional failure to see what changes the answer. Start with `museum_capacity.spock` if you're new to actions and invariants.
 
 ```sh
-spock test --workers 1 examples/
+spock check --workers 1 examples/
 spock check examples/museum_capacity.spock --model ticketed_entry
 spock check examples/museum_capacity.spock --model open_door
 ```
 
-On unreleased main, `check`, `prove` and `test` all grade each model's `expect`. Both
-museum commands above pass their regression expectations; `open_door` still prints its
+On unreleased main, `check` (which bare `spock` runs) and `prove` grade each model's
+`expect`. Both museum commands above pass their regression expectations; `open_door` still prints its
 actual violating behavior. Add `--ignore-expect` when you want raw engine exits (for
 example, 12 for an invariant violation), or `--quiet` for dots/E and unexpected details.
 An expected counterexample is a passing regression, not a safe model.

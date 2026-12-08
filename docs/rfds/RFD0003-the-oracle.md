@@ -167,7 +167,7 @@ expected violation can exit 0 without changing `outcome`. A raw-outcome consumer
 13/property and 150/error. `spock_oracle` selects that flag when supported and preserves
 older baselines' raw interface. It compares actual reports, not regression grades.
 The following is the underlying version-1 engine payload; CLI assessment fields are
-additive. `spock test --json` is a separate version-1 aggregate contract.
+additive.
 
 ```json
 {

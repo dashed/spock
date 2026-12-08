@@ -222,13 +222,12 @@ def smoke_native(version, sha, native, work):
     require(run("--version") == f"spock {version}", "wrong binary version")
     spec = work / "recovery_routes.spock"
     get(f"https://raw.githubusercontent.com/{REPO}/{sha}/examples/{spec.name}", spec, 64 * 1024)
-    report = json.loads(run("test", spec.name, "--json", "--workers", "1", "--max-distinct", "100", "--no-cache"))
-    expected = {"every_site_recoverable": "ok", "can_wait_forever": "ok",
-                "recovery_not_inevitable": "property(State::must_recover)"}
-    cases = report["results"]
-    require(report["version"] == 1 and report["passed"] == len(expected) and report["failed"] == 0
-            and len(cases) == len(expected) and all(c["passed"] is True for c in cases)
-            and {c["model"]: c["actual"] for c in cases} == expected,
+    out = run("check", spec.name, "--json", "--workers", "1", "--max-distinct", "100", "--no-cache")
+    cases = [json.loads(line) for line in out.splitlines()]
+    expected = {"every_site_recoverable": {"kind": "ok"}, "can_wait_forever": {"kind": "ok"},
+                "recovery_not_inevitable": {"kind": "property", "name": "State::must_recover"}}
+    require(len(cases) == len(expected) and all(c["passed"] is True for c in cases)
+            and {c["model"]: c["outcome"] for c in cases} == expected,
             "branching smoke sample did not match the expected three outcomes")
     print(f"macOS ARM64 vendor bytes identical; spock {version}; branching sample 3/3", flush=True)
 

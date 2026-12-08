@@ -152,10 +152,10 @@ destructive operations, or unbounded work. Ask separately when those are needed.
 2. Run every spec and model in one command:
 
 \`\`\`sh
-spock test spec/
+spock spec/
 \`\`\`
 
-   \`spock test\` runs concrete models through the compiled model checker and abstract models
+   Bare \`spock\` runs concrete models through the compiled model checker and abstract models
    through \`spock prove\`, caching unchanged results automatically. Passing \`spec/\`
    explicitly also works with releases that do not default to \`./spec\`. Consult the
    installed \`spock skill\` before relying on bare commands.
@@ -207,7 +207,7 @@ console.info({ action: "cancel", args: [], state: { free: stock.free, held: stoc
 
 ## Keep verifying
 
-Run \`spock test spec/\` whenever a protocol, state machine, or implementation changes. If a
+Run \`spock spec/\` whenever a protocol, state machine, or implementation changes. If a
 trace diverges from the spec, fix the code or update and re-prove the spec first—never weaken
 an invariant to hide a bug. When a modeled action or field changes, update its instrumentation
 and trace test in the same change. Add this rule to the project's \`AGENTS.md\`.
@@ -235,20 +235,20 @@ changes that no release contains yet. Use them only with a binary built from mai
   the last segment's prefix, \`ledger::Account\`, or an alias: \`use lib/ledger as l;\`.
   Absolute paths, \`..\`, symlinks that escape the root and import cycles are errors; shared
   dependencies are fine. In ${EXAMPLES_VERSION}, \`use name;\` reads \`name.spock\` next to the importing file.
-- **One suite for \`check\`, \`prove\` and \`test\`.** Each takes files or directories (by
-  default \`./spec\`, recursively, as bare \`spock\` does), an exact \`--model NAME\` across
-  files, a substring \`--filter\`, and one total \`--workers N\` budget (else \`SPOCK_WORKERS\`,
-  else one per core). Each model is graded against its \`expect\`, \`ok\` by default. Exit 0
-  means every model matched and 1 that one gave an unexpected answer; \`check\` and \`prove\`
-  exit 15 for unknown or incomplete solver work and 150 for errors or an empty selection.
+- **One suite for \`check\` and \`prove\`.** Each takes files or directories (by default
+  \`./spec\`, recursively), an exact \`--model NAME\` across files, a substring \`--filter\`,
+  and one total \`--workers N\` budget (else \`SPOCK_WORKERS\`, else one per core). Bare
+  \`spock\` is \`spock check\` with the same arguments. \`spock test\` is removed: run
+  \`spock check\` with the same arguments. Each model is graded against its \`expect\`, \`ok\`
+  by default. Exit 0 means every model matched, 1 that one gave an unexpected answer, 15
+  unknown or incomplete solver work and 150 errors or an empty selection.
   Unknown and unchecked results, errors, and proofs with no obligations never match.
   - Full output prints every report, including counterexamples a model expects.
     \`--quiet\` prints \`.\` or \`E\` per model, then the unexpected details and a summary.
   - \`--ignore-expect\` gives raw actual-outcome exits (12 for a violated invariant, and so
     on), for debugging and oracle comparisons.
   - \`spock check --json\` and \`spock prove --json\` print one report per model as JSON lines,
-    with \`expected\`, \`expectation_matched\` and \`passed\`. \`spock test --json\` keeps its
-    version-1 aggregate document.
+    with \`expected\`, \`expectation_matched\` and \`passed\`.
   - In ${EXAMPLES_VERSION}, \`check\` and \`prove\` exit with the raw outcome codes and bare \`spock\`
     tests the current directory.
 - **Proof progress.** \`spock prove\` shows each model's phase and elapsed time on stderr and,

@@ -27,7 +27,7 @@ fn both_exits() -> Temporal {
 ```
 
 Each `possibly` can choose a different continuation of the same pending state. Run
-`spock test specs/recovery_choices.spock` to check the model with both exits and the
+`spock check specs/recovery_choices.spock` to check the model with both exits and the
 models expected to fail.
 
 ## Reference
@@ -108,7 +108,7 @@ EF currently reports the verdict, not a witness trace.
 [A shipping model](../../specs/shipping_history.spock) reaches `Ready` either with or without
 sign-off. `always(State::shipped ==> once(State::signed))` requires a sign-off on **that
 shipment's own history**. It does not suffice for some other path to have visited `Signed`.
-`spock test specs/shipping_history.spock` checks both versions.
+`spock check specs/shipping_history.spock` checks both versions.
 
 In the first history fragment a whole property is `always(H)`. H is built from closed state
 predicates, Boolean connectives and the following operators
