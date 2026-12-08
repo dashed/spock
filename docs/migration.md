@@ -26,6 +26,22 @@ only: dots/E, unexpected details, then a summary. Full output includes expected 
 traces. Proof progress goes to stderr with real phases and obligation counts, never invented
 state counts; quiet and JSON suppress it.
 
+## Share checker defaults in `spock.toml`
+
+`spock init [DIR]` creates a commented starter without replacing existing files.
+The starter preserves built-in behavior. Set `[check].max_distinct` to cap explicit
+state exploration, or `[check].gpu = true` to try GPU checking with CPU fallback.
+
+Bare `spock` and `spock check` discover the nearest manifest from the current
+directory, stopping at the Git root. CLI flags override its fields independently;
+`--no-gpu` overrides a configured GPU preference. `--config FILE` selects exactly
+one file, and `--no-config` opts out. Unknown keys, malformed TOML and unreadable
+files exit 150 before checking; configuration cannot turn a limit into a proof.
+
+No config means the old defaults. Configuration does not relocate `./spec`, change
+imports, or affect other commands. `--symbolic` does not inherit GPU use. See
+[RFD0024](rfds/RFD0024-project-configuration.md).
+
 ## Run suites with `spock check`, not `spock test`
 
 `spock test` is removed. Run `spock check` with the same arguments: every path and option

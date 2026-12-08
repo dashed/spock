@@ -115,6 +115,29 @@ Use `spock fmt spec/ examples/foo.spock` for explicit paths, `spock fmt --check`
 It preserves comments and meaning; invalid syntax prevents batch writes. Formatting is
 not a model check. This command is not yet in the published 0.13.0 release.
 
+## Project defaults (unreleased main)
+
+Run `spock init` to create a commented `spock.toml`, or `spock init my-project`
+to create it in a new directory. Existing files are never overwritten. The starter
+keeps today's defaults; edit it to share your project's checking preferences:
+
+```toml
+[check]
+max_distinct = 1_000_000
+gpu = true
+```
+
+Bare `spock` and `spock check` use the nearest config from the working directory
+up to the Git root. Explicit flags win: `--max-distinct N`, `--gpu` or `--no-gpu`.
+Use `--config FILE` to select a file or `--no-config` to ignore configuration.
+The limit stops incomplete exploration with an error, never a proof; GPU use
+still falls back to CPU when unsupported. Unknown settings are errors.
+
+These defaults affect explicit-state checking only. They do not change where
+`./spec` or imports resolve, and other commands do not load this configuration.
+See [RFD0024](docs/rfds/RFD0024-project-configuration.md). Published 0.13.0 has no
+`init` or config-file support.
+
 ## Install
 
 For the published **0.13.0** CLI, keep its examples at the same tag:

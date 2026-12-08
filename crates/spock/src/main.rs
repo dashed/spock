@@ -4,8 +4,10 @@
 //! `--json` keeps each engine's actual report as JSON lines. `trace` never grades
 //! conformance by model expectations.
 
+mod config;
 mod fmt_cmd;
 mod generate;
+mod init_cmd;
 mod proof_progress;
 mod prove;
 mod source;
@@ -42,6 +44,8 @@ struct Cli {
 
 #[derive(clap::Subcommand)]
 enum Command {
+    /// Create a commented spock.toml without replacing an existing file.
+    Init(init_cmd::Args),
     /// Check every selected model against its expectation; defaults to recursive ./spec.
     ///
     /// --ignore-expect gives raw actual-outcome exits. --symbolic runs bounded symbolic
@@ -93,6 +97,8 @@ enum Command {
 struct CheckArgs {
     #[command(flatten)]
     suite: suite::SuiteArgs,
+    #[command(flatten)]
+    config: config::Args,
     /// Stop with an error once N distinct states are found.
     #[arg(long, value_name = "N")]
     max_distinct: Option<u64>,
@@ -101,8 +107,11 @@ struct CheckArgs {
     ir: bool,
     /// Run GPU-accelerated bit-packed exact-state model checking when eligible (RFD0010),
     /// falling back to the CPU engine otherwise.
-    #[arg(long, conflicts_with = "symbolic")]
+    #[arg(long, conflicts_with_all = ["symbolic", "no_gpu"])]
     gpu: bool,
+    /// Use CPU checking even when spock.toml requests GPU acceleration.
+    #[arg(long)]
+    no_gpu: bool,
     /// Run bounded symbolic model checking via SMT instead of explicit-state search (RFD0009).
     #[arg(long)]
     symbolic: bool,
@@ -123,6 +132,7 @@ struct CheckArgs {
 fn main() -> ExitCode {
     let cli = Cli::parse();
     match cli.command {
+        Some(Command::Init(args)) => init_cmd::run(args),
         Some(Command::Check(args)) => check(args),
         Some(Command::Fmt(args)) => fmt_cmd::run(args),
         Some(Command::Prove(args)) => prove::run(args),
@@ -206,6 +216,13 @@ fn load_with_root(
 }
 
 fn check(args: CheckArgs) -> ExitCode {
+    let defaults = match config::load(&args.config) {
+        Ok(defaults) => defaults,
+        Err(error) => {
+            eprintln!("error: {error}");
+            return ExitCode::from(SPEC_ERROR);
+        }
+    };
     if args.ir {
         return suite::inspect(args.suite, args.symbolic);
     }
@@ -218,8 +235,8 @@ fn check(args: CheckArgs) -> ExitCode {
         })
     } else {
         suite::run::Engine::Explicit {
-            gpu: args.gpu,
-            max_distinct: args.max_distinct,
+            gpu: defaults.gpu(args.gpu, args.no_gpu, args.symbolic),
+            max_distinct: args.max_distinct.or(defaults.max_distinct),
             proof: suite::run::ProofSettings::default(),
         }
     };
