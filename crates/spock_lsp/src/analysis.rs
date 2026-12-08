@@ -259,7 +259,7 @@ impl Checked {
 
 fn with_compiler_type(name: &str, text: &str, ty: Option<String>) -> String {
     match ty {
-        Some(ty) => format!("**{name}** : `{ty}`\n\n{text}"),
+        Some(ty) => format!("**{name}:** `{ty}`\n\n{text}"),
         None => format!("**{name}**\n\n{text}"),
     }
 }
@@ -279,7 +279,7 @@ struct Resolved {
 impl Resolved {
     fn markdown(&self) -> String {
         match &self.ty {
-            Some(ty) => format!("**{}** : `{ty}`\n\n{}", self.title, self.prose),
+            Some(ty) => format!("**{}:** `{ty}`\n\n{}", self.title, self.prose),
             None => format!("**{}**\n\n{}", self.title, self.prose),
         }
     }
@@ -301,7 +301,7 @@ impl Resolved {
 
 fn resolve(program: &Program, entry: &str, span: Span) -> Option<Resolved> {
     if let Some(local) = local_at(program, span) {
-        return Some(binding(program, local, "Binding"));
+        return Some(binding(program, local));
     }
     find_expr(program, span, false)
         .or_else(|| find_expr(program, span, true))
@@ -316,11 +316,16 @@ fn local_at(program: &Program, span: Span) -> Option<&ir::Local> {
     })
 }
 
-fn binding(program: &Program, local: &ir::Local, kind: &str) -> Resolved {
+fn value_of(ty: &str) -> String {
+    format!("a value of the type {ty}")
+}
+
+fn binding(program: &Program, local: &ir::Local) -> Resolved {
+    let ty = program.show(local.ty);
     Resolved {
         title: local.name.clone(),
-        ty: Some(program.show(local.ty)),
-        prose: format!("{kind}. The type is the type of the value it is bound to."),
+        prose: value_of(&ty),
+        ty: Some(ty),
         defs: vec![Definition {
             path: String::new(),
             span: Span { lo: local.span.lo, hi: local.span.hi },
@@ -1031,7 +1036,8 @@ fn expr_id(expr: &ir::Expr) -> ExprId {
 }
 
 fn resolved_hit(program: &Program, entry: &str, hit: ExprHit) -> Resolved {
-    let ty = Some(program.show(hit.ty));
+    let display_type = program.show(hit.ty);
+    let ty = Some(display_type.clone());
     let locals = body_locals(program, &hit.body);
     match hit.kind {
         ExprId::Local(id) => {
@@ -1043,8 +1049,8 @@ fn resolved_hit(program: &Program, entry: &str, hit: ExprHit) -> Resolved {
             });
             Resolved {
                 title: name,
+                prose: value_of(&display_type),
                 ty,
-                prose: "The type is the type of the value it is bound to.".to_owned(),
                 defs: def.into_iter().collect(),
             }
         }

@@ -140,7 +140,7 @@ still lies under the root. A link that leaves the root is still refused.
 
 | Request | Answer |
 |---|---|
-| `textDocument/hover` | Markdown. A builtin type, call or method is explained only in that syntactic role. A resolved name shows the compiler's type. A declaration shows what was written. No type is guessed from the spelling. |
+| `textDocument/hover` | Markdown. A builtin type, call or method is explained only in that syntactic role. A resolved name shows the compiler's type. A binding reads `name: Type`, then `a value of the type Type`. A declaration shows what was written. No type is guessed from the spelling. |
 | `textDocument/inlayHint` | `: T` after a binding whose source omitted the type and whose locals in the lowered views agree on `Program::show`. `self`, `_` and synthetic tuple locals are not hinted. |
 | `textDocument/formatting` | `spock_syntax::format`. One edit replacing the document, or an empty list when the text is already formatted. A parse failure is a request error whose message is the diagnostic, not the source. |
 | `textDocument/documentSymbol` | The parsed items: use, const, type, struct, impl, fn, action, model, spec. |

@@ -199,7 +199,10 @@ fn the_editor_loop_reports_the_compiler_and_clears_the_fix() {
         }),
     );
     let hover_text = hover["result"]["contents"]["value"].as_str().unwrap_or("");
-    assert!(hover_text.contains("Int"), "hover should use the compiler type: {hover}");
+    assert_eq!(
+        hover_text, "**doubled:** `Int`\n\na value of the type Int",
+        "hover should name the value and its type: {hover}"
+    );
 
     let inlays = client.request(
         "textDocument/inlayHint",
@@ -284,7 +287,12 @@ model m { init = State::init; next = State::next; }
     );
 
     let messy = spec.join("messy.spock");
-    open(&mut client, &messy, 1, "const N:Int=1;\n");
+    open(
+        &mut client,
+        &messy,
+        1,
+        "const N:Int=1;const M:Int=2;type Reply=|One|Two|Three;fn pick(x:Bool)->Int{if x{N}else{M}}",
+    );
     let _ = client.diagnostics_for(&uri(&messy), 1);
     let formatted = client.request(
         "textDocument/formatting",
@@ -292,7 +300,9 @@ model m { init = State::init; next = State::next; }
     );
     assert!(formatted.get("error").is_none(), "{formatted}");
     let new_text = formatted["result"][0]["newText"].as_str().unwrap_or("");
-    assert!(new_text.contains("const N: Int = 1;"), "{formatted}");
+    assert!(new_text.contains("const N: Int = 1;\nconst M: Int = 2;"), "{formatted}");
+    assert!(new_text.contains("type Reply =\n    | One\n    | Two\n    | Three;"), "{formatted}");
+    assert!(new_text.contains("if x { N } else { M }"), "{formatted}");
 
     let batch = spec.join("batch.spock");
     let batch_uri = uri(&batch);
@@ -371,6 +381,20 @@ model m { init = State::init; next = State::next; }
     }}));
     let reused = client.response(90);
     assert!(reused.get("error").is_none(), "a reused id must not be poisoned: {reused}");
+
+    let values = spec.join("values.spock");
+    let values_text = "type TV;\nfn id(tv: TV) -> TV { tv }\n";
+    open(&mut client, &values, 1, values_text);
+    let values_uri = uri(&values);
+    assert!(client.diagnostics_for(&values_uri, 1).is_empty());
+    // Both the binding and its use describe the actual compiler type, not how binding works.
+    for column in [6, 22] {
+        let hover = client.request(
+            "textDocument/hover",
+            json!({"textDocument": {"uri": values_uri}, "position": pos(1, column)}),
+        );
+        assert_eq!(hover["result"]["contents"]["value"], "**tv:** `TV`\n\na value of the type TV");
+    }
 
     let unknown = client.request("spock/notAMethod", json!({}));
     assert_eq!(unknown["error"]["code"], -32601, "{unknown}");

@@ -25,11 +25,19 @@ spock fmt -                      # stdin to stdout, for editor integrations
 ```
 
 Formatting uses four spaces, LF endings, a final newline for nonempty files and a
-100-column target. Declarations and statement blocks are multiline; short sets,
-maps, records, argument lists and choices can remain compact. It preserves literal
-spelling, parentheses, optional commas, item order and comments. The one explicit
-canonicalization in RFD0019 removes a redundant inner choice wrapper from a bound
-`any`, with strict scope and comment exclusions. It does not sort declarations,
+100-column target. Declarations and statement blocks are multiline. Consecutive
+constants stay on adjacent lines. A variant is one constructor per line. An `if`,
+a record and a list stay on one line when they fit; otherwise the arms, fields or
+items break together. A broken collection gains a trailing comma. A record update
+with fields is always multiline, and a following call stays on the closing
+brace. Multi-element model lists always use one entry per line. Short sets, maps,
+records, argument lists and choices can remain compact. It preserves literal
+spelling, item order and comments. Existing optional commas remain, and multiline
+collections may gain a trailing comma. Redundant parentheses around a literal
+record receiver are removed when `Self { ... }.probe()` parses; parentheses beside
+comments or required by an `if` condition remain. The canonicalization in RFD0019
+removes a redundant inner choice wrapper from a bound `any`, with strict scope
+and comment exclusions. It does not sort declarations,
 rewrite predicates or normalize numeric values.
 
 Missing/empty selections, invalid syntax and I/O errors exit 150. Check mode
@@ -63,7 +71,14 @@ Re-lex and reparse the result and reject it before any write if these invariants
 do not hold. Before layout, RFD0019's narrowly checked canonicalizer may remove
 exactly the three tokens of a redundant inner choice wrapper. It verifies the
 remaining token/trivia stream and parser-sensitive adjacency and reparses; layout
-then preserves that canonicalized source by the same identity guard. Tests
+then preserves that canonicalized source by the same identity guard. Record receiver
+parentheses use the same removal guard and must reparse without them. Trailing
+commas are added only to AST-marked nonempty collections after rendering; ignoring
+only those added comma tokens must recover every original lexeme, comment and
+parser-sensitive edge, and the result must parse. Render again after adding commas
+so their width is measured too; each round adds only missing trailing commas to
+existing collections. In particular, a comma inside a
+quantifier block must not make that block look like a collection. Tests
 additionally cover idempotence, grammar constructs, semantic equivalence of the
 allowed rewrite and the repository's parseable ordinary corpus.
 
