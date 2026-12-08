@@ -8,6 +8,7 @@
 //! [`trace()`] reads a trace of a system's run, typed against a program's model, for the engine
 //! to check (RFD0008).
 
+mod author;
 mod files;
 mod lower;
 mod order;
@@ -17,6 +18,7 @@ use std::fmt;
 
 use spock_syntax::{Diagnostic, ast};
 
+pub use author::{Authored, View, author};
 pub use lower::{
     lower, lower_abstract, lower_with_expect, lower_with_expect_abstract, lower_with_expect_files,
 };

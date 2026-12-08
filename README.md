@@ -144,7 +144,9 @@ See [moving from 0.13.0 to main](docs/migration.md) before upgrading syntax or a
   suite exits, JSON and formatter behavior on unreleased main.
 - [Editor support](editors/README.md) includes one-line Neovim installation, a
   [Tree-sitter grammar](editors/tree-sitter-spock/README.md) with highlighting/fold/indent
-  queries for the editor ecosystem, and VS Code syntax highlighting.
+  queries for the editor ecosystem, and VS Code syntax highlighting. `spock lsp` speaks
+  the language server protocol for diagnostics, hover, hints and formatting
+  ([RFD0023](docs/rfds/RFD0023-language-server.md)); it does not model-check.
 - [The book (draft)](https://spock.leostera.dev/book) teaches spock from the first spec.
 - [The examples](examples/README.md) each ask one question about a system.
 - [The language guide](docs/rfds/RFD0001-spock-language.md#guide-level-explanation) covers

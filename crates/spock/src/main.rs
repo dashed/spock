@@ -82,6 +82,12 @@ enum Command {
     /// It is a SKILL.md, whose name and description tell an agent when to read it. To install
     /// it: mkdir -p ~/.agents/skills/spock && spock skill > ~/.agents/skills/spock/SKILL.md
     Skill,
+    /// Serve the language server on standard input and output (RFD0023).
+    ///
+    /// Speaks the Language Server Protocol for editing `.spock` files: the compiler's syntax
+    /// and type diagnostics, hover, inlay hints, formatting, symbols and go to definition.
+    /// It does not model-check or prove. Standard output is the protocol, and nothing else.
+    Lsp,
 }
 
 #[derive(clap::Args)]
@@ -129,6 +135,7 @@ fn main() -> ExitCode {
             print!("{SKILL}");
             ExitCode::SUCCESS
         }
+        Some(Command::Lsp) => spock_lsp::serve_stdio(),
         None => test_cmd::run(cli.test),
     }
 }
