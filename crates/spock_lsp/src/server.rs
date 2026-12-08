@@ -32,6 +32,7 @@ use crate::{
     edits::EditError,
     error::Error,
     facts::TypeFact,
+    file_uri::{file_path, file_uri},
     overlay::Overlay,
     positions::{LineIndex, Utf16Pos},
 };
@@ -578,51 +579,4 @@ fn in_range(source: &str, fact: &TypeFact, range: &Range) -> bool {
     let end = utf16(range.end);
     (at.line, at.character) >= (start.line, start.character)
         && (at.line, at.character) <= (end.line, end.character)
-}
-
-/// `file:///path` for an absolute path. A relative path is not a document the editor opened.
-fn file_uri(path: &str) -> Option<Uri> {
-    if !path.starts_with('/') {
-        return None;
-    }
-    let mut uri = String::from("file://");
-    for byte in path.bytes() {
-        match byte {
-            b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'/' | b'-' | b'_' | b'.' | b'~' => {
-                uri.push(byte as char);
-            }
-            _ => uri.push_str(&format!("%{byte:02X}")),
-        }
-    }
-    uri.parse().ok()
-}
-
-fn file_path(uri: &Uri) -> Option<String> {
-    let text = uri.as_str();
-    let rest = text.strip_prefix("file://")?;
-    let path = rest.strip_prefix("localhost").unwrap_or(rest);
-    if !path.starts_with('/') {
-        return None;
-    }
-    percent_decode(path)
-}
-
-fn percent_decode(input: &str) -> Option<String> {
-    let bytes = input.as_bytes();
-    let mut out = Vec::new();
-    let mut index = 0;
-    while index < bytes.len() {
-        if bytes[index] == b'%' {
-            if index + 2 >= bytes.len() {
-                return None;
-            }
-            let hex = std::str::from_utf8(&bytes[index + 1..index + 3]).ok()?;
-            out.push(u8::from_str_radix(hex, 16).ok()?);
-            index += 3;
-        } else {
-            out.push(bytes[index]);
-            index += 1;
-        }
-    }
-    String::from_utf8(out).ok()
 }

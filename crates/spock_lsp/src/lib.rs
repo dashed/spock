@@ -9,11 +9,13 @@ mod edits;
 mod error;
 mod explain;
 mod facts;
+mod file_uri;
 mod overlay;
 mod positions;
 mod server;
 
 pub use error::Error;
+pub use file_uri::file_uri;
 
 /// Serve one client on standard input and output.
 ///

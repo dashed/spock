@@ -124,6 +124,11 @@ The source root of an open file is `SourceRoot::infer` of its path. File URIs ar
 absolute, so this is the same root as `SourceRoot::infer_on_disk` for that path. The
 workspace folder does not override it.
 
+A document is a `file` URI of an absolute path, converted by the `url` crate. A
+Windows drive is `file:///C:/spec/a.spock` and reads back as `C:\spec\a.spock`, not
+`/C:/spec/a.spock`. `localhost` is local; any other host is refused. `?` and `#` in a
+path are percent-encoded, and a query or a fragment is not part of the path.
+
 `use` is read through a `Files` overlay. `read` returns the open buffer when the
 lexical path matches, otherwise the disk. `identity` of a buffered path is
 `FileIdentity::of_possibly_missing`: the canonical path when the file exists, or the

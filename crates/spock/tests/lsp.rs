@@ -122,7 +122,10 @@ impl Client {
 }
 
 fn uri(path: &Path) -> String {
-    format!("file://{}", path.display())
+    spock_lsp::file_uri(path)
+        .unwrap_or_else(|| panic!("{} is not an absolute file", path.display()))
+        .as_str()
+        .to_owned()
 }
 
 fn open(client: &mut Client, path: &Path, version: i32, text: &str) {
