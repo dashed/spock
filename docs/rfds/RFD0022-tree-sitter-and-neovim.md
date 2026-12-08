@@ -124,3 +124,8 @@ loads the README's spec through real lazy.nvim, with isolated XDG directories. I
 cold builds, highlighter attachment in that same session, captures, folds, indentation,
 stale revision rebuilding, filetype cleanup, opt-out and fallback when the manager, CLI
 or compiler is unavailable. The existing regex/TextMate tests remain mandatory.
+
+`spock lsp` ([RFD0023](RFD0023-language-server.md)) is separate from this grammar. The
+plugin starts it with Neovim's built-in LSP client when `spock` is executable; Tree-sitter
+highlighting and the regex fallback do not depend on it, and a missing binary is a health
+warning, not a startup error.

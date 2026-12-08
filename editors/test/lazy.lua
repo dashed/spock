@@ -1,5 +1,6 @@
 -- Installs spock.nvim the way the README says, through lazy.nvim from a git repository,
--- optionally with nvim-treesitter, and reports what a Spock buffer ends up using.
+-- optionally with nvim-treesitter, and reports what a Spock buffer ends up using,
+-- including what `spock lsp` answers when config.lsp names a language-server case.
 local config = vim.json.decode(table.concat(vim.fn.readfile(vim.env.SPOCK_EDITOR_TEST), '\n'))
 local result = {}
 
@@ -41,8 +42,40 @@ local function checkhealth()
   return text
 end
 
+--- What a user may have set up before spock.nvim loads.
+local function user_lsp_setup()
+  if config.lsp == 'disabled' then
+    vim.g.spock_lsp = false
+  elseif config.lsp == 'command' then
+    vim.g.spock_lsp_cmd = config.spock
+  elseif config.lsp == 'command-list' then
+    vim.g.spock_lsp_cmd = { config.spock, 'lsp' }
+  elseif config.lsp == 'lspconfig' then
+    vim.opt.runtimepath:prepend(config.lspconfig)
+    local configs = require('lspconfig.configs')
+    configs.spock = {
+      default_config = { cmd = { config.spock, 'lsp' }, filetypes = { 'spock' },
+        root_dir = function() return config.user_root end },
+    }
+    configs.spock.setup({})
+  elseif config.lsp == 'user-config' then
+    vim.lsp.config('spock', { cmd = { config.spock, 'lsp' } })
+  elseif config.lsp == 'user-start' then
+    vim.api.nvim_create_autocmd('FileType', {
+      pattern = 'spock',
+      callback = function()
+        vim.lsp.start({ name = 'spock', cmd = { config.spock, 'lsp' }, root_dir = config.user_root })
+      end,
+    })
+  end
+end
+
 local ok, err = xpcall(function()
   vim.opt.runtimepath:prepend(config.lazy)
+  user_lsp_setup()
+  -- Neovim before 0.11 has no vim.lsp.enable: hide it while the plugin loads.
+  local enable = vim.lsp.enable
+  if config.lsp == 'fallback' then vim.lsp.enable = nil end
   local spec = assert(loadfile(config.spec))()
   spec[1][1] = nil
   spec[1].url = 'file://' .. config.repo
@@ -66,6 +99,7 @@ local ok, err = xpcall(function()
     change_detection = { enabled = false },
     readme = { enabled = false },
   })
+  vim.lsp.enable = enable
   vim.cmd('filetype plugin on')
   vim.cmd('syntax enable')
   local plugin = require('lazy.core.config').plugins.spock
@@ -134,6 +168,10 @@ local ok, err = xpcall(function()
       vim.cmd('edit ' .. vim.fn.fnameescape(config.second))
       result.recovered = wait_for_treesitter(vim.api.nvim_get_current_buf())
     end
+  end
+  if config.lsp then
+    vim.api.nvim_set_current_buf(buf)
+    result.lsp = dofile(config.lsp_checks)(config, buf, checkhealth)
   end
   result.plugin_clean = vim.fn.system({ 'git', '-C', plugin.dir, 'status', '--porcelain' }) == ''
 end, debug.traceback)

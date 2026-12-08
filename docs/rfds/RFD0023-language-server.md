@@ -39,7 +39,8 @@ the buffer they have not saved, with the same answers the compiler would give.
   is running.
 - A second parser or typechecker, or a type invented from a name.
 - Completion, rename, code actions, semantic tokens, or pull diagnostics.
-- Neovim, VS Code or other editor packages. Those consume this protocol later.
+- Editor client implementations in `spock_lsp`. Those live in `editors/` and consume
+  this protocol (see [Editor clients](#editor-clients)).
 - A `--root` flag. Each file's root is the one an absolute `spock check` of that path
   would use.
 
@@ -150,6 +151,30 @@ with the document version when the file is open. A file with no errors is publis
 as an empty list, so a fix clears the previous error. `didClose` publishes an empty
 list and drops the buffer. Notes become related information in the same file.
 
+### Editor clients
+
+The clients that start this command live with the editor integrations
+([RFD0022](RFD0022-tree-sitter-and-neovim.md)), not in this crate. They start the
+compiler's front end, not a check: nothing runs on a keystroke but the authoring
+analysis above.
+
+Neovim's `editors/spock.nvim` starts `spock lsp` with Neovim's built-in client for the
+`spock` filetype: `vim.lsp.config` and `vim.lsp.enable` on Neovim 0.11+, and a FileType
+autocmd calling `vim.lsp.start` before that. The client's root is the nearest directory
+containing `spec/` or `.git`, else the file's directory; each file's import root is still
+`SourceRoot::infer` of its own path. It starts only when the command is executable.
+`vim.g.spock_lsp_cmd` overrides the command, as the path of a spock or a full command list;
+`vim.g.spock_lsp = false` opts out. A missing binary is a `:checkhealth spock` warning and
+never an error at startup. It needs a build with `spock lsp`, not published 0.13.0.
+A `spock` client the user already configured, through `vim.lsp.config('spock', ...)`,
+nvim-lspconfig or their own `vim.lsp.start`, is not joined by a second one.
+
+The VS Code extension in `editors/vscode-spock` starts the same command with
+vscode-languageclient, for file documents whose language is Spock. `spock.server.path`
+names the executable and defaults to `spock`; **Spock: Restart Language Server** restarts
+it, and so does changing the setting. A binary that is missing or has no `lsp` command
+gets an error message naming the setting, and the extension keeps its highlighting.
+
 ### Lifecycle
 
 `lsp-server` reads the initialize request and writes the response, then waits for the
@@ -226,4 +251,3 @@ None for this command. The protocol above is what `spock lsp` speaks.
 
 - Completion, rename, code actions and semantic tokens.
 - An explicit root in an initialization option, if a project outgrows `spec`.
-- Editor packages that start this command.
