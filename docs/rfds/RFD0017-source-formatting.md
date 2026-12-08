@@ -46,6 +46,25 @@ Stdin cannot be combined with paths; stdin check mode emits no source and return
 the same 0/1 grading. Type errors and unresolved imports do not prevent formatting:
 the formatter parses each file, not the project or its state space.
 
+### Playground
+
+The playground calls the same formatter through `spock_wasm`'s `format(source)`.
+Edits format when the editor loses focus; Format and Shift+Alt+F request it explicitly.
+Typing and IME composition never trigger formatting. Invalid syntax leaves the buffer
+untouched, with feedback only for an explicit request.
+
+Formatting uses a separate, lazily created Worker, sharing the compiled wasm module
+but not an instance with the checker. Long checks cannot queue ahead of authoring,
+and cancelling a check cannot cancel formatting. A timeout terminates only the
+formatting Worker; the next request can restart it. Replies apply only to the exact
+buffer revision that requested them. Returning focus to the editor cancels an
+automatic edit. Applying formatting preserves scroll and restores focus, provides
+one format undo/redo boundary, repaints highlights and saves the draft. Native
+textarea history is kept, with an explicit format boundary until the next ordinary
+input so WebKit cannot merge formatting with the preceding typing.
+Reports remain visible, but stale source locations cannot jump into a changed buffer.
+No formatting request sends source off the page or invokes a model check.
+
 ## Reference-level explanation
 
 ### Source preservation

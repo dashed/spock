@@ -18,6 +18,9 @@ const report = check(source, { model: "small", maxDistinct: 200_000 });
 - **`check(source, options)`:** checks a model of `source`, a `.spock` file's text.
   `options`: `path`, the spec's path in the report (`spec.spock` unless given), `model`,
   which a spec with one model needn't name, `maxDistinct`, and `text`.
+- **`format(source)`:** returns the same comment-preserving source as `spock fmt`,
+  without loading imports, selecting a model or exploring states. Invalid syntax throws
+  a `SpockError`, so an editor can leave an incomplete buffer untouched.
 - **`trace(source, trace, options)`:** checks `trace`, JSON lines as `spock trace` reads
   them, against a model of `source` (RFD0008). `options`: `path`, `tracePath`
   (`trace.jsonl` unless given), `model`, `maxStates` and `text`.
