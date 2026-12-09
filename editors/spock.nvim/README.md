@@ -41,7 +41,7 @@ The server's root is the nearest directory containing `spec/` or `.git`, or the 
 directory when neither exists. Each file's imports still follow that file's own root, as
 `spock check` would.
 
-The server needs a build with `spock lsp`; published 0.13.0 has no server. A missing binary
+The server ships with Spock 0.14.0; 0.13.0 and earlier have no `spock lsp`. A missing binary
 is not a startup error: the buffer opens as usual and `:checkhealth spock` warns, including
 whether the server is attached to each open Spock buffer. To opt out, set
 `vim.g.spock_lsp = false` before the plugin loads. To point at a particular build, set

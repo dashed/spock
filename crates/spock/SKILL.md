@@ -20,26 +20,26 @@ with TLC on the translated corpus; historical runs do not validate a newer build
 $ cargo install --locked spock-cli
 ```
 
-That command installs the published release. The main-only sections and `Nat` example
-below need a CLI built from the matching checkout; do not mix them with a 0.13.0 binary.
+This skill targets Spock 0.14.0. Keep the CLI and specs at that release; do not mix the
+`Nat`, `exists` or rooted-import examples below with a 0.13.0 binary.
 
 Or from npm / Bun (prebuilt binaries for macOS, Linux and Windows): `bun add -D spock-cli`
 and then `bun run spock`.
 
 The command is `spock`. Bare `spock` runs `spock check` recursively under `./spec`.
-On main, `spock check` and `spock prove` share recursive file/directory
+In 0.14.0, `spock check` and `spock prove` share recursive file/directory
 selection, exact `--model`, substring `--filter`, one total `--workers` budget and grading
 against `expect`. Full output includes expected failing traces; `--quiet` prints dots/E,
 then unexpected details and a summary. Check/prove `--json` emits actual reports as JSON
-lines with `expected`, `expectation_matched` and `passed`. `spock test` was removed on main:
+lines with `expected`, `expectation_matched` and `passed`. `spock test` was removed:
 use `spock check` with the same arguments.
 Use `--ignore-expect` for raw actual-outcome exits in debugging and oracle comparisons.
 Unknown, unchecked, empty proof scope and errors do not pass expectation grading.
 Proof progress reports phases, elapsed time and real obligation counts on stderr, never
 states explored; quiet/JSON suppress it. An induction CTI may be unreachable, not a bug.
-These suite changes, `Nat`, `exists` and rooted imports are not in published 0.13.0.
+These suite changes, `Nat`, `exists` and rooted imports are new in 0.14.0.
 `spock skill` prints this file. `spock check --help`, `spock prove --help`,
-`spock trace --help`, `spock generate --help` and `spock fmt --help` list every option. [Moving from 0.13.0 to main](../../docs/migration.md) explains the syntax,
+`spock trace --help`, `spock generate --help` and `spock fmt --help` list every option. [Moving from 0.13.0 to 0.14.0](../../docs/migration.md) explains the syntax,
 import and exit-code migration.
 
 ## Work in this order
@@ -339,7 +339,7 @@ most two state changes, not two seconds or two checks. A deadlock outside `P` fa
 with a large bound. Try `spock check specs/recovery_choices.spock`. For the supported
 fragment and restrictions see RFD0012. These operators are available starting in v0.13.0.
 
-On current main, `possibly_fair(P)` asks for a path to P that can **continue fairly**.
+In 0.14.0, `possibly_fair(P)` asks for a path to P that can **continue fairly**.
 Try `spock check specs/fair_recovery.spock --model fair --json`. Successful top-level
 `possibly` and `possibly_fair` queries show one shortest prefix in `witnesses`, not
 in the counterexample `trace`. Every initial is checked even though only one example
@@ -410,14 +410,36 @@ A model picks the values to check with and what must hold. A file may have sever
 
 ## Formatting
 
-`spock fmt` uses four spaces, a 100-column target and LF endings. It preserves comments,
+`spock fmt` uses four spaces, a 100-column target and LF endings. Variants are vertical;
+small `if` expressions stay compact, while record updates with fields and multi-element
+model property lists are multiline. It preserves comments,
 literal spellings, parentheses and item order, except for checked canonicalization of
 redundant bound choices (`any p: P { any { a(p), b(p) } }` to flat arms when scope/comments
 permit). It does not migrate Boolean `any` to `exists`, sort imports or require models to
 type-check. Invalid syntax in a selected file prevents
 batch writes. Write mode refuses changed read-only files and file symlinks; check mode
 can inspect them. Each replacement is atomic, but the batch is not a transaction. These
-commands are available on main, not in the published 0.13.0 release.
+commands are available in 0.14.0, not in 0.13.0.
+
+## Project setup and editors
+
+`spock init [DIR]` creates a commented `spock.toml` without overwriting an existing file.
+Bare `spock` and `spock check` read the nearest config up to the Git root. The only settings
+are `[check].max_distinct` (positive state budget) and `[check].gpu` (try GPU, with CPU
+fallback). Explicit CLI flags override each field; `--no-gpu` forces CPU, `--config FILE`
+selects one file and `--no-config` ignores configuration. Unknown keys are errors. Other
+commands do not read this configuration, and it does not relocate `./spec` or import roots.
+
+`spock lsp` runs a stdio authoring server: compiler diagnostics, hover, inlay types,
+formatting, document symbols and definitions, including unsaved imported buffers. It never
+checks or proves models. Neovim one-line install:
+`return { { "leostera/spock", lazy = false } }`. Highlighting works without the binary;
+the repository's VS Code integration is not a published Marketplace package.
+
+The [ten integration demos](../../integrations/README.md) cover Go, pytest, Jest, Ruby,
+Elixir, Erlang, Gleam, Kotlin, C# and Swift. They are unpublished examples, not integration
+packages. Replay model-selected inputs and record independently observed implementation
+post-state; never use model predictions as observations.
 
 ## Running checks
 
@@ -446,7 +468,7 @@ commands are available on main, not in the published 0.13.0 release.
 | `--json` | check/prove: actual-report JSONL plus assessment metadata; trace/generate emit their own document formats; types writes TypeScript |
 | `--no-cache` | checks again, even when the cache has the answer |
 
-| Default interface | Exit policy on main |
+| Default interface | Exit policy in 0.14.0 |
 |---|---|
 | `check` / `prove` | 0: all expectations match completely; 1: unexpected semantic answer; 15: unknown/incomplete scope; 150: source/checker/infrastructure error |
 | `fmt --check` | 0: already formatted; 1: differs; 150: selection/syntax/I/O failure |
@@ -534,7 +556,7 @@ still pass the recorded lines to `spock trace`.
   (with a concrete witness) or not found within N steps. The latter leaves reachability
   beyond the bound unresolved; it does not prove the CTI unreachable.
 
-In a Rust test, with `spock_trace = "0.13"` and `serde_json = "1"`:
+In a Rust test, with `spock_trace = "0.14"` and `serde_json = "1"`:
 
 ```rust
 use serde_json::json;

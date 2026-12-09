@@ -7,7 +7,7 @@
     "types": "cf workers types >/dev/null",
     "typecheck": "bun run types && tsc -p tsconfig.json",
     "test": "bun test",
-    "deploy": "sh scripts/wasm.sh && cf deploy",
+    "deploy": "bun ../../.github/scripts/release-site.ts deploy",
     "wasm": "sh scripts/wasm.sh",
     "examples": "bun scripts/examples.ts"
   },

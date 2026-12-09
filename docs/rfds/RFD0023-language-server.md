@@ -12,7 +12,7 @@
 editor can show the compiler's syntax and type diagnostics while a file is being
 written. It does not model-check or prove. A library, a file with several models, and
 an unbound abstract type or constant are normal. Open buffers override the disk for
-`use`. This records the command implemented on unreleased main; published 0.13.0 has
+`use`. This records the command shipped in v0.14.0; v0.13.0 has
 no language server. Editor plugins are not part of this command.
 
 ## Motivation
@@ -165,7 +165,7 @@ containing `spec/` or `.git`, else the file's directory; each file's import root
 `SourceRoot::infer` of its own path. It starts only when the command is executable.
 `vim.g.spock_lsp_cmd` overrides the command, as the path of a spock or a full command list;
 `vim.g.spock_lsp = false` opts out. A missing binary is a `:checkhealth spock` warning and
-never an error at startup. It needs a build with `spock lsp`, not published 0.13.0.
+never an error at startup. It needs Spock v0.14.0 or later for `spock lsp`, not v0.13.0.
 A `spock` client the user already configured, through `vim.lsp.config('spock', ...)`,
 nvim-lspconfig or their own `vim.lsp.start`, is not joined by a second one.
 

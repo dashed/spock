@@ -10,7 +10,7 @@
 `spock init [DIR]` creates a commented `spock.toml`, without replacing an existing
 file. `spock` and `spock check` read `[check]` defaults from that file. Explicit CLI
 flags override project values, which override built-in defaults. This describes
-unreleased main; published 0.13.0 has neither this command nor configuration loading.
+Spock v0.14.0; v0.13.0 has neither this command nor configuration loading.
 
 ## Motivation
 

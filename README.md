@@ -94,28 +94,28 @@ builds, workloads and measurement limits; those numbers are not a new-release sp
 `spock check` checks every model in CI against what it expects, including models that must
 fail. It runs from Cargo or npm, in Vitest, in the browser and in Cloudflare Workers.
 
-On main, `check` and `prove` share recursive discovery under `./spec`, explicit
+In 0.14.0, `check` and `prove` share recursive discovery under `./spec`, explicit
 files/directories, `--model`, `--filter`, and one total `--workers` budget, and bare `spock`
 is `spock check` with the same arguments. Both grade each model's `expect`; full output
 shows expected counterexamples too. Use `--quiet` for dots/E and unexpected details, or
 `--ignore-expect` for raw actual-outcome exits. JSON is actual-report JSONL with additive
-assessment fields. `spock test` is removed on main; run `spock check` with the same arguments.
+assessment fields. `spock test` is removed; run `spock check` with the same arguments.
 Proof progress shows real phases and obligation counts on stderr, without inventing states
-or treating unknown/unchecked work as proved. Published 0.13.0 still has the older separate
-command behavior.
+or treating unknown/unchecked work as proved. Version 0.13.0 had the older separate command behavior.
 
-Main also adds `Nat` (nonnegative, unbounded in SMT; CPU overflow is an error), Boolean
+Version 0.14.0 also adds `Nat` (nonnegative, unbounded in SMT; CPU overflow is an error), Boolean
 `exists` distinct from nondeterministic `any`, and rooted `use lib/module` imports. Imports
 resolve from one containing `spec` root, otherwise the entry directory, or `--root DIR`;
-cycles and root escapes are rejected. These changes are not yet in published 0.13.0.
+cycles and root escapes are rejected. See the [migration guide](docs/migration.md) for the 0.13.0 differences.
 
-On main, `spock fmt` formats every `.spock` file under `./spec`, including helper libraries.
+`spock fmt` formats every `.spock` file under `./spec`, including helper libraries.
 Use `spock fmt spec/ examples/foo.spock` for explicit paths, `spock fmt --check` in CI
 (exit 1 when formatting differs), or `spock fmt -` for stdin-to-stdout editor integration.
 It preserves comments and meaning; invalid syntax prevents batch writes. Formatting is
-not a model check. This command is not yet in the published 0.13.0 release.
+not a model check. Variants use one constructor per line; small `if` expressions stay
+compact, while record updates with fields and multi-element model property lists are multiline.
 
-## Project defaults (unreleased main)
+## Project defaults
 
 Run `spock init` to create a commented `spock.toml`, or `spock init my-project`
 to create it in a new directory. Existing files are never overwritten. The starter
@@ -135,37 +135,41 @@ still falls back to CPU when unsupported. Unknown settings are errors.
 
 These defaults affect explicit-state checking only. They do not change where
 `./spec` or imports resolve, and other commands do not load this configuration.
-See [RFD0024](docs/rfds/RFD0024-project-configuration.md). Published 0.13.0 has no
-`init` or config-file support.
+See [RFD0024](docs/rfds/RFD0024-project-configuration.md).
 
 ## Install
 
-For the published **0.13.0** CLI, keep its examples at the same tag:
+Install **0.14.0** and keep its examples at the same tag:
 
 ```sh
-cargo install --locked spock-cli --version 0.13.0
-# npm alternative: npm install -D spock-cli@0.13.0
-git clone --branch v0.13.0 https://github.com/leostera/spock && cd spock
+cargo install --locked spock-cli --version 0.14.0
+# npm alternative: npm install -D spock-cli@0.14.0
+git clone --branch v0.14.0 https://github.com/leostera/spock && cd spock
 spock examples/
 ```
 
-For **unreleased main**, build the matching checkout instead of mixing new specs with an
-older installed binary:
+To build from source, use that same release checkout:
 
 ```sh
-git clone https://github.com/leostera/spock && cd spock
+git clone --branch v0.14.0 https://github.com/leostera/spock spock-source && cd spock-source
 cargo gc build --release -p spock-cli
 ./target/release/spock check examples/natural_stock.spock
 ./target/release/spock prove examples/natural_stock.spock --model two_units
 ```
 
-The repository uses the `cargo gc` build wrapper. Nothing here publishes a new release.
-See [moving from 0.13.0 to main](docs/migration.md) before upgrading syntax or automation.
+The repository uses the `cargo gc` build wrapper.
+See [moving from 0.13.0 to 0.14.0](docs/migration.md) before upgrading syntax or automation.
 
 ## Go deeper
 
 - [Migration guide](docs/migration.md) covers `exists`/`any`, `Nat`, rooted imports,
-  suite exits, JSON and formatter behavior on unreleased main.
+  suite exits, JSON and formatter behavior in 0.14.0.
+- [Test generation](docs/rfds/RFD0016-test-generation.md): `spock generate FILE --model NAME --json`
+  lists action, guard and write opportunities without searching; `--search` or `--test ID`
+  searches within a budget. Replay only inputs and observe the implementation independently.
+- [Ten test-runner demos](integrations/README.md) show trace conformance in Go, pytest,
+  Jest, Ruby, Elixir, Erlang, Gleam, Kotlin, C# and Swift. These are unpublished examples,
+  not new integration packages.
 - [Editor support](editors/README.md) includes one-line Neovim installation, a
   [Tree-sitter grammar](editors/tree-sitter-spock/README.md) with highlighting/fold/indent
   queries for the editor ecosystem, and VS Code. Both start `spock lsp`

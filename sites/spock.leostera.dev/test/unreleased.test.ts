@@ -1,5 +1,5 @@
 /**
- * The install guide's "Unreleased: Spock main" section, run against a binary built from main:
+ * The install guide's Spock 0.14.0 section, run against a matching native binary:
  * every behavior it states about `exists`/`any`, `Nat`, rooted `use`, suite grading and proof
  * progress is checked here on small specs, so the guide can't drift from the CLI it describes.
  */
@@ -16,7 +16,7 @@ function spockBin(): string {
   return bin;
 }
 
-const root = mkdtempSync(join(tmpdir(), 'spock-unreleased-'));
+const root = mkdtempSync(join(tmpdir(), 'spock-release-guide-'));
 afterAll(() => rmSync(root, { recursive: true, force: true }));
 
 /** Writes `files` under a fresh project directory and returns it. */
@@ -88,7 +88,7 @@ model lights {
 }
 `;
 
-describe('install guide: unreleased changes on Spock main', () => {
+describe('install guide: Spock 0.14.0 features', () => {
   test('`exists` asks a Boolean question; `any` is rejected there and lists flat arms in actions', () => {
     const dir = project('choice', {
       'flat.spock': LIGHTS('any p: P { self.up(p), self.down(p) }'),

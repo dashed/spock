@@ -5,7 +5,7 @@ Objects and browsers (RFD0011). It checks a spec, or a trace of a system's run a
 spec, from JavaScript, and returns the report `spock check --json` or `spock trace --json`
 prints, by the same code, and if asked, what `spock check` or `spock trace` prints. A check's
 report is the actual one: it grades no `expect`, so it has none of the `expected`,
-`expectation_matched` and `passed` fields `spock check --json` adds on main (RFD0021).
+`expectation_matched` and `passed` fields `spock check --json` adds in 0.14.0 (RFD0021).
 
 ```js
 import { initSync, check } from "./pkg/spock.js";

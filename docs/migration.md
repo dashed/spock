@@ -1,8 +1,8 @@
-# Moving from 0.13.0 to main
+# Moving from 0.13.0 to 0.14.0
 
-This guide targets **unreleased main**, not the published 0.13.0 binaries or the hosted
-playground. Use a CLI built from the same checkout as your specs. No newer release
-version is assumed here. To reproduce 0.13.0 examples, use the `v0.13.0` checkout and CLI.
+This guide targets **0.14.0**. Use the 0.14.0 CLI and `v0.14.0` examples together;
+the hosted playground has its own build. To reproduce 0.13.0 examples, use the
+`v0.13.0` checkout and CLI.
 
 ## Check a project, not one model at a time
 
@@ -52,7 +52,7 @@ read as a path named `test`.
 
 ```sh
 0.13.0: spock test spec/ --filter bank --json
-main:   spock check spec/ --filter bank --json
+0.14.0: spock check spec/ --filter bank --json
 ```
 
 Two things change for scripts. `--json` prints check's JSON lines, one actual report per
@@ -97,7 +97,7 @@ Replace Boolean existential `any` with `exists`; `all` and `choose` keep their m
 
 ```text
 0.13.0: any p: Proc { self.ready[p] }
-main:   exists p: Proc { self.ready[p] }
+0.14.0: exists p: Proc { self.ready[p] }
 ```
 
 Nondeterministic actions still use `any`. Bound alternatives may be flat:
@@ -110,6 +110,15 @@ Every arm starts from the same state. A `require` or `let` inside one arm stays 
 arm; do not hoist it to an enclosing block. `spock fmt` can flatten the redundant spelling
 `any p: Proc { any { a(p), b(p) } }` when scope and comments permit. It does **not** infer
 which old Boolean `any` expressions should become `exists`; migrate those deliberately.
+
+## Format specs without checking models
+
+`spock fmt` recursively formats `./spec`, including helper libraries; explicit paths
+and stdin (`spock fmt -`) are supported. Use `spock fmt --check` in CI: exit 1 means
+formatting differs. Comments are preserved and invalid syntax prevents batch writes.
+Variants use one constructor per line, small `if` expressions stay compact, and record
+updates with fields and multi-element model property lists are multiline. Formatting
+does not migrate old Boolean `any` or check models.
 
 ## Use `Nat` for nonnegative values
 
@@ -179,6 +188,30 @@ identities and typed `FileIdentityError`s to enforce their root contract. Root i
 uses `SourceRootError`, preserving the underlying I/O cause. See
 [RFD0020](rfds/RFD0020-rooted-modules.md) for API and filesystem limitations.
 
+## Create project defaults and connect your editor
+
+`spock init [DIR]` creates a commented `spock.toml` without replacing existing files.
+Uncomment settings to opt in:
+
+```toml
+[check]
+max_distinct = 1000000
+gpu = true
+```
+
+Bare `spock` and `spock check` load the nearest config up to the Git root. CLI flags
+override each field; `--no-gpu` forces CPU, `--config FILE` selects one file and
+`--no-config` ignores configuration. GPU still falls back to CPU for unsupported models.
+Unknown keys are errors. Other commands do not read this config, and it does not change
+where `./spec` or imports resolve. See [RFD0024](rfds/RFD0024-project-configuration.md).
+
+`spock lsp` is a stdio authoring server, not a model checker or prover. It supplies
+compiler diagnostics, hover, inlay types, formatting, symbols and definitions. The
+[editor integrations](../editors/README.md) start it when the CLI is available;
+highlighting works without it. Neovim's one-line install remains
+`return { { "leostera/spock", lazy = false } }`. VS Code support lives in the repository,
+not a published Marketplace package.
+
 ## Keep implementation observations independent
 
 `spock generate FILE --model NAME --json` lists actions, guards and writes without
@@ -186,5 +219,7 @@ searching. Add `--search` or select a snapshot-scoped `--test ID` to search with
 budget. Save replay inputs, not predicted states; then observe the real implementation
 and pass those observations to `spock trace`. Keep unsupported, truncated and unreached
 opportunities visible. A finite replay match does not prove all executions, liveness or
-complete capture. See [test generation](rfds/RFD0016-test-generation.md) and
+complete capture. The [ten unpublished test-runner demos](../integrations/README.md)
+cover Go, pytest, Jest, Ruby, Elixir, Erlang, Gleam, Kotlin, C# and Swift; they are examples,
+not new integration packages. See [test generation](rfds/RFD0016-test-generation.md) and
 [trace validation](rfds/RFD0008-trace-validation.md).

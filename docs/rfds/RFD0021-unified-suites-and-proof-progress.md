@@ -14,9 +14,9 @@ every available counterexample by default, including expected bugs. `--quiet` is
 reporter: completion dots and `E`, followed by unexpected failures and a summary. Add
 honest live proof progress from typed prover events, not a fabricated state-exploration
 counter.
-This records the contract implemented on main after v0.13.0, not yet released; it
+This records the v0.14.0 contract; it
 supersedes the command split described in RFD0013 and in older RFDs' exit-code tables, and
-the trace assertion contract is unchanged. Published v0.13.0 keeps the separate commands.
+the trace assertion contract is unchanged. Version 0.13.0 had the separate commands.
 
 ## Motivation
 

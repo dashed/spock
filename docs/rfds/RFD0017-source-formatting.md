@@ -12,7 +12,7 @@ verify the rendered token/trivia stream before returning it. The command discove
 the same project-local `./spec` tree as the other suite commands, supports explicit
 files/directories, and prepares every selected source before writing any of them.
 Keep formatting separate from checking models, proving properties and grading
-`expect`. This is implemented on main after v0.13.0 and not yet released; v0.13.0
+`expect`. This ships in v0.14.0; v0.13.0
 has no `spock fmt`.
 
 ## Guide-level explanation

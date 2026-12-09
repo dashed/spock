@@ -748,7 +748,7 @@ decision, 2026-11-29).
    known, so this RFD doesn't require them. Should they be required anyway?
 2. **Strings.** Spock has no `String`, because variants and atoms replace every use the
    corpus has. Should it have one?
-3. **Several files (resolved on main).** [RFD0020](RFD0020-rooted-modules.md) specifies
+3. **Several files (resolved in v0.14.0).** [RFD0020](RFD0020-rooted-modules.md) specifies
    rooted, acyclic `use lib/other` module paths, aliases and instantiation givens.
    RFD0005 separately proposes refinement.
 4. **Division.** `/` and `%` round toward zero, as in Rust. TLA+'s `\div` and `%` round

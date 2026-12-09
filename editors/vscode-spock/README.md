@@ -3,7 +3,7 @@
 Spock for VS Code: syntax highlighting, comments, bracket pairing, and the language server.
 Opening `*.spock` selects **Spock**. Your theme supplies the colors.
 
-With `spock` on `PATH`, the extension starts [`spock lsp`](../../docs/rfds/RFD0023-language-server.md)
+With Spock 0.14.0 on `PATH`, the extension starts [`spock lsp`](../../docs/rfds/RFD0023-language-server.md)
 for Spock files. That is the compiler's front end: syntax and type diagnostics, hover, inlay
 types, formatting, document symbols and go to definition. It does not model-check or prove,
 and it does not check on each keystroke beyond those authoring answers. Highlighting does not

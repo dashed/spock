@@ -10,7 +10,7 @@
 Ship an incremental Tree-sitter grammar for Spock and hide Neovim's monorepo bootstrap
 inside the plugin. A user installs `{ "leostera/spock", lazy = false }`, not a runtime-path
 adapter. Tree-sitter supplies structural highlighting, folds and indentation; the existing
-regex syntax remains a fallback. This describes the editor integration on unreleased main.
+regex syntax remains a fallback. This describes the repository editor integration for Spock v0.14.0.
 It does not change Spock's language or the authoritative Rust parser.
 
 ## Motivation

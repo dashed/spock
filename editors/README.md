@@ -15,7 +15,7 @@ Editor support for `.spock` files:
 These integrations live in this repository, not separately published editor packages.
 Colors come from your editor theme; no theme is required.
 
-With `spock` on `PATH` (or pointed at by `vim.g.spock_lsp_cmd` in Neovim and
+With Spock 0.14.0 on `PATH` (or pointed at by `vim.g.spock_lsp_cmd` in Neovim and
 `spock.server.path` in VS Code), both editors start [`spock lsp`](../docs/rfds/RFD0023-language-server.md)
 for `.spock` files. That is the compiler's front end, not a check: it publishes syntax and
 type diagnostics, hover, inlay types, formatting, document symbols and go to definition, and
