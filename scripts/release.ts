@@ -114,7 +114,7 @@ async function tagPrepared(root: string, run: Run, options: Options): Promise<vo
   checkVersions(root, options.version);
   await waitForCI(run, frozen.source);
   await protectedEnvironment(run);
-  await approve(options, `Create and push immutable annotated tag v${options.version} at ${frozen.source}. This starts builds and requests approval to publish Cargo/npm/GitHub and deploy the site.`);
+  await approve(options, `Create and push immutable annotated tag v${options.version} at ${frozen.source}. This starts builds and requests approval to publish Cargo, npm and GitHub. The site is deployed separately.`);
   sameSource(await cleanMain(root, run), frozen);
   const tag = `v${options.version}`;
   requireThat(await remoteTag(run, tag) === undefined, "remote tag appeared; inspect instead of creating another release");

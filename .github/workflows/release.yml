@@ -131,43 +131,8 @@ jobs:
           path: target/release-ci/archives
           if-no-files-found: error
 
-  site:
-    needs: source
-    runs-on: ubuntu-24.04
-    timeout-minutes: 45
-    steps:
-      - uses: actions/checkout@v4
-        with:
-          fetch-depth: 0
-          persist-credentials: false
-      - uses: oven-sh/setup-bun@v2
-        with:
-          bun-version: ${{ env.BUN_VERSION }}
-      - uses: actions/setup-node@v4
-        with:
-          node-version: "24"
-      - uses: dtolnay/rust-toolchain@df2a88e9fe4098bad09cb42c3dec7187f15861fc # master
-        with:
-          toolchain: "1.100.1"
-          targets: wasm32-unknown-unknown
-      - run: bun .github/scripts/release-ci.ts bootstrap-gc
-      - name: Install lockfile-matched wasm-bindgen
-        shell: bash
-        run: |
-          version=$(bun -e 'const p=Bun.TOML.parse(await Bun.file("Cargo.lock").text()).package.filter(p=>p.name==="wasm-bindgen");if(p.length!==1||!/^0\.[0-9]+\.[0-9]+$/.test(p[0].version))throw Error("ambiguous bindgen");console.log(p[0].version)')
-          cargo gc install wasm-bindgen-cli --version "=$version" --locked
-      - name: Stage tested immutable WASM and site (required channel)
-        shell: bash
-        run: bun .github/scripts/release-site.ts stage --sha "$GITHUB_SHA" --version "${GITHUB_REF_NAME#v}" --artifact "$RUNNER_TEMP/spock-site"
-      - uses: actions/upload-artifact@v4
-        with:
-          name: site-tested
-          path: ${{ runner.temp }}/spock-site
-          include-hidden-files: true
-          if-no-files-found: error
-
   stage:
-    needs: [build, site]
+    needs: build
     runs-on: ubuntu-24.04
     timeout-minutes: 60
     steps:
@@ -196,16 +161,6 @@ jobs:
           pattern: release-*
           path: target/release-ci/archives
           merge-multiple: true
-      - uses: actions/download-artifact@v4
-        with:
-          name: site-tested
-          path: ${{ runner.temp }}/spock-site
-      - name: Verify required site artifact before publication preparation
-        shell: bash
-        run: |
-          bun .github/scripts/release-site.ts verify --sha "$GITHUB_SHA" --version "${GITHUB_REF_NAME#v}" --artifact "$RUNNER_TEMP/spock-site"
-          mkdir -p target/release-ci/site
-          cp "$RUNNER_TEMP/spock-site/manifest.json" target/release-ci/site/manifest.json
       - name: Stage and test both npm packages from prepared source
         shell: bash
         run: |
@@ -248,7 +203,7 @@ jobs:
       actions: read
       deployments: read
     steps:
-      # Real main checkout for deployment, still required to equal immutable tag source.
+      # The publishing checkout is main, still required to equal the immutable tag source.
       - uses: actions/checkout@v4
         with:
           ref: main
@@ -271,28 +226,12 @@ jobs:
         with:
           name: release-tested
           path: target/release-ci
-      - uses: actions/download-artifact@v4
-        with:
-          name: site-tested
-          path: ${{ runner.temp }}/spock-site
-      - name: Require configured site credential before any publication
-        shell: bash
-        env:
-          CF_DEPLOY_CONFIGURED: ${{ secrets.CLOUDFLARE_API_TOKEN != '' }}
-        run: test "$CF_DEPLOY_CONFIGURED" = "true" || { echo "Required site deployment credential missing" >&2; exit 1; }
-      - name: Verify active Cloudflare token and existing Worker access without writes
-        shell: bash
-        env:
-          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
-        run: bun .github/scripts/release-site.ts preflight-auth --sha "$GITHUB_SHA" --version "${GITHUB_REF_NAME#v}" --artifact "$RUNNER_TEMP/spock-site"
-      - name: Verify site and reconcile ALL providers before first mutation
+      - name: Reconcile every provider before the first mutation
         shell: bash
         env:
           GH_TOKEN: ${{ github.token }}
           SPOCK_LSP_BOOTSTRAP_TOKEN: ${{ secrets.SPOCK_LSP_BOOTSTRAP_TOKEN }}
-        run: |
-          bun .github/scripts/release-site.ts verify --sha "$GITHUB_SHA" --version "${GITHUB_REF_NAME#v}" --artifact "$RUNNER_TEMP/spock-site"
-          bun .github/scripts/release-ci.ts reconcile --manifest target/release-ci/manifest.json
+        run: bun .github/scripts/release-ci.ts reconcile --manifest target/release-ci/manifest.json
       - name: Warm and verify clean Cargo packages before short-lived credentials
         run: |
           cargo gc publish --workspace --dry-run --locked
@@ -314,9 +253,4 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: bun .github/scripts/release-ci.ts apply --channel github --manifest target/release-ci/manifest.json
-      - name: Deploy required exact tested prebuilt site from guarded main
-        shell: bash
-        env:
-          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
-        run: bun .github/scripts/release-site.ts deploy --sha "$GITHUB_SHA" --version "${GITHUB_REF_NAME#v}" --artifact "$RUNNER_TEMP/spock-site"
       # Separate verify-release.yml runs only after this producer is completed.

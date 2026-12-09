@@ -4,7 +4,7 @@ import { join, resolve } from "node:path";
 import { tmpdir } from "node:os";
 import { ARCHIVES, CRATES, NPM, OUTPUT, TARGETS, parseVersion, parseTag, parseSha,
   parseManifest, checkVersions, reconcileBytes, latestDecision, object, type Manifest, type FileIdentity } from "./release/model";
-import { hash, identity, integrity, localFile, readRemote, requirePublisher, sourceGuard, tarMember, verifyFiles, verifySiteBinding } from "./release/io";
+import { hash, identity, integrity, localFile, readRemote, requirePublisher, sourceGuard, tarMember, verifyFiles } from "./release/io";
 import { gcAsset, GC_ASSETS } from "./release/bootstrap";
 import { crateState, githubState, npmState, publishCrates, publishGithub, publishNpm,
   requireNpmOidc, bootstrapCrate, cargoBatches, type Providers } from "./release/publish";
@@ -28,7 +28,6 @@ function makeManifest(root: string): Manifest {
     archives: Object.fromEntries(ARCHIVES.map(n => [n, file(`${OUTPUT}/archives/${n}`)])),
     npm: Object.fromEntries(NPM.map(n => [n, file(`${OUTPUT}/npm-tarballs/${n}.tgz`)])),
     crates: Object.fromEntries(CRATES.map(n => [n, file(`${OUTPUT}/crates/${n}-${version}.crate`)])),
-    siteManifest: file(`${OUTPUT}/site/manifest.json`),
   });
 }
 function mockIo(documents: Map<string, unknown | Uint8Array | null>, env: Providers["env"] = {}) {
@@ -105,7 +104,7 @@ describe("immutable manifest", () => {
   }
   for (const field of ["archives", "npm", "crates"]) {
     test("reject missing/extra " + field, () => {
-      const manifest: any = makeManifest(temporary()); manifest[field].unexpected = manifest.siteManifest;
+      const manifest: any = makeManifest(temporary()); manifest[field].unexpected = manifest.npm["spock-cli"];
       expect(() => parseManifest(manifest)).toThrow("inventory");
     });
   }
@@ -117,12 +116,6 @@ describe("immutable manifest", () => {
     const root = temporary(), manifest = makeManifest(root);
     verifyFiles(root, manifest); writeFileSync(join(root, manifest.npm["spock-cli"]!.path), "changed");
     expect(() => verifyFiles(root, manifest)).toThrow("changed");
-  });
-  test("external site metadata must equal frozen release inventory", () => {
-    const root = temporary(), manifest = makeManifest(root), site = temporary();
-    writeFileSync(join(site, "manifest.json"), bytes); verifySiteBinding(manifest, site);
-    writeFileSync(join(site, "manifest.json"), "another tested build");
-    expect(() => verifySiteBinding(manifest, site)).toThrow("frozen");
   });
   test("local reads cannot escape output", () => expect(() => localFile(temporary(), "../../Cargo.toml")).toThrow("outside"));
   test("tar reader returns exact bytes without extraction", async () => {
@@ -330,21 +323,18 @@ describe("workflow permission and ordering contract", () => {
     expect(object(events.push, "push").tags).toEqual(["v*"]);
   });
   test("required protected release environment", () => expect(apply.environment).toBe("release"));
-  test("missing and invalid CF auth checks precede first mutation", () => {
-    const configured = steps.findIndex(s => object(s.env ?? {}, "env").CF_DEPLOY_CONFIGURED !== undefined);
-    const auth = steps.findIndex(s => typeof s.run === "string" && s.run.includes("preflight-auth"));
+  test("every provider is reconciled before the first publication", () => {
+    const reconcile = steps.findIndex(s => typeof s.run === "string" && s.run.includes("release-ci.ts reconcile"));
     const publish = steps.findIndex(s => typeof s.run === "string" && s.run.includes("--channel crates"));
-    expect(configured).toBeGreaterThanOrEqual(0); expect(auth).toBeGreaterThan(configured);
-    expect(publish).toBeGreaterThan(auth);
+    expect(reconcile).toBeGreaterThanOrEqual(0); expect(publish).toBeGreaterThan(reconcile);
   });
-  test("CF token scoped only to read-only preflight and final deployment", () => {
-    const consumers = steps.filter(s => object(s.env ?? {}, "env").CLOUDFLARE_API_TOKEN !== undefined);
-    expect(consumers).toHaveLength(2);
-    expect(String(consumers[0]!.run)).toContain("preflight-auth");
-    expect(String(consumers[1]!.run)).toContain(" deploy ");
+  test("the release publishes packages only; the site is deployed separately", () => {
+    expect(jobs.site).toBeUndefined();
+    expect(JSON.stringify(workflow)).not.toContain("CLOUDFLARE_API_TOKEN");
+    expect(JSON.stringify(workflow)).not.toContain("release-site");
   });
-  test("build, site and staging have no publication permissions/secrets", () => {
-    for (const name of ["build", "site", "stage"]) {
+  test("build and staging have no publication permissions/secrets", () => {
+    for (const name of ["build", "stage"]) {
       const job = object(jobs[name], name);
       expect(job.environment).toBeUndefined(); expect(job.permissions).toBeUndefined();
       expect(JSON.stringify(job)).not.toContain("secrets.");
@@ -356,9 +346,8 @@ describe("workflow permission and ordering contract", () => {
     const mint = steps.findIndex(s => typeof s.uses === "string" && s.uses.startsWith("rust-lang/crates-io-auth-action@"));
     expect(warm).toBeGreaterThanOrEqual(0); expect(mint).toBeGreaterThan(warm);
   });
-  test("original tested npm ZIP name and hidden site output preserved", () => {
+  test("original tested npm ZIP name preserved", () => {
     expect(JSON.stringify(jobs.stage)).toContain("npm-tested-tarballs");
-    expect(JSON.stringify(jobs.site)).toContain('"include-hidden-files":true');
     expect(JSON.stringify(workflow)).not.toContain("inputs.version");
     expect(JSON.stringify(workflow)).not.toContain('"overwrite":true');
   });

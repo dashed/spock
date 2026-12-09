@@ -12,8 +12,8 @@ It runs only from the actual `main` clone when that clone is clean and equal to
 a freshly fetched `origin/main`. It writes and pushes a version commit. When
 `main` CI passes on that exact commit, it pushes one immutable annotated tag
 `vX.Y.0`. The tag starts the `Release` workflow, which builds and tests every
-artifact once, then publishes to crates.io, npm, GitHub Releases and
-`spock.leostera.dev` from a single protected job. A separate `Verify release`
+artifact once, then publishes to crates.io, npm and GitHub Releases from a
+single protected job. A separate `Verify release`
 workflow then checks the public artifacts independently. Pushes to `main` never
 publish anything.
 
@@ -63,7 +63,7 @@ flowchart TD
   C --> D[CI passes on exact commit]
   D --> E[annotated tag vX.Y.0]
   E --> F[Release: build/test once, frozen manifest]
-  F --> G[protected apply: crates, npm, GitHub, site]
+  F --> G[protected apply: crates, npm, GitHub]
   G --> H[Verify release on public artifacts]
 ```
 
@@ -77,8 +77,6 @@ flowchart TD
   manifest parsers and `checkVersions`. Nothing else may define its own.
 - `.github/scripts/release-ci.ts` runs `check-versions`, `preflight`,
   `manifest`, `reconcile` and `apply --channel crates|npm|github`.
-- `.github/scripts/release-site.ts` runs `stage`, `verify`, `preflight-auth`
-  and `deploy` for the prebuilt Cloudflare output.
 - `.github/workflows/ci.yml` checks pull requests and pushes to `main`. It
   never publishes.
 - `.github/workflows/release.yml` runs on tag pushes. Its staging jobs are
@@ -95,11 +93,10 @@ attempt, plus the size and SHA-256 of every artifact:
 
 - five native archives and `SHA256SUMS.txt`;
 - `spock-cli.tgz` and `vitest-spock.tgz`;
-- twelve `.crate` files;
-- the site manifest.
+- twelve `.crate` files.
 
 GitHub release assets are exactly the five archives and `SHA256SUMS.txt`. The
-manifest, site output and provenance stay as Actions artifacts.
+manifest and provenance stay as Actions artifacts.
 
 The twelve published crates are `spock_cache`, `spock_ir`, `spock_syntax`,
 `spock_engine`, `spock_smt`, `spock_types`, `spock_check`, `spock_gpu`,
@@ -127,14 +124,12 @@ workspace version.
    local tag exists after a failed push, the command stops: push the original
    tag after inspecting it, never recreate it.
 5. **Stage.** Staging builds the five native targets, packs the npm packages,
-   packages the crates and stages the site once, then freezes the manifest.
+   and packages the crates once, then freezes the manifest.
 6. **Apply.** Before the first publication, the job checks:
    - the protected environment;
    - that the tag and source SHA match;
    - that `main` CI passed on that SHA;
    - every artifact hash;
-   - that the Cloudflare token is present, active, and can read the existing
-     Worker;
    - all-provider reconciliation.
 
    For each channel, artifacts that are absent get published. Artifacts that
@@ -160,8 +155,7 @@ publication stops for manual reconciliation. Nothing rolls back.
 ### Compatibility and migration
 
 Consumer Node floors and package names are unchanged. The old manual steps are
-replaced. `dist/` is not a release input. Site output is staged in an external
-or ignored directory.
+replaced. `dist/` is not a release input.
 
 ### Security, privacy, and observability
 
@@ -171,8 +165,6 @@ or ignored directory.
   persisted or legacy credentials are rejected.
 - The `release` environment requires approval from user 854222 and allows only
   `v*` tags. Admin bypass is still enabled, and this RFD discloses it.
-- The Cloudflare API token is an environment secret limited to the existing
-  Worker. Only `preflight-auth` and `deploy` receive it.
 - The first `spock_lsp` publication uses `SPOCK_LSP_BOOTSTRAP_TOKEN`: a
   crates.io token with only the publish-new scope, for exactly `spock_lsp`,
   that expires within a day. It is used only for that crate's first upload, in
@@ -182,12 +174,11 @@ or ignored directory.
 
 ### Rollout and validation
 
-Locally: the Bun tests for the coordinator, planner, publisher, site helper and
-verifier; actionlint; a site build; and the oracle baseline. What can only be
+Locally: the Bun tests for the coordinator, planner, publisher and
+verifier; actionlint; and the oracle baseline. What can only be
 proven by a real release:
 
 - that the first npm OIDC publication is trusted;
-- that Cloudflare write scopes are sufficient;
 - that Cargo repacks byte-for-byte on the runners;
 - that the native runners build and test all five targets.
 
@@ -200,13 +191,15 @@ proven by a real release:
      used within two days. If the window lapses, recreate it; never publish a
      test version.
    - All eleven existing crates: the same repository, workflow and environment.
-3. Add `CLOUDFLARE_API_TOKEN` and `SPOCK_LSP_BOOTSTRAP_TOKEN` to the `release`
-   environment from your own device. Never paste either into chat or logs.
+3. For a release that adds a crate, add a publish-new token for exactly that
+   crate as `SPOCK_LSP_BOOTSTRAP_TOKEN` in the `release` environment. Never
+   paste it into chat or logs.
 4. `bun run release --version X.Y.0 --plan`. Review any manual promotion paths.
 5. Run the oracle baseline, then `bun run release --version X.Y.0`.
 6. Approve the `release` environment deployment in GitHub.
 7. Watch `--status` until `Verify release` succeeds.
-8. Revoke the bootstrap token, delete the secret, and configure `spock_lsp` trust.
+8. Deploy the site from the released commit: `cd sites/spock.leostera.dev && bun run deploy`.
+9. Revoke the bootstrap token, delete the secret, and configure `spock_lsp` trust.
 
 ## Drawbacks
 

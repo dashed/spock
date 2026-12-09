@@ -3,7 +3,7 @@ import { copyFileSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { ARCHIVES, CRATES, NPM, OUTPUT, TARGETS, archiveName, checkVersions, object,
   parseManifest, parseSha, parseTag, parseVersion, positiveId, requireThat, sameNames, type Manifest } from "./release/model";
-import { hash, identity, localFile, requirePublisher, run, sourceGuard, tarFiles, tarMember, verifyFiles, verifyCargoPackages, verifySiteBinding } from "./release/io";
+import { hash, identity, localFile, requirePublisher, run, sourceGuard, tarFiles, tarMember, verifyFiles, verifyCargoPackages } from "./release/io";
 import { publishCrates, publishGithub, publishNpm, reconcile } from "./release/publish";
 import { bootstrapGc } from "./release/bootstrap";
 import { checkReleaseEnvironment, checkSourceCi } from "./release/environment";
@@ -85,7 +85,6 @@ export async function createManifest(root: string, tag: string, source: string, 
     archives: Object.fromEntries(ARCHIVES.map(n => [n, identity(root, `${OUTPUT}/archives/${n}`)])),
     npm: Object.fromEntries(NPM.map(n => [n, identity(root, `${OUTPUT}/npm-tarballs/${n}.tgz`)])),
     crates: Object.fromEntries(CRATES.map(n => [n, identity(root, `${OUTPUT}/crates/${n}-${version}.crate`)])),
-    siteManifest: identity(root, `${OUTPUT}/site/manifest.json`),
   });
   await inspectPayloads(root, manifest);
   return manifest;
@@ -119,8 +118,6 @@ async function main(): Promise<void> {
     assertCredentialIsolation(Bun.env);
     await preflight(manifest.tag, manifest.source);
     verifyFiles(root, manifest);
-    requireThat(Bun.env.RUNNER_TEMP, "required immutable site artifact directory is missing");
-    verifySiteBinding(manifest, join(Bun.env.RUNNER_TEMP, "spock-site"));
     await inspectPayloads(root, manifest);
     console.log(JSON.stringify(await reconcile(manifest, root), null, 2));
     if (command === "apply") {

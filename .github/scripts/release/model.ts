@@ -112,7 +112,6 @@ export interface Manifest {
   archives: Record<string, FileIdentity>;
   npm: Record<string, FileIdentity>;
   crates: Record<string, FileIdentity>;
-  siteManifest: FileIdentity;
 }
 
 function parseFile(raw: unknown, expected: string): FileIdentity {
@@ -141,7 +140,6 @@ export function parseManifest(raw: unknown): Manifest {
     archives: parseInventory(data.archives, ARCHIVES, n => `${OUTPUT}/archives/${n}`),
     npm,
     crates: parseInventory(data.crates, CRATES, n => `${OUTPUT}/crates/${n}-${version}.crate`),
-    siteManifest: parseFile(data.siteManifest, `${OUTPUT}/site/manifest.json`),
   };
 }
 

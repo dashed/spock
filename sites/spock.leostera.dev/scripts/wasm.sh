@@ -1,6 +1,7 @@
 #!/bin/sh
-# Build the playground module once, with full source identity and served-file hashes.
-# Releases stage/test this output; release-site.ts deploys it with cf --prebuilt.
+# Builds spock's wasm module (crates/spock_wasm/build.sh, RFD0011) into public/try/pkg for the
+# playground, with build.json saying which spock it is. `bun run deploy` runs it first, so the
+# site always ships the wasm of the commit it is deployed from.
 set -eu
 site="$(cd "$(dirname "$0")/.." && pwd)"
 repo="$(cd "$site/../.." && pwd)"
@@ -23,5 +24,9 @@ mkdir -p "$out"
 # package.json aren't needed.
 cp "$repo/crates/spock_wasm/pkg/spock.js" "$repo/crates/spock_wasm/pkg/spock_wasm.js" \
   "$repo/crates/spock_wasm/pkg/spock_wasm_bg.wasm" "$out/"
-bun "$site/scripts/wasm-metadata.ts"
-echo "wasm.sh: $(wc -c < "$out/spock_wasm_bg.wasm" | tr -d ' ') bytes of wasm in $out; identity and hashes in build.json"
+version="$(sed -n 's/^version = "\(.*\)"$/\1/p' "$repo/Cargo.toml" | head -1)"
+commit="$(git -C "$repo" rev-parse --short HEAD)"
+dirty=""
+git -C "$repo" diff --quiet HEAD -- crates || dirty="+"
+printf '{ "version": "%s", "commit": "%s%s" }\n' "$version" "$commit" "$dirty" > "$out/build.json"
+echo "wasm.sh: spock $version ($commit$dirty), $(wc -c < "$out/spock_wasm_bg.wasm" | tr -d ' ') bytes of wasm in $out"

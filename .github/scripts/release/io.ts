@@ -18,17 +18,10 @@ export function identity(root: string, path: string): FileIdentity {
 }
 export function verifyFiles(root: string, manifest: Manifest): void {
   for (const file of [...Object.values(manifest.archives), ...Object.values(manifest.npm),
-    ...Object.values(manifest.crates), manifest.siteManifest]) {
+    ...Object.values(manifest.crates)]) {
     const actual = identity(root, file.path);
     requireThat(actual.size === file.size && actual.sha256 === file.sha256, `local artifact changed: ${file.path}`);
   }
-}
-export function verifySiteBinding(manifest: Manifest, directory: string): void {
-  const path = resolve(directory, "manifest.json");
-  requireThat(lstatSync(path).isFile() && !lstatSync(path).isSymbolicLink(), "invalid external site manifest");
-  const bytes = readFileSync(path);
-  requireThat(bytes.byteLength === manifest.siteManifest.size && hash(bytes) === manifest.siteManifest.sha256,
-    "external site artifact differs from frozen release inventory");
 }
 export function verifyCargoPackages(root: string, manifest: Manifest, names: readonly string[] = CRATES): void {
   for (const name of names) {
