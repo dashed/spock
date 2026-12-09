@@ -37,11 +37,21 @@ jobs:
         with:
           toolchain: "1.100.1"
           components: clippy,rustfmt
-      - name: Install the SMT solver used by prove and check tests
-        run: sudo apt-get update && sudo apt-get install -y z3
+      - name: Install the Z3 release the prove and check tests expect
+        run: |
+          set -euo pipefail
+          archive="$RUNNER_TEMP/z3.zip"
+          curl -q --fail --silent --show-error --location --output "$archive" \
+            https://github.com/Z3Prover/z3/releases/download/z3-5.4.1/z3-5.4.1-x64-glibc-2.39.zip
+          echo "b548bac48ef2452b4e09ea2945cf4b011d5f43fcf39e4799df268ee7e0769d85  $archive" | sha256sum --check --strict
+          unzip -q "$archive" -d "$RUNNER_TEMP/z3"
+          echo "$RUNNER_TEMP/z3/z3-5.4.1-x64-glibc-2.39/bin" >> "$GITHUB_PATH"
+      - run: z3 --version
       - run: bun .github/scripts/release-ci.ts bootstrap-gc
       - run: cargo gc fmt --all -- --check
-      - run: cargo gc test --workspace --locked --no-fail-fast --config 'profile.dev.package."*".opt-level=0'
+      # GPU parity needs Metal or CUDA, which hosted Linux runners lack; it runs on a GPU host before tagging.
+      - run: cargo gc test --workspace --exclude spock_gpu --locked --no-fail-fast --config 'profile.dev.package."*".opt-level=0'
+      - run: cargo gc test -p spock_gpu --lib --test bitvec_eligibility --test nat_eligibility --test probability_eligibility --test membench --locked --no-fail-fast --config 'profile.dev.package."*".opt-level=0'
       - run: cargo gc clippy --workspace --all-targets --locked --config 'profile.dev.package."*".opt-level=0' -- -D warnings
       - run: cargo gc test -p spock_engine --locked --config 'profile.dev.package."*".opt-level=0'
         env:
