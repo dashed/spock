@@ -130,7 +130,13 @@ describe("source lease", () => {
     ["rev-parse refs/tags/" + tag + "^{commit}"]: source,
     "rev-parse refs/remotes/origin/main": source, "status --porcelain --untracked-files=all": "",
     "remote get-url origin": "https://github.com/leostera/spock",
+    [`fetch --force --no-tags origin +refs/tags/${tag}:refs/tags/${tag} +refs/heads/main:refs/remotes/origin/main`]: "",
   };
+  test("re-fetches the published tag before reading it", async () => {
+    const calls: string[] = [];
+    await sourceGuard(tag, source, async args => { calls.push(args.slice(1).join(" ")); return { exitCode: 0, stdout: replies[args.slice(1).join(" ")]! }; });
+    expect(calls.findIndex(c => c.startsWith("fetch "))).toBeLessThan(calls.indexOf("cat-file -t refs/tags/" + tag));
+  });
   test("exact clean annotated source accepted", async () => {
     await sourceGuard(tag, source, async args => ({ exitCode: 0, stdout: replies[args.slice(1).join(" ")]! }));
   });

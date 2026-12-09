@@ -81,15 +81,19 @@ export async function jsonRemote(read: ReadRemote, url: string, missing = false)
 }
 export async function sourceGuard(tag: string, source: string, runner: Runner = run): Promise<void> {
   const git = async (...args: string[]) => (await runner(["git", ...args])).stdout;
+  // A fork's origin cannot supply the release source lease.
+  const origin = await git("remote", "get-url", "origin");
+  requireThat(origin === `https://github.com/${REPO}` || origin === `https://github.com/${REPO}.git`
+    || origin === `git@github.com:${REPO}.git`, "unexpected origin repository");
+  // actions/checkout writes the pushed tag as a lightweight ref to the commit, so read the
+  // published tag object and main again before checking them.
+  await git("fetch", "--force", "--no-tags", "origin",
+    `+refs/tags/${tag}:refs/tags/${tag}`, "+refs/heads/main:refs/remotes/origin/main");
   requireThat(await git("rev-parse", "HEAD") === source, "HEAD differs from release source");
   requireThat(await git("cat-file", "-t", `refs/tags/${tag}`) === "tag", "release tag must be annotated");
   requireThat(await git("rev-parse", `refs/tags/${tag}^{commit}`) === source, "tag source differs");
   requireThat(await git("rev-parse", "refs/remotes/origin/main") === source, "upstream main differs; release freeze broken");
   requireThat(await git("status", "--porcelain", "--untracked-files=all") === "", "release source is dirty");
-  // A fork's origin cannot supply the release source lease.
-  const origin = await git("remote", "get-url", "origin");
-  requireThat(origin === `https://github.com/${REPO}` || origin === `https://github.com/${REPO}.git`
-    || origin === `git@github.com:${REPO}.git`, "unexpected origin repository");
 }
 export function requirePublisher(manifest: Manifest, env: Record<string, string | undefined>): void {
   requireThat(env.GITHUB_ACTIONS === "true" && env.GITHUB_REPOSITORY === REPO
