@@ -334,6 +334,11 @@ describe("workflow permission and ordering contract", () => {
     const publish = steps.findIndex(s => typeof s.run === "string" && s.run.includes("--channel crates"));
     expect(reconcile).toBeGreaterThanOrEqual(0); expect(publish).toBeGreaterThan(reconcile);
   });
+  test("stage and apply keep verified .crate files; publish --dry-run deletes them", () => {
+    const text = JSON.stringify(workflow);
+    expect(text).not.toContain("--dry-run");
+    expect(text.split("cargo gc package --workspace --exclude spock_oracle --exclude spock_wasm --locked")).toHaveLength(3);
+  });
   test("the release publishes packages only; the site is deployed separately", () => {
     expect(jobs.site).toBeUndefined();
     expect(JSON.stringify(workflow)).not.toContain("CLOUDFLARE_API_TOKEN");
