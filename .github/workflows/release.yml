@@ -133,6 +133,10 @@ jobs:
 
   stage:
     needs: build
+    permissions:
+      contents: read
+      actions: read
+      deployments: read
     runs-on: ubuntu-24.04
     timeout-minutes: 60
     steps:
@@ -179,6 +183,8 @@ jobs:
         run: cargo gc package --workspace --exclude spock_oracle --exclude spock_wasm --locked
       - name: Freeze complete tested file inventory
         shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
         run: bun .github/scripts/release-ci.ts manifest --tag "$GITHUB_REF_NAME" --source "$GITHUB_SHA" --out target/release-ci/manifest.json
       # Preserve this EXACT artifact name/content for the independent verifier.
       - uses: actions/upload-artifact@v4

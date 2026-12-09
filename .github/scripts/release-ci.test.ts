@@ -257,11 +257,33 @@ describe("successful mocked publication and retry", () => {
     expect(calls.flat()).not.toContain("--clobber");
     calls.length = 0; await publishNpm(manifest, root, io); expect(calls).toHaveLength(0);
   });
+  test("a changed Cargo repack stops before any upload", async () => {
+    const root = temporary(), manifest = makeManifest(root), docs = new Map<string, unknown | Uint8Array | null>();
+    mkdirSync(join(root, "target/package"), { recursive: true });
+    for (const name of CRATES) {
+      docs.set(`https://crates.io/api/v1/crates/${name}/${version}`, name === "spock_cache" ? null
+        : { version: { crate: name, num: version, yanked: false, checksum: hash(bytes) } });
+      docs.set(`https://static.crates.io/crates/${name}/${name}-${version}.crate`, bytes);
+      docs.set(`https://crates.io/api/v1/crates/${name}`, { crate: { id: name } });
+    }
+    const { io } = mockIo(docs, { CARGO_REGISTRY_TOKEN: "fixture-oidc" });
+    const commands: string[][] = [];
+    io.run = async args => {
+      commands.push(args);
+      if (args[2] === "package") writeFileSync(join(root, `target/package/spock_cache-${version}.crate`), "changed");
+      return { exitCode: 0, stdout: "" };
+    };
+    const cwd = process.cwd();
+    try {
+      process.chdir(root);
+      await expect(publishCrates(manifest, io)).rejects.toThrow("Cargo repack differs");
+    } finally { process.chdir(cwd); }
+    expect(commands.map(args => args[2])).toEqual(["package"]);
+  });
   test("real first-LSP plan scopes bootstrap credential to exactly one package", async () => {
     const root = temporary(), manifest = makeManifest(root), docs = new Map<string, unknown | Uint8Array | null>();
     mkdirSync(join(root, "target/package"), { recursive: true });
     for (const name of CRATES) {
-      writeFileSync(join(root, `target/package/${name}-${version}.crate`), bytes);
       docs.set(`https://crates.io/api/v1/crates/${name}/${version}`, null);
       docs.set(`https://crates.io/api/v1/crates/${name}`, name === "spock_lsp" ? null : { crate: { id: name } });
     }
@@ -271,9 +293,15 @@ describe("successful mocked publication and retry", () => {
       if (args.includes("metadata")) return { exitCode: 0, stdout: JSON.stringify({ packages: CRATES.map(name => ({
         name, dependencies: name === "spock-cli" ? [{ name: "spock_lsp", kind: null }] : [],
       })) }) };
-      if (!args.includes("--dry-run")) {
-        const excluded = args.flatMap((a, i) => a === "--exclude" ? [args[i + 1]!] : []);
-        const selected = CRATES.filter(n => !excluded.includes(n));
+      expect(args).not.toContain("--dry-run");
+      const excluded = args.flatMap((a, i) => a === "--exclude" ? [args[i + 1]!] : []);
+      const selected = CRATES.filter(n => !excluded.includes(n));
+      if (args[2] === "package") {
+        expect(excluded).toContain("spock_oracle"); expect(excluded).toContain("spock_wasm");
+        expect(env?.CARGO_REGISTRY_TOKEN).toBeUndefined();
+        expect(env?.SPOCK_LSP_BOOTSTRAP_TOKEN).toBeUndefined();
+        for (const name of selected) writeFileSync(join(root, `target/package/${name}-${version}.crate`), bytes);
+      } else if (args[2] === "publish") {
         uploads.push({ selected, token: env?.CARGO_REGISTRY_TOKEN });
         expect(env?.SPOCK_LSP_BOOTSTRAP_TOKEN).toBeUndefined();
         for (const name of selected) {
@@ -347,10 +375,24 @@ describe("workflow permission and ordering contract", () => {
   test("build and staging have no publication permissions/secrets", () => {
     for (const name of ["build", "stage"]) {
       const job = object(jobs[name], name);
-      expect(job.environment).toBeUndefined(); expect(job.permissions).toBeUndefined();
+      expect(job.environment).toBeUndefined();
+      const permissions = object(job.permissions ?? workflow.permissions, "permissions");
+      expect(Object.values(permissions).every(value => value === "read")).toBe(true);
       expect(JSON.stringify(job)).not.toContain("secrets.");
     }
     expect(object(workflow.permissions, "permissions")).toEqual({ contents: "read" });
+  });
+  test("every preflight call has authenticated read access to CI and environment", () => {
+    for (const name of ["source", "stage", "apply"]) {
+      const job = object(jobs[name], name);
+      const permissions = object(job.permissions, "permissions");
+      expect(permissions.actions).toBe("read"); expect(permissions.deployments).toBe("read");
+      for (const raw of job.steps as unknown[]) {
+        const step = object(raw, "step");
+        if (typeof step.run !== "string" || !/release-ci.ts (preflight|manifest|reconcile|apply)\b/.test(step.run)) continue;
+        expect(object(step.env, "env").GH_TOKEN).toBe("${{ github.token }}");
+      }
+    }
   });
   test("Cargo packaging and exact hashes checked before OIDC mint", () => {
     const warm = steps.findIndex(s => typeof s.run === "string" && s.run.includes("cargo-packages"));

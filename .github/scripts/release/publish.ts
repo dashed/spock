@@ -138,7 +138,10 @@ export async function publishCrates(manifest: Manifest, io: Providers = provider
       // Never hand the bootstrap credential to another selected package.
       requireThat(batch.names.length === 1 && batch.names[0] === "spock_lsp", "invalid bootstrap batch");
     }
-    await io.run([...args, "--dry-run"], { ...noOtherCredentials, CARGO_REGISTRY_TOKEN: undefined });
+    // publish --dry-run removes its .crate files. package verifies and retains the
+    // exact selection for comparison; unlike publish it also selects unpublished members.
+    await io.run(["cargo", "gc", "package", ...args.slice(3), "--exclude", "spock_oracle", "--exclude", "spock_wasm"],
+      noOtherCredentials);
     // Cargo repackages during publish. Compare this exact selection BEFORE upload,
     // then verify remote bytes afterwards; never allow dirty/no-verify packing.
     verifyCargoPackages(process.cwd(), manifest, batch.names);
