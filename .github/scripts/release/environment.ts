@@ -35,7 +35,8 @@ export async function checkSourceCi(source: string, read: ReadRemote = readRemot
   const url = `https://api.github.com/repos/${REPO}/actions/workflows/ci.yml/runs?head_sha=${source}&branch=main&event=push&per_page=100`;
   assertSourceCi(await jsonRemote(read, url), source);
 }
-export async function checkReleaseEnvironment(tag: string, read: ReadRemote = (url, missing) => readRemote(url, missing, null)): Promise<void> {
+// Authenticated reads: anonymous API calls from shared runner addresses hit rate limits (HTTP 403).
+export async function checkReleaseEnvironment(tag: string, read: ReadRemote = readRemote): Promise<void> {
   parseTag(tag);
   const api = `https://api.github.com/repos/${REPO}/environments/release`;
   const env = await jsonRemote(read, api);
