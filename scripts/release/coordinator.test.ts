@@ -1,4 +1,4 @@
-import { afterEach, expect, test } from "bun:test";
+import { afterEach, beforeEach, expect, test } from "bun:test";
 import { cpSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
@@ -15,7 +15,20 @@ function temp(): string {
   roots.push(root);
   return root;
 }
-afterEach(() => { for (const root of roots.splice(0)) rmSync(root, { recursive: true, force: true }); });
+// The operator command refuses to mutate from CI; these tests simulate an operator.
+const ci = process.env.CI;
+beforeEach(() => { delete process.env.CI; });
+afterEach(() => {
+  if (ci === undefined) delete process.env.CI; else process.env.CI = ci;
+  for (const root of roots.splice(0)) rmSync(root, { recursive: true, force: true });
+});
+
+test("the operator command refuses to mutate from CI", async () => {
+  const { root, run, state, version } = harness(true);
+  process.env.CI = "true";
+  await expect(execute(root, run, options(version, "--resume", "--confirm", `v${version}`))).rejects.toThrow("CI");
+  expect(mutations(state.calls)).toEqual([]);
+});
 
 const environment = () => ({ name: "release", protection_rules: [{ type: "required_reviewers",
   reviewers: [{ type: "User", reviewer: { id: 854222 } }] }],
