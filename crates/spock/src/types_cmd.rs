@@ -23,8 +23,12 @@ pub struct TypesArgs {
 }
 
 pub fn run(args: TypesArgs) -> ExitCode {
-    let (_, program) = match load_with_root(&args.spec, args.model.as_deref(), args.root.as_deref())
-    {
+    let (_, program) = match load_with_root(
+        &args.spec,
+        args.model.as_deref(),
+        args.root.as_deref(),
+        crate::in_color(&std::io::stderr()),
+    ) {
         Ok(loaded) => loaded,
         Err(not) => {
             eprint!("{}", not.text);

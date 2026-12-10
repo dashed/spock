@@ -4,10 +4,7 @@
 //! JSON lines in discovery order.
 
 use std::{
-    fmt::Write as _,
-    fs,
     io::{self, Write},
-    path::PathBuf,
     sync::Mutex,
 };
 
@@ -37,7 +34,6 @@ pub(crate) struct Presentation {
 /// `finish`, not swallowed or converted into model evidence.
 pub(crate) struct Reporter {
     presentation: Presentation,
-    json_out: Option<PathBuf>,
     state: Mutex<ReportState>,
     progress: crate::proof_progress::Progress,
 }
@@ -49,10 +45,9 @@ struct ReportState {
 }
 
 impl Reporter {
-    pub(crate) fn new(presentation: Presentation, json_out: Option<PathBuf>) -> Self {
+    pub(crate) fn new(presentation: Presentation) -> Self {
         Reporter {
             presentation,
-            json_out,
             state: Mutex::new(ReportState::default()),
             progress: crate::proof_progress::Progress::new(presentation.output == Output::Full),
         }
@@ -97,14 +92,6 @@ impl Reporter {
                 }
             }
         }
-        if let Some(path) = &self.json_out {
-            let mut buf = String::new();
-            for (case, run) in cases.iter().zip(runs) {
-                let _ = writeln!(buf, "{}", actual_json(case, run, self.presentation));
-            }
-            fs::write(path, buf)
-                .map_err(|err| io::Error::new(err.kind(), format!("{}: {err}", path.display())))?;
-        }
         out.flush()
     }
 }
@@ -133,17 +120,42 @@ impl Reporter {
         }
         // Notes are model-scoped and are emitted under the same lock as the result.
         // Quiet stays quiet; its unexpected reports below carry the authoritative detail.
-        if self.presentation.output != Output::Quiet {
-            let mut err = io::stderr().lock();
-            if let Actual::NotRun(not) = &run.actual
-                && let Err(error) = write!(err, "{}", not.problem.detail)
-            {
-                state.error = Some(error);
-            }
-            for note in &run.notes {
-                if let Err(error) = writeln!(err, "{note}") {
+        // JsonLines emits structured JSON lines on stderr so merged stdout/stderr stays valid JSONL.
+        match self.presentation.output {
+            Output::Quiet => {}
+            Output::Full => {
+                let mut err = io::stderr().lock();
+                if let Actual::NotRun(not) = &run.actual
+                    && let Err(error) = write!(err, "{}", not.problem.detail)
+                {
                     state.error = Some(error);
-                    break;
+                }
+                for note in &run.notes {
+                    if let Err(error) = writeln!(err, "{note}") {
+                        state.error = Some(error);
+                        break;
+                    }
+                }
+            }
+            Output::JsonLines => {
+                let mut err = io::stderr().lock();
+                if let Actual::NotRun(not) = &run.actual {
+                    let line = crate::json_stderr_diagnostic(
+                        &case.spec,
+                        case.model(),
+                        &not.problem.message,
+                        &not.problem.detail,
+                    );
+                    if let Err(error) = writeln!(err, "{line}") {
+                        state.error = Some(error);
+                    }
+                }
+                for note in &run.notes {
+                    let line = crate::json_stderr_note(&case.spec, case.model(), note);
+                    if let Err(error) = writeln!(err, "{line}") {
+                        state.error = Some(error);
+                        break;
+                    }
                 }
             }
         }

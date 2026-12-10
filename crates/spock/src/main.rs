@@ -103,7 +103,7 @@ struct CheckArgs {
     #[arg(long, value_name = "N")]
     max_distinct: Option<u64>,
     /// Print the selected models' IR instead of checking them.
-    #[arg(long, conflicts_with_all = ["json", "json_out", "quiet"])]
+    #[arg(long, conflicts_with_all = ["json", "quiet"])]
     ir: bool,
     /// Run GPU-accelerated bit-packed exact-state model checking when eligible (RFD0010),
     /// falling back to the CPU engine otherwise.
@@ -191,6 +191,7 @@ fn load_with_root(
     spec: &str,
     model: Option<&str>,
     root: Option<&std::path::Path>,
+    color: bool,
 ) -> Result<(String, Program), NotLoaded> {
     let source = std::fs::read_to_string(spec).map_err(|err| NotLoaded {
         text: format!("{spec}: {err}\n"),
@@ -216,7 +217,7 @@ fn load_with_root(
         Ok(program) => return Ok((source, program)),
         Err(diagnostics) => diagnostics,
     };
-    let text = spock_report::diagnostics(&diagnostics, spec, &source, in_color(&std::io::stderr()));
+    let text = spock_report::diagnostics(&diagnostics, spec, &source, color);
     // A report has one outcome, the first error; the text has every one.
     let Some(first) = diagnostics.first() else {
         return Err(NotLoaded {
@@ -238,7 +239,11 @@ fn check(args: CheckArgs) -> ExitCode {
     let defaults = match config::load(&args.config) {
         Ok(defaults) => defaults,
         Err(error) => {
-            eprintln!("error: {error}");
+            if args.suite.json {
+                eprintln!("{}", json_stderr_error(&error.to_string()));
+            } else {
+                eprintln!("error: {error}");
+            }
             return ExitCode::from(SPEC_ERROR);
         }
     };
@@ -277,4 +282,43 @@ fn in_color(stream: &impl std::io::IsTerminal) -> bool {
 
 fn location(path: &str, source: &str, span: Span) -> json::Location {
     json::Location::at(path, source, span.lo)
+}
+
+/// Structured single-line JSON records emitted on stderr when `--json` is active, so callers
+/// that merge stdout and stderr (such as BEAM ports) still receive valid JSON lines.
+pub(crate) fn json_stderr_error(message: &str) -> String {
+    serde_json::json!({
+        "version": 1,
+        "kind": "error",
+        "message": message,
+    })
+    .to_string()
+}
+
+pub(crate) fn json_stderr_note(spec: &str, model: Option<&str>, message: &str) -> String {
+    serde_json::json!({
+        "version": 1,
+        "kind": "note",
+        "spec": spec,
+        "model": model,
+        "message": message,
+    })
+    .to_string()
+}
+
+pub(crate) fn json_stderr_diagnostic(
+    spec: &str,
+    model: Option<&str>,
+    message: &str,
+    detail: &str,
+) -> String {
+    serde_json::json!({
+        "version": 1,
+        "kind": "diagnostic",
+        "spec": spec,
+        "model": model,
+        "message": message,
+        "detail": detail,
+    })
+    .to_string()
 }

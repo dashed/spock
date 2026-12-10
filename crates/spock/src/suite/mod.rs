@@ -36,9 +36,6 @@ pub(crate) struct SuiteArgs {
     /// Print one machine-readable report per model, as JSON lines.
     #[arg(long, conflicts_with = "quiet")]
     pub(crate) json: bool,
-    /// Write the `--json` report (JSON lines) to FILE without changing stdout or stderr.
-    #[arg(long, value_name = "FILE")]
-    pub(crate) json_out: Option<PathBuf>,
     /// Print completion dots/E, then unexpected details and the summary. Does not change grading.
     #[arg(long)]
     pub(crate) quiet: bool,
@@ -73,10 +70,11 @@ pub(crate) fn execute(args: SuiteArgs, engine: Engine, command: CommandKind) -> 
         model: args.model,
         filter: args.filter,
     };
-    let cases = match select::select(&selection, crate::in_color(&io::stdout())) {
+    let color = !args.json && crate::in_color(&io::stdout());
+    let cases = match select::select(&selection, color) {
         Ok(cases) => cases,
         Err(error) => {
-            let _ = writeln!(io::stderr().lock(), "error: {error}");
+            write_stderr_error(args.json, &error.to_string());
             return ExitCode::from(crate::SPEC_ERROR);
         }
     };
@@ -86,14 +84,12 @@ pub(crate) fn execute(args: SuiteArgs, engine: Engine, command: CommandKind) -> 
         (_, true) => Output::Quiet,
         _ => Output::Full,
     };
-    let reporter = Reporter::new(
-        Presentation { output, grading, proof: command == CommandKind::Prove },
-        args.json_out,
-    );
+    let reporter =
+        Reporter::new(Presentation { output, grading, proof: command == CommandKind::Prove });
     let budget = match WorkerBudget::from_flag(args.workers) {
         Ok(budget) => budget,
         Err(error) => {
-            let _ = writeln!(io::stderr().lock(), "error: {error}");
+            write_stderr_error(args.json, &error.to_string());
             return ExitCode::from(crate::SPEC_ERROR);
         }
     };
@@ -101,7 +97,7 @@ pub(crate) fn execute(args: SuiteArgs, engine: Engine, command: CommandKind) -> 
         engine,
         cache: CacheSettings { enabled: !args.no_cache, dir: args.cache_dir },
         budget,
-        color: crate::in_color(&io::stdout()),
+        color,
         // The suite's model-scoped observer owns progress; engine stdout/stderr mustn't
         // interleave with a completion block or quiet line.
         engine_progress: false,
@@ -110,10 +106,10 @@ pub(crate) fn execute(args: SuiteArgs, engine: Engine, command: CommandKind) -> 
     let result = reporter.watch(|| run::run(&cases, &config, &reporter));
     let runs = &result.runs;
     for error in &result.infrastructure_errors {
-        let _ = writeln!(io::stderr().lock(), "error: {error}");
+        write_stderr_error(args.json, error);
     }
     if let Err(error) = reporter.finish(&cases, runs, start.elapsed().as_secs_f64()) {
-        let _ = writeln!(io::stderr().lock(), "error: couldn't write suite report: {error}");
+        write_stderr_error(args.json, &format!("couldn't write suite report: {error}"));
         return ExitCode::from(crate::SPEC_ERROR);
     }
     if result.infrastructure_errors.is_empty() {
@@ -143,6 +139,15 @@ fn exit_code(runs: &[CaseRun], grading: Grading) -> u8 {
         return 15;
     }
     0
+}
+
+fn write_stderr_error(json: bool, message: &str) {
+    let mut err = io::stderr().lock();
+    if json {
+        let _ = writeln!(err, "{}", crate::json_stderr_error(message));
+    } else {
+        let _ = writeln!(err, "error: {message}");
+    }
 }
 
 /// An explicit root without paths is itself the suite directory; there is no search fallback.
