@@ -29,10 +29,12 @@ describe('spock.leostera.dev worker', () => {
     expect(html).toContain('tear_spock');
     expect(html).toContain('spock_trace::turmoil');
     expect(html).toContain('src="/spock.svg"');
-    expect(html).toContain('176/176');
-    expect(html).toContain('179/179');
-    expect(html).toContain('historical transcript');
-    expect(html).toContain('historical figures do not validate the 0.15.0 release');
+    expect(html).toContain('src="/logos/vitest.svg"');
+    expect(html).toContain('src="/logos/rust.svg"');
+    expect(html).toContain('tla-ts');
+    expect(html).toContain('Quint');
+    expect(html).toContain('everystate');
+    expect(html).toContain('data-bench-replay');
     expect(html).toContain('href="/book"');
     expect(html).toContain('href="/install.md">install.md</a>');
     expect(html).toContain('data-copy="Fetch and follow the instructions at https://spock.leostera.dev/install.md to set up spock in this project."');

@@ -6,53 +6,33 @@
 import { esc } from './html.ts';
 import { INSTALL_GUIDE_PATH, onboardPrompt } from './onboarding.ts';
 import { EXAMPLES_CATALOGUE, EXAMPLES_VERSION, FEATURE_EXAMPLES, exampleSource } from './preview.ts';
-import { compareCard, gpuTable, gpuVsCpuTable, heroBenchChart, proveTable } from './results.ts';
+import { compareCard, gpuTable, heroBenchChart, proveTable } from './results.ts';
 import { GPU_RUN, paintCode, paintTerminal, STEPS } from './sessions.ts';
 
-const WALKTHROUGH_VERSION = '0.12.0';
 const AGENTS = ['claude', 'codex', 'opencode', 'pi'];
 
-const INSTALL_MODES = [
-  {
-    id: 'cli',
-    label: 'CLI',
-    cmd: 'curl -fsSL https://spock.leostera.dev/install.sh | sh',
-  },
-  {
-    id: 'vitest',
-    label: 'Vitest',
-    cmd: 'npm install -D vitest-spock spock-cli',
-  },
-  {
-    id: 'tear',
-    label: 'Tear',
-    cmd: 'npm install -D tear-spock spock-cli @anomaly/tear',
-  },
-  {
-    id: 'rust',
-    label: 'Rust',
-    cmd: 'cargo add --dev spock_trace tear_spock',
-  },
-] as const;
+interface EcosystemLogo {
+  name: string;
+  logo: string;
+  mono?: boolean;
+}
 
-const WORKS_WITH = [
-  'Vitest',
-  'Tear (TS & Rust)',
-  'cargo test',
-  'Tokio Turmoil',
-  'Cloudflare Workers',
-  'Durable Objects',
-  'Go',
-  'pytest',
-  'Jest',
-  'Ruby',
-  'Elixir & Gleam',
-  'Kotlin',
-  'C#',
-  'Swift',
-  'Z3 & cvc5',
-  'Metal & CUDA',
-] as const;
+const WORKS_WITH: EcosystemLogo[] = [
+  { name: 'Vitest', logo: 'vitest.svg' },
+  { name: 'TypeScript', logo: 'typescript.svg' },
+  { name: 'Rust', logo: 'rust.svg', mono: true },
+  { name: 'Cloudflare', logo: 'cloudflare.svg' },
+  { name: 'Go', logo: 'go.svg' },
+  { name: 'pytest', logo: 'pytest.svg' },
+  { name: 'Jest', logo: 'jest.svg' },
+  { name: 'Ruby', logo: 'ruby.svg' },
+  { name: 'Elixir', logo: 'elixir.svg' },
+  { name: 'Erlang', logo: 'erlang.svg' },
+  { name: 'Gleam', logo: 'gleam.svg' },
+  { name: 'Kotlin', logo: 'kotlin.svg' },
+  { name: 'Swift', logo: 'swift.svg' },
+  { name: 'C#', logo: 'csharp.svg' },
+];
 
 const STOCK_LEDGER_SPEC = `// spec/stock_ledger.spock
 const STOCK: Int;
@@ -72,9 +52,13 @@ impl State {
         State { free: self.free + 1, held: self.held - 1 }
     }
 
-    action next(self) -> State { any { self.reserve(), self.cancel() } }
+    action next(self) -> State {
+        any { self.reserve(), self.cancel() }
+    }
 
-    fn conservation(self) -> Bool { self.free + self.held == STOCK }
+    fn conservation(self) -> Bool {
+        self.free + self.held == STOCK
+    }
 }
 
 model conserved {
@@ -105,8 +89,8 @@ const INTEGRATIONS: IntegrationTab[] = [
     label: 'Vitest',
     pkg: 'vitest-spock',
     file: 'warehouse.test.ts',
-    tag: 'Node & Cloudflare Workers',
-    summary: 'Drop-in Vitest matcher and Durable Objects trace bridge with action & field coverage gates.',
+    tag: 'Node & Workers',
+    summary: 'Drop-in Vitest matcher and Durable Objects trace bridge with coverage gates.',
     install: 'npm install -D vitest-spock spock-cli',
     specFile: 'spec/stock_ledger.spock',
     specCode: STOCK_LEDGER_SPEC,
@@ -137,7 +121,7 @@ test("warehouse follows the spec", async () => {
     pkg: 'tear-spock',
     file: 'warehouse.tear.ts',
     tag: 'MBT & PBT Shrinking',
-    summary: 'Wrap any @anomaly/tear model or property test — Tear shrinks divergences to the shortest sequence and emits a tpbt1_ replay token.',
+    summary: 'Wrap any @anomaly/tear test — divergences shrink to a tpbt1_ replay token.',
     install: 'npm install -D tear-spock spock-cli @anomaly/tear',
     specFile: 'spec/stock_ledger.spock',
     specCode: STOCK_LEDGER_SPEC,
@@ -176,15 +160,11 @@ export default withSpock(
     pkg: 'spock_trace',
     file: 'tests/warehouse.rs',
     tag: 'tracing · log · OTLP',
-    summary: 'Zero-spock production code: emit standard tracing or log events and assert conformance automatically on drop inside cargo test.',
+    summary: 'Capture existing tracing or log events in cargo test — zero prod dependency.',
     install: 'cargo add --dev spock_trace --features tracing',
     specFile: 'spec/stock_ledger.spock',
     specCode: STOCK_LEDGER_SPEC,
-    code: `// Cargo.toml
-// [dev-dependencies]
-// spock_trace = { version = "0.15", features = ["tracing"] }
-
-use spock_trace::{Coverage, Spec};
+    code: `use spock_trace::{Coverage, Spec};
 
 const LEDGER: Spec<'static> =
     Spec::new("spec/stock_ledger.spock", Some("conserved"));
@@ -194,13 +174,15 @@ fn warehouse_follows_spec() {
     let run = spock_trace::tracing::capture();
     let mut app = Warehouse::new(2);
 
-    // Production code emits plain tracing::info!(target: "spock", ...):
+    // Production code emits plain tracing::info!(target: "spock", ...)
     app.reserve();
     app.cancel();
 
     let matched = LEDGER.assert_conforms(&run);
     matched.assert_coverage(
-        &Coverage::new().require_all_actions().require_all_fields(),
+        &Coverage::new()
+            .require_all_actions()
+            .require_all_fields(),
     );
 }`,
   },
@@ -209,13 +191,12 @@ fn warehouse_follows_spec() {
     label: 'Turmoil',
     pkg: 'spock_trace::turmoil',
     file: 'tests/distributed_sim.rs',
-    tag: 'Deterministic Network Sim',
-    summary: 'Sweep deterministic Tokio Turmoil seeds with TCP partitions, latency, and random scheduling — replay any failing seed with SPOCK_TURMOIL_SEED.',
+    tag: 'Deterministic Sim',
+    summary: 'Sweep Tokio Turmoil seeds under partitions and replay with SPOCK_TURMOIL_SEED.',
     install: 'cargo add --dev spock_trace --features turmoil',
     specFile: 'spec/stock_ledger.spock',
     specCode: STOCK_LEDGER_SPEC,
-    code: `// Enable features = ["turmoil"] on spock_trace in [dev-dependencies]
-use std::time::Duration;
+    code: `use std::time::Duration;
 use spock_trace::{Coverage, Spec};
 
 const LEDGER: Spec<'static> =
@@ -242,8 +223,8 @@ fn cluster_conforms_across_partitions() {
     label: 'Tear (Rust)',
     pkg: 'tear_spock',
     file: 'tests/tear_trial.rs',
-    tag: 'SpockTrial & SpockProperty',
-    summary: 'Per-trial MBT conformance and PBT shrinking in Rust with Tear FailureWire payloads and automatic concurrent-round handling.',
+    tag: 'SpockTrial & PBT',
+    summary: 'Per-trial MBT & PBT conformance in Rust with Tear FailureWire shrinking.',
     install: 'cargo add --dev tear_spock',
     specFile: 'spec/stock_ledger.spock',
     specCode: STOCK_LEDGER_SPEC,
@@ -258,10 +239,8 @@ fn tear_trial_checks_every_quiet_step() {
     let mut trial = SpockTrial::new(LEDGER)
         .coverage(Coverage::new().require_all_actions().require_all_fields());
 
-    // Boot (step 0)
     trial.check_step(0, json!({ "free": 2, "held": 0 })).unwrap();
 
-    // Step 1 & 2 — divergence returns Tear FailureWire so Tear shrinks it:
     trial.record_action(1, "reserve", ()).unwrap();
     trial.check_step(1, json!({ "free": 1, "held": 1 })).unwrap();
 
@@ -274,13 +253,12 @@ fn tear_trial_checks_every_quiet_step() {
     label: 'Any Language',
     pkg: 'spock trace --json',
     file: 'trace_runner.sh',
-    tag: 'Go · Python · BEAM · Swift · +6',
-    summary: 'Strict JSON-lines on both stdout and stderr — safe even when stdout/stderr merge (BEAM ports). 10 tested reference integrations in the repo.',
+    tag: '10+ languages',
+    summary: 'Strict JSON-lines on stdout and stderr — safe for Go, Python, BEAM, Swift, and more.',
     install: 'spock trace spec/stock_ledger.spock - --model conserved --json',
     specFile: 'spec/stock_ledger.spock',
     specCode: STOCK_LEDGER_SPEC,
-    code: `# Pipe observed NDJSON post-states from any test runner:
-# Go, pytest, Jest, Ruby, Elixir, Erlang, Gleam, Kotlin, C#, Swift
+    code: `# Pipe observed NDJSON post-states from any test runner
 cat <<'EOF' | spock trace spec/stock_ledger.spock - --model conserved --json
 {"state":{"free":2,"held":0}}
 {"action":"reserve","args":[],"state":{"free":1,"held":1}}
@@ -288,12 +266,11 @@ cat <<'EOF' | spock trace spec/stock_ledger.spock - --model conserved --json
 EOF
 
 # Exit codes:
-#   0   matches (with optional --require-all-actions / --require-all-fields)
+#   0   matches (with optional action & field coverage gates)
 #   12  invariant violated on the observed trace
-#   13  step property violated
 #   14  diverges from every allowed behavior (exact line & nearest step)
 #   16  coverage gate missed
-#   150 spec or trace error (emitted as JSON lines on both stdout & stderr)`,
+#   150 spec or trace error (JSON lines on stdout & stderr)`,
   },
 ];
 
@@ -303,7 +280,6 @@ interface Tab {
   summary: string;
 }
 
-/** A vertical tablist of numbered steps. */
 function steps(prefix: string, label: string, items: Tab[], numbered: boolean): string {
   const buttons = items
     .map(
@@ -333,14 +309,15 @@ function walkthrough(): string {
     </div>`;
 }
 
+/** Join line spans with empty string so <pre> renders single-spaced lines (never double-spaced). */
 function paintNumberedCode(source: string): string {
   return paintCode(source)
     .split('\n')
     .map(
       (line, i) =>
-        `<span class="code-line"><span class="code-ln" aria-hidden="true">${i + 1}</span><span class="code-txt">${line}</span></span>`,
+        `<span class="code-line"><span class="code-ln" aria-hidden="true">${i + 1}</span><span class="code-txt">${line || ' '}</span></span>`,
     )
-    .join('\n');
+    .join('');
 }
 
 function integrationsStage(): string {
@@ -393,7 +370,10 @@ function integrationsStage(): string {
 }
 
 function worksWithStrip(): string {
-  const group = WORKS_WITH.map((item) => `<span class="works-with-item">${esc(item)}</span>`).join('\n          ');
+  const group = WORKS_WITH.map(
+    (item) =>
+      `<span class="works-with-item"><img class="works-with-logo${item.mono ? ' is-mono' : ''}" src="/logos/${item.logo}" width="20" height="20" alt="" loading="lazy"><span>${esc(item.name)}</span></span>`,
+  ).join('\n          ');
   return `<section class="works-with" aria-label="Works with your toolchain">
   <div class="container works-with-inner">
     <span class="works-with-label">WORKS WITH</span>
@@ -418,7 +398,7 @@ function featureExamples(): string {
         <h3>${esc(topic)}</h3>
         <p>${esc(question)}</p>
         <p class="example-links"><a href="${exampleSource(file)}"><code>${esc(file)}</code></a>
-          <span aria-hidden="true"> · </span><a href="${chapter}">Read ${esc(chapterTitle)}</a></p>
+          <span aria-hidden="true"> · </span><a href="${chapter}">${esc(chapterTitle)}</a></p>
       </li>`,
   ).join('');
   return `
@@ -426,7 +406,7 @@ function featureExamples(): string {
     <div class="container">
       <div class="band-head">
         <h2 id="examples">Five questions to ask of a model</h2>
-        <p>Read the examples online or run them with the Spock ${EXAMPLES_VERSION} CLI. The <a class="inline-link" href="/try">browser playground</a> has its own build and example list. <a class="inline-link" href="${EXAMPLES_CATALOGUE}">Browse the examples catalogue on GitHub →</a></p>
+        <p>Run them in the <a class="inline-link" href="/try">browser playground</a> or with the Spock ${EXAMPLES_VERSION} CLI. <a class="inline-link" href="${EXAMPLES_CATALOGUE}">Browse examples →</a></p>
       </div>
       <ul class="preview-examples">${examples}
       </ul>
@@ -434,22 +414,11 @@ function featureExamples(): string {
   </section>`;
 }
 
-function installBlock(): string {
-  const switcher = INSTALL_MODES.map(
-    (m, i) =>
-      `<button type="button" data-install-cmd="${esc(m.cmd)}" aria-pressed="${i === 0}">${esc(m.label)}</button>`,
-  ).join('');
-  const first = INSTALL_MODES[0];
+function onboardBlock(): string {
   const marks = AGENTS.map((a) => `<img src="/logos/${a}.svg" width="20" height="20" alt="">`).join('');
   return `<div class="install-block">
-      <div class="bundler-switch" role="group" aria-label="Install target">${switcher}</div>
       <div class="hero-actions">
-        <button class="install-cmd" type="button" data-install-output data-copy="${esc(first.cmd)}" data-toast="Install command copied">
-          <span class="cmd-prompt" aria-hidden="true">$</span>
-          <span class="cmd-text">${esc(first.cmd)}</span>
-          <span class="cmd-copy-icon" aria-hidden="true">⧉</span>
-        </button>
-        <button class="onboard-btn" type="button" data-copy="${esc(onboardPrompt)}" data-toast="Prompt copied: paste it into your agent">
+        <button class="onboard-btn" type="button" data-copy="${esc(onboardPrompt)}" data-toast="Prompt copied — paste it into your agent">
           <span>Onboard your agent</span>
           <span class="marks" aria-hidden="true">${marks}</span>
         </button>
@@ -508,12 +477,12 @@ export function landing(): string {
   <div class="container hero-grid">
     <div class="hero-copy">
       <h1 id="title">Formal verification <span class="hero-accent">for agents</span> and your existing toolchain.</h1>
-      <p class="hero-lede">Write one typed <code>.spock</code> specification. Exhaustively check every reachable state on CPU or GPU, prove invariants for any <em>N</em>, then hold your real code to the spec inside <code>Vitest</code>, <code>Tear</code>, <code>cargo test</code>, and <code>Turmoil</code>.</p>
-      ${installBlock()}
+      <p class="hero-lede">Write one typed <code>.spock</code> spec. Exhaustively check every state on CPU or GPU, prove invariants for any <em>N</em>, and hold real code to the spec in your test runner.</p>
+      ${onboardBlock()}
     </div>
     <div class="hero-chart-col">
       <div class="hero-chart-mascot">
-        <img class="mark" src="/spock.svg" width="52" height="52" alt="">
+        <img class="mark" src="/spock.svg" width="48" height="48" alt="">
         <span class="hero-chart-brand">spock</span>
       </div>
       ${heroBenchChart()}
@@ -527,8 +496,8 @@ ${worksWithStrip()}
   <section class="band" id="integrations" aria-labelledby="integrations-heading">
     <div class="container">
       <div class="band-head">
-        <h2 id="integrations-heading">Hold your real code to the spec, inside your test runner</h2>
-        <p>Agents write the <code>.spock</code> spec, find design bugs before coding, and wire runtime conformance directly into your test suite — zero shadow models, dev dependencies only. Every integration checks observed post-states with optional action &amp; field coverage gates.</p>
+        <h2 id="integrations-heading">Hold your real code to the spec</h2>
+        <p>Write the <code>.spock</code> spec once, then check observed test runs inside Vitest, Tear, <code>cargo test</code>, Turmoil, or any language — dev dependencies only.</p>
       </div>
       ${integrationsStage()}
     </div>
@@ -538,7 +507,7 @@ ${worksWithStrip()}
     <div class="container">
       <div class="band-head">
         <h2 id="walkthrough-heading">From a draft spec to a proof</h2>
-        <p>TLA+’s two-phase commit, ported to spock with one guard missing. Every panel is a historical transcript from spock ${WALKTHROUGH_VERSION}, not a fresh 0.14.0 run. Version 0.14.0 also grades model expectations and adds summaries; <a class="inline-link" href="https://github.com/leostera/spock/blob/main/docs/migration.md">see the migration guide</a> for raw exits and new syntax. New to formal specs? <a class="inline-link" href="/book">The Little Checker</a> teaches spock from zero.</p>
+        <p>Two-phase commit with one guard missing — checked, proved, fixed, and traced. New to formal specs? <a class="inline-link" href="/book">The Little Checker</a> teaches spock from zero.</p>
       </div>
       ${walkthrough()}
     </div>
@@ -550,21 +519,18 @@ ${worksWithStrip()}
     <div class="container">
       <div class="band-head">
         <h2 id="speed-heading">Every state, exactly, fast</h2>
-        <p>Models compile to native code with Cranelift, and states are stored whole rather than as hashes, so two states never collide. <code>--gpu</code> runs the same search on Apple Silicon through Metal or on NVIDIA GPUs through CUDA, and falls back to the CPU for anything it cannot take.</p>
+        <p>Cranelift JIT on CPU and Metal or CUDA on GPU, storing every state whole with zero hash collisions.</p>
       </div>
       ${compareCard()}
-      <p class="section-note">Recorded corpus runs include 176/176 TLC comparisons and 179/179 comparisons against an earlier Spock baseline. These historical figures do not validate the 0.15.0 release or replace its release checks.</p>
 
       <div class="sub-band" id="gpu">
         <div class="band-head">
           <h3>On the GPU</h3>
-          <p>Starting the GPU costs 30–70 ms, so <code>--gpu</code> pays off once a check takes more than about 70 ms on the CPU. End to end, warm, on one M4 Pro, in alternating runs:</p>
+          <p><code>--gpu</code> compiles the same exact-state search to Metal on Apple Silicon or CUDA on Linux, falling back to CPU when needed.</p>
         </div>
-        <div class="table-card">${gpuVsCpuTable()}</div>
-        <p class="section-note">Breadth-first search time, with the same run’s end-to-end time in parentheses. The RTX 2080 Ti is a separate Linux machine.</p>
         <pre class="run">${paintTerminal(GPU_RUN)}</pre>
         <div class="table-card">${gpuTable()}</div>
-        <p class="section-note">warpspec stores 64-bit fingerprints, and spock stores exact states. spock’s M4 Pro times are the best of several runs on an idle machine, and warpspec’s come from separate runs on the same M4 Pro, so the two columns are not a head-to-head result. *TLC’s configuration also checks two temporal properties; the GPU runs check safety only.</p>
+        <p class="section-note">GPU BFS time, with end-to-end wall clock in parentheses.</p>
       </div>
     </div>
   </section>
@@ -573,7 +539,7 @@ ${worksWithStrip()}
     <div class="container">
       <div class="band-head">
         <h2 id="proofs-heading">Proofs for any N</h2>
-        <p>A built-in EPR prover first, then Z3 or cvc5, with every obligation cached by content. Combine finite checks, inductive proofs, and runtime trace conformance from a single <code>.spock</code> source of truth.</p>
+        <p>Built-in EPR prover first, then Z3 or cvc5, with every obligation cached by content.</p>
       </div>
       <div class="table-card">${proveTable()}</div>
     </div>

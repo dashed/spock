@@ -1,0 +1,58 @@
+{
+  "date": "2026-12-10",
+  "machine": "Apple M4 Pro (12 workers)",
+  "notes": "Exact distinct-state model checking across checkers; spock run with --exact --workers 12 --no-cache; TLC OpenJDK 27 -workers 12; everystate 0.4.1 -workers 12; tla-ts 0.0.21 -workers 12; Quint 0.33.1 verify --backend tlc (workers=12).",
+  "specs": {
+    "two_phase_7": {
+      "protocol": "TwoPhase (7 RMs)",
+      "distinct_states": 296448,
+      "wall_s": {
+        "spock": 0.51,
+        "everystate": 1.59,
+        "tla-ts": 3.09,
+        "TLC": 6.61,
+        "Quint": 24.05
+      }
+    },
+    "lamport_mutex": {
+      "protocol": "LamportMutex (3 procs)",
+      "distinct_states": 724274,
+      "wall_s": {
+        "spock --gpu": 0.11,
+        "spock": 0.35,
+        "tla-ts": 1.05,
+        "everystate": 1.14,
+        "TLC": 4.15
+      }
+    },
+    "ewd840_6": {
+      "protocol": "EWD840 (N = 6)",
+      "distinct_states": 36990,
+      "wall_s": {
+        "spock": 0.36,
+        "everystate": 0.39,
+        "TLC": 3.86,
+        "Quint": 13.41
+      }
+    },
+    "paxos_commit": {
+      "protocol": "PaxosCommit (2 RMs)",
+      "distinct_states": 1321761,
+      "wall_s": {
+        "spock --gpu": 0.13,
+        "spock": 0.96,
+        "everystate": 4.84,
+        "TLC": 21.56
+      }
+    },
+    "bakery": {
+      "protocol": "Bakery (2 procs)",
+      "distinct_states": 655200,
+      "wall_s": {
+        "spock": 0.25,
+        "everystate": 2.23,
+        "TLC": 5.33
+      }
+    }
+  }
+}
