@@ -285,6 +285,15 @@ action receive(self, p: Proc) -> State {
   `Net` unpinned expand automatically across every `impl Net` in scope (`m[Net=GoodNet]`,
   `m[Net=ShittyNet]`), or pin one with `type Net = GoodNet;`. Wrapper structs compose over
   concrete impls (`struct Flaky { inner: Mem }`).
+- **Generics (`<T>`):** `type` (variants and aliases), `struct`, `trait`, `impl`, and
+  `any Trait<..>` accept explicit type parameters (`type Res<T, E> = | Ok(T) | Err(E)`,
+  `trait Net<N, M> { .. }`, `struct GoodNet<N, M> { .. }`,
+  `impl<N, M> Net<N, M> for GoodNet<N, M> { .. }`, `net: any Net<Node, Msg>`). Everything
+  monomorphizes with no type inference; pass explicit turbofish args when constructing
+  associated items (`Net::<Node, Msg>::init()`, `Bag::<K, V>::empty()`, `Res::<Int, Err>::Ok(1)`)
+  or annotate `let net: any Net<Node, Msg> = Net::init();`. Pin generic traits in a model with
+  `type Net<Node, Msg> = GoodNet<Node, Msg>;` (or short `type Net<Node, Msg> = GoodNet;`).
+  Use `use m { type T = ..; const N = ..; }` when parameterizing a whole spec by constants.
 - `Self { ..self, x: 1, m: self.m.update(k, v) }` is `self` with `x` and `m` replaced.
   Everything it doesn't name stays the same, so there is no `UNCHANGED`. `..base` comes
   first, `Self` is the type of the `impl`, and `Self { ..self, x }` is short for `x: x`.

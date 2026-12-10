@@ -488,7 +488,7 @@ impl Reader<'_> {
                 let values: Vec<&Expr> = args.iter().map(|a| &a.value).collect();
                 self.payload(*id, ctor, &values, e, at)
             }
-            (ExprKind::Struct { path, fields, base }, Type::Def(id)) => {
+            (ExprKind::Struct { path, fields, base, .. }, Type::Def(id)) => {
                 if let Some(base) = base {
                     return Err(at.error(base.span, "a trace's struct has no `..base`"));
                 }

@@ -282,7 +282,15 @@ impl<'a> Annotator<'a> {
         for entry in entries {
             match entry {
                 ModelEntry::Atoms { span, .. } => self.brace(*span, Group::Tight)?,
-                ModelEntry::Type { target, .. } => self.work.push(Visit::Type(target)),
+                ModelEntry::Type { ty, ty_args, target, span } => {
+                    if !ty_args.is_empty() {
+                        let range = Span { lo: ty.span.hi, hi: target.span.lo };
+                        self.angle_group(range)?;
+                        self.work.extend(ty_args.iter().map(Visit::Type));
+                    }
+                    let _ = span;
+                    self.work.push(Visit::Type(target));
+                }
                 ModelEntry::Const { value, .. } => self.work.push(Visit::Expr(value)),
                 ModelEntry::Set { value, .. } => {
                     if let ExprKind::Seq(items) = &value.kind
@@ -324,13 +332,27 @@ impl<'a> Annotator<'a> {
                 self.work.push(Visit::Type(&c.ty));
                 self.work.extend(c.value.iter().map(Visit::Expr));
             }
-            Item::Type(t) => self.type_definition(t)?,
+            Item::Type(t) => {
+                if !t.type_params.is_empty() {
+                    let end = t.type_params.last().expect("param").span.hi;
+                    self.angle_group(Span { lo: t.name.span.hi, hi: end + 2 })?;
+                }
+                self.type_definition(t)?;
+            }
             Item::Struct(s) => {
+                if !s.type_params.is_empty() {
+                    let brace = self.punct(s.span, Punct::LBrace)?;
+                    self.angle_group(Span { lo: s.name.span.hi, hi: self.tokens[brace].span.lo })?;
+                }
                 self.brace(s.span, Group::Rows)?;
                 self.collection(s.span, Punct::LBrace, !s.fields.is_empty())?;
                 self.work.extend(s.fields.iter().map(|f| Visit::Type(&f.ty)));
             }
             Item::Trait(t) => {
+                if !t.type_params.is_empty() {
+                    let brace = self.punct(t.span, Punct::LBrace)?;
+                    self.angle_group(Span { lo: t.name.span.hi, hi: self.tokens[brace].span.lo })?;
+                }
                 self.brace(t.span, Group::Block)?;
                 for m in &t.items {
                     if let Some(sp) = m.self_param
@@ -343,6 +365,21 @@ impl<'a> Annotator<'a> {
                 }
             }
             Item::Impl(i) => {
+                let brace = self.punct(i.span, Punct::LBrace)?;
+                let header_end = self.tokens[brace].span.lo;
+                if !i.type_params.is_empty() {
+                    self.angle_group(Span { lo: i.span.lo, hi: header_end })?;
+                }
+                if let Some(tr) = &i.trait_path
+                    && !i.trait_args.is_empty()
+                {
+                    self.angle_group(Span { lo: tr.span.hi, hi: i.ty.span.lo })?;
+                    self.work.extend(i.trait_args.iter().map(Visit::Type));
+                }
+                if !i.ty_args.is_empty() {
+                    self.angle_group(Span { lo: i.ty.span.hi, hi: header_end })?;
+                    self.work.extend(i.ty_args.iter().map(Visit::Type));
+                }
                 self.brace(i.span, Group::Block)?;
                 for f in i.items.iter().skip(1) {
                     self.boundary(f.span.lo, Break::Blank);
@@ -403,28 +440,48 @@ impl<'a> Annotator<'a> {
         Ok(())
     }
 
+    fn angle_group(&mut self, range: Span) -> Result<(), Diagnostic> {
+        let Some(open) = self.find_punct(range, Punct::Lt) else {
+            return Ok(());
+        };
+        let mut depth = 0usize;
+        let mut close = None;
+        for t in self.in_span(Span { lo: self.tokens[open].span.lo, hi: range.hi }) {
+            match t.token.tok {
+                Tok::Punct(Punct::Lt) => depth += 1,
+                Tok::Punct(Punct::Gt) => {
+                    depth = depth.saturating_sub(1);
+                    if depth == 0 {
+                        close = Some(t.index);
+                        break;
+                    }
+                }
+                _ => {}
+            }
+        }
+        let close = close.ok_or_else(|| {
+            Diagnostic::new(range, "formatter could not locate a generic type closer")
+        })?;
+        self.layout.tokens[open].container =
+            Some(Container { close, style: Group::Tight, trailing_comma: false });
+        self.layout.tokens[open].glue_left = true;
+        Ok(())
+    }
+
     fn ty(&mut self, ty: &'a TypeExpr) -> Result<(), Diagnostic> {
         match &ty.kind {
             TypeExprKind::Path(path, args) => {
-                let range = Span { lo: path.span.hi, hi: ty.span.hi };
-                if let Some(open) = self.find_punct(range, Punct::Lt) {
-                    let close = self
-                        .in_span(Span { lo: self.tokens[open].span.hi, hi: range.hi })
-                        .rev()
-                        .find_map(|t| (t.token.tok == Tok::Punct(Punct::Gt)).then_some(t.index))
-                        .ok_or_else(|| {
-                            Diagnostic::new(
-                                range,
-                                "formatter could not locate a generic type closer",
-                            )
-                        })?;
-                    self.layout.tokens[open].container =
-                        Some(Container { close, style: Group::Tight, trailing_comma: false });
-                    self.layout.tokens[open].glue_left = true;
+                if !args.is_empty() {
+                    self.angle_group(Span { lo: path.span.hi, hi: ty.span.hi })?;
                 }
                 self.work.extend(args.iter().map(Visit::Type));
             }
-            TypeExprKind::AnyTrait(_) => {}
+            TypeExprKind::AnyTrait(path, args) => {
+                if !args.is_empty() {
+                    self.angle_group(Span { lo: path.span.hi, hi: ty.span.hi })?;
+                }
+                self.work.extend(args.iter().map(Visit::Type));
+            }
             TypeExprKind::Tuple(types) => self.work.extend(types.iter().map(Visit::Type)),
             TypeExprKind::Range { lo, hi, .. } => {
                 self.work.push(Visit::Expr(lo));
@@ -515,11 +572,22 @@ impl<'a> Annotator<'a> {
                 self.work.push(Visit::Expr(value));
                 self.binders(binders);
             }
-            ExprKind::Struct { path, fields, base } => {
+            ExprKind::GenericPath { path, type_args, .. } => {
+                if !type_args.is_empty() {
+                    self.angle_group(Span { lo: path.span.hi, hi: e.span.hi })?;
+                    self.work.extend(type_args.iter().map(Visit::Type));
+                }
+            }
+            ExprKind::Struct { path, type_args, fields, base } => {
                 // Keep the base and its field updates on separate, scannable rows.
                 let style =
                     if base.is_some() && !fields.is_empty() { Group::Rows } else { Group::Spaced };
                 let body = Span { lo: path.span.hi, hi: e.span.hi };
+                if !type_args.is_empty() {
+                    let brace = self.punct(body, Punct::LBrace)?;
+                    self.angle_group(Span { lo: path.span.hi, hi: self.tokens[brace].span.lo })?;
+                    self.work.extend(type_args.iter().map(Visit::Type));
+                }
                 self.brace(body, style)?;
                 self.collection(body, Punct::LBrace, !fields.is_empty() || base.is_some())?;
                 for (name, value) in fields {

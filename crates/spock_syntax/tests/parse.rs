@@ -29,6 +29,10 @@ fn sexp(e: &Expr) -> String {
         ExprKind::Int(n) => n.to_string(),
         ExprKind::BitVec(raw) => raw.clone(),
         ExprKind::Path(p) => p.text(),
+        ExprKind::GenericPath { path, member, .. } => match member {
+            Some(m) => format!("{}::{}", path.text(), m.text),
+            None => path.text(),
+        },
         ExprKind::SelfValue => "self".into(),
         ExprKind::Hole => "_".into(),
         ExprKind::Tuple(items) => format!("(tuple {})", list(items)),
@@ -51,7 +55,7 @@ fn sexp(e: &Expr) -> String {
             sexp(value),
             binders.iter().map(binder).collect::<Vec<_>>().join(" ")
         ),
-        ExprKind::Struct { path, fields, base } => {
+        ExprKind::Struct { path, fields, base, .. } => {
             let fields: Vec<String> = fields
                 .iter()
                 .map(|(f, v)| match v {
@@ -495,5 +499,67 @@ model pinned {
     assert!(formatted.contains("fn pending(&self) -> Int"), "{formatted}");
     assert!(formatted.contains("spec fn in_flight(&self) -> Set<Int>"), "{formatted}");
     assert!(formatted.contains("net: any Net"), "{formatted}");
+    assert_eq!(spock_syntax::format(&formatted).expect("idempotent"), formatted);
+}
+
+#[test]
+fn generic_types_structs_traits_impls_and_turbofish_parse_and_format() {
+    let source = "\
+type Result<T, E> =
+    | Ok(T)
+    | Err(E)
+
+trait Net<Node, Msg> {
+    action init() -> Self;
+    action send(self, to: Node, m: Msg) -> (Self, Result<Bool, Int>);
+}
+
+struct Bag<Node, Msg> {
+    flight: Set<(Node, Msg)>,
+}
+
+impl<Node, Msg> Net<Node, Msg> for Bag<Node, Msg> {
+    action init() -> Self { Bag::<Node, Msg> { flight: {} } }
+
+    action send(self, to: Node, m: Msg) -> (Self, Result<Bool, Int>) {
+        (Self { flight: self.flight | {(to, m)} }, Result::<Bool, Int>::Ok(true))
+    }
+}
+
+struct State {
+    net: any Net<Int, Bool>,
+}
+
+impl State {
+    action init() -> State {
+        let net = Net::<Int, Bool>::init();
+        State { net }
+    }
+}
+
+model pinned {
+    type Net<Int, Bool> = Bag<Int, Bool>;
+    init = State::init;
+    next = State::next;
+}
+";
+    let file = parse(source).expect("parses");
+    let Item::Type(ref ty) = file.items[0] else { panic!("expected type") };
+    assert_eq!(ty.type_params.len(), 2);
+    let Item::Trait(ref tr) = file.items[1] else { panic!("expected trait") };
+    assert_eq!(tr.type_params.len(), 2);
+    let Item::Struct(ref st) = file.items[2] else { panic!("expected struct") };
+    assert_eq!(st.type_params.len(), 2);
+    let Item::Impl(ref imp) = file.items[3] else { panic!("expected impl") };
+    assert_eq!(imp.type_params.len(), 2);
+    assert_eq!(imp.trait_args.len(), 2);
+    assert_eq!(imp.ty_args.len(), 2);
+
+    let formatted = spock_syntax::format(source).expect("formats");
+    assert!(formatted.contains("trait Net<Node, Msg>"), "{formatted}");
+    assert!(formatted.contains("impl<Node, Msg> Net<Node, Msg> for Bag<Node, Msg>"), "{formatted}");
+    assert!(formatted.contains("net: any Net<Int, Bool>"), "{formatted}");
+    assert!(formatted.contains("Net::<Int, Bool>::init()"), "{formatted}");
+    assert!(formatted.contains("Bag::<Node, Msg> { flight: {} }"), "{formatted}");
     assert_eq!(spock_syntax::format(&formatted).expect("idempotent"), formatted);
 }

@@ -137,6 +137,7 @@ pub struct ConstItem {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct TypeItem {
     pub name: Ident,
+    pub type_params: Vec<Ident>,
     pub def: TypeDef,
     pub span: Span,
 }
@@ -170,6 +171,7 @@ pub enum Payload {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct StructItem {
     pub name: Ident,
+    pub type_params: Vec<Ident>,
     pub fields: Vec<FieldDecl>,
     pub span: Span,
 }
@@ -181,10 +183,11 @@ pub struct FieldDecl {
     pub span: Span,
 }
 
-/// `trait Net { action init() -> Self; action send(self, m: Msg) -> (Self, Sent); }`.
+/// `trait Net<Node, Msg> { action init() -> Self; action send(self, m: Msg) -> (Self, Sent); }`.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct TraitItem {
     pub name: Ident,
+    pub type_params: Vec<Ident>,
     pub items: Vec<TraitMethod>,
     pub span: Span,
 }
@@ -216,9 +219,12 @@ pub struct SelfParam {
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ImplItem {
-    /// `impl Trait for Type { .. }`, if implementing a trait.
+    pub type_params: Vec<Ident>,
+    /// `impl<T> Trait<T> for Type<T> { .. }`, if implementing a trait.
     pub trait_path: Option<Path>,
+    pub trait_args: Vec<TypeExpr>,
     pub ty: Ident,
+    pub ty_args: Vec<TypeExpr>,
     pub items: Vec<FnItem>,
     pub span: Span,
 }
@@ -263,8 +269,8 @@ pub struct ModelItem {
 pub enum ModelEntry {
     /// `type Proc = {a, b};`.
     Atoms { ty: Ident, atoms: Vec<Ident>, span: Span },
-    /// `type Net = GoodNet;` or `type db::Db = db::Mem;`: pin a trait implementation in this model.
-    Type { ty: Path, target: TypeExpr, span: Span },
+    /// `type Net = GoodNet;` or `type Net<Node, Msg> = Bag<Node, Msg>;`: pin a trait implementation.
+    Type { ty: Path, ty_args: Vec<TypeExpr>, target: TypeExpr, span: Span },
     /// `const N = 3;`.
     Const { name: Ident, value: Expr, span: Span },
     /// `init = State::init;`, `invariants = [..];`, `deadlock = false;`.
@@ -294,8 +300,8 @@ pub struct TypeExpr {
 pub enum TypeExprKind {
     /// `Int`, `Proc`, `Set<T>`, `Map<K, V>`.
     Path(Path, Vec<TypeExpr>),
-    /// `any Net`: an opaque value implementing trait `Net`.
-    AnyTrait(Path),
+    /// `any Net` or `any Net<Node, Msg>`: an opaque value implementing a trait.
+    AnyTrait(Path, Vec<TypeExpr>),
     /// `(A, B)`.
     Tuple(Vec<TypeExpr>),
     /// `lo..hi` or `lo..=hi`.
@@ -334,6 +340,12 @@ pub enum ExprKind {
     BitVec(String),
     /// A name: a local, a constant, a function, a constructor, `State::init`.
     Path(Path),
+    /// A turbofish path: `Net::<Node, Msg>::init` or `Result::<Int, Err>::Ok`.
+    GenericPath {
+        path: Path,
+        type_args: Vec<TypeExpr>,
+        member: Option<Ident>,
+    },
     SelfValue,
     /// `_`: a value a trace doesn't know (RFD0008). A spec has no use for it.
     Hole,
@@ -357,10 +369,11 @@ pub enum ExprKind {
     },
     /// `[a, b]`.
     Seq(Vec<Expr>),
-    /// `S { f: e, g, ..base }`, a struct or a constructor with named fields. A field without a
-    /// value is the local of the same name.
+    /// `S { f: e, g, ..base }` or `S::<T> { .. }`, a struct or a constructor with named fields.
+    /// A field without a value is the local of the same name.
     Struct {
         path: Path,
+        type_args: Vec<TypeExpr>,
         fields: Vec<(Ident, Option<Expr>)>,
         base: Option<Box<Expr>>,
     },
@@ -693,7 +706,15 @@ fn drain_expr(work: &mut Vec<DropNode>, kind: ExprKind) {
             push_expr(work, *value);
             push_binders(work, binders);
         }
-        ExprKind::Struct { fields, base, .. } => {
+        ExprKind::GenericPath { type_args, .. } => {
+            for t in type_args {
+                push_type(work, t);
+            }
+        }
+        ExprKind::Struct { type_args, fields, base, .. } => {
+            for t in type_args {
+                push_type(work, t);
+            }
             for (_, v) in fields {
                 if let Some(e) = v {
                     push_expr(work, e);
@@ -750,12 +771,13 @@ fn drop_iter(first: DropNode) {
         match node {
             DropNode::Expr(kind) => drain_expr(&mut work, kind),
             DropNode::Type(kind) => match kind {
-                TypeExprKind::Path(_, args) | TypeExprKind::Tuple(args) => {
+                TypeExprKind::Path(_, args)
+                | TypeExprKind::AnyTrait(_, args)
+                | TypeExprKind::Tuple(args) => {
                     for t in args {
                         push_type(&mut work, t);
                     }
                 }
-                TypeExprKind::AnyTrait(_) => {}
                 TypeExprKind::Range { lo, hi, .. } => {
                     push_expr(&mut work, *lo);
                     push_expr(&mut work, *hi);
@@ -806,7 +828,7 @@ impl Drop for TypeExpr {
     fn drop(&mut self) {
         match &self.kind {
             TypeExprKind::Path(_, args) if args.is_empty() => {}
-            TypeExprKind::AnyTrait(_) => {}
+            TypeExprKind::AnyTrait(_, args) if args.is_empty() => {}
             TypeExprKind::Tuple(items) if items.is_empty() => {}
             _ => {
                 drop_iter(DropNode::Type(std::mem::replace(

@@ -571,10 +571,11 @@ fn consider_type(ty: &ast::TypeExpr, offset: u32, found: &mut Option<Hit>) {
             }
             args.iter().for_each(|arg| consider_type(arg, offset, found));
         }
-        ast::TypeExprKind::AnyTrait(path) => {
+        ast::TypeExprKind::AnyTrait(path, args) => {
             if contains(path.span, offset) {
                 remember(found, Hit::Type { path: path.clone(), span: path.span });
             }
+            args.iter().for_each(|arg| consider_type(arg, offset, found));
         }
         ast::TypeExprKind::Tuple(items) => {
             items.iter().for_each(|item| consider_type(item, offset, found))
@@ -623,10 +624,11 @@ fn consider_expr(expr: &Expr, offset: u32, found: &mut Option<Hit>) {
         ast::ExprKind::Tuple(items) | ast::ExprKind::Set(items) | ast::ExprKind::Seq(items) => {
             items.iter().for_each(|item| consider_expr(item, offset, found));
         }
-        ast::ExprKind::Struct { path, fields, base } => {
+        ast::ExprKind::Struct { path, type_args, fields, base } => {
             if contains(path.span, offset) {
                 remember(found, Hit::Name { path: path.clone(), span: path.span });
             }
+            type_args.iter().for_each(|arg| consider_type(arg, offset, found));
             for (_, value) in fields {
                 if let Some(value) = value {
                     consider_expr(value, offset, found);
@@ -635,6 +637,12 @@ fn consider_expr(expr: &Expr, offset: u32, found: &mut Option<Hit>) {
             if let Some(base) = base {
                 consider_expr(base, offset, found);
             }
+        }
+        ast::ExprKind::GenericPath { path, type_args, .. } => {
+            if contains(path.span, offset) {
+                remember(found, Hit::Name { path: path.clone(), span: path.span });
+            }
+            type_args.iter().for_each(|arg| consider_type(arg, offset, found));
         }
         ast::ExprKind::If { cond, then, otherwise } => {
             consider_expr(cond, offset, found);

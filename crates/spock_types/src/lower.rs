@@ -40,6 +40,7 @@ fn step_predicate(span: Span, around: Around) -> R<()> {
 
 mod bitvec;
 mod branching;
+mod generics;
 mod history;
 mod make;
 mod nat;
@@ -47,6 +48,7 @@ mod probability;
 mod refine;
 pub(crate) mod traits;
 
+use generics::MonoBody;
 use traits::{Opaque, TraitDef, parse_model_spec, trait_impl_key};
 
 /// Lowers `model` (or the file's only model) and everything it uses to a program, or gives
@@ -224,6 +226,17 @@ fn lower_prepared(
         spec_fns: HashSet::new(),
         trait_actions: HashSet::new(),
         trait_ctor_actions: HashMap::new(),
+        ty_subst: HashMap::new(),
+        generic_types: HashMap::new(),
+        generic_structs: HashMap::new(),
+        generic_impls: HashMap::new(),
+        generic_traits: HashMap::new(),
+        generic_trait_impls: HashMap::new(),
+        mono_types: HashMap::new(),
+        mono_type_stack: HashSet::new(),
+        mono_origin: HashMap::new(),
+        mono_impls_done: HashSet::new(),
+        pending_mono_bodies: Vec::new(),
     };
     lowerer.run()?;
     let program = &mut lowerer.program;
@@ -576,6 +589,28 @@ struct Lowerer<'a> {
     trait_actions: HashSet<ActionId>,
     /// Actions that call a receiver-less trait constructor (`Net::init()`), forbidden in `next`.
     trait_ctor_actions: HashMap<ActionId, ir::Span>,
+    /// Active type-parameter substitutions while monomorphizing a generic item.
+    ty_subst: HashMap<String, Ty>,
+    /// Generic `type` items (aliases and variants), keyed by qualified name.
+    generic_types: HashMap<String, (&'a ast::TypeItem, usize)>,
+    /// Generic `struct` items, keyed by qualified name.
+    generic_structs: HashMap<String, (&'a ast::StructItem, usize)>,
+    /// Generic inherent `impl<..> Struct<..>` templates, keyed by qualified struct name.
+    generic_impls: HashMap<String, Vec<(usize, &'a ast::ImplItem)>>,
+    /// Generic `trait` items, keyed by qualified name.
+    generic_traits: HashMap<String, (&'a ast::TraitItem, usize)>,
+    /// Generic `impl<..> Trait<..> for Target<..>` templates, keyed by qualified trait name.
+    generic_trait_impls: HashMap<String, Vec<(usize, &'a ast::ImplItem)>>,
+    /// Memoized monomorphized types: `(base_qname, arg_tys) -> Ty`.
+    mono_types: HashMap<(String, Vec<Ty>), Ty>,
+    /// Cycle guard while instantiating generic types/structs.
+    mono_type_stack: HashSet<(String, Vec<Ty>)>,
+    /// Reverse map from monomorphized `TypeId` back to `(base_qname, arg_tys)`.
+    mono_origin: HashMap<TypeId, (String, Vec<Ty>)>,
+    /// Monomorphized structs whose inherent `impl<..>` methods have already been instantiated.
+    mono_impls_done: HashSet<TypeId>,
+    /// Worklist of monomorphized method bodies waiting to be lowered.
+    pending_mono_bodies: Vec<MonoBody<'a>>,
 }
 
 #[cfg(target_arch = "wasm32")]
@@ -828,6 +863,13 @@ impl<'a> Lowerer<'a> {
         self.check_spec_fn_isolation().map_err(one)?;
         if self.model.is_some() {
             self.in_unit(0, |this| this.lower_model()).map_err(one)?;
+            if !self.pending_mono_bodies.is_empty() {
+                let more = self.drain_pending_mono_bodies();
+                if !more.is_empty() {
+                    return Err(more);
+                }
+                self.check_spec_fn_isolation().map_err(one)?;
+            }
         }
         self.mark_recursion().map_err(one)
     }
@@ -917,7 +959,47 @@ impl<'a> Lowerer<'a> {
         let file = self.unit().file;
         for item in &file.items {
             let (name, kind, span) = match item {
+                Item::Struct(s) if !s.type_params.is_empty() => {
+                    let key = self.q(&s.name.text);
+                    if self.types.contains_key(&key)
+                        || self.generic_structs.contains_key(&key)
+                        || self.generic_types.contains_key(&key)
+                    {
+                        return err(s.name.span, format!("{key} is declared twice"));
+                    }
+                    let mut seen = HashSet::new();
+                    for p in &s.type_params {
+                        if !seen.insert(p.text.as_str()) {
+                            return err(
+                                p.span,
+                                format!("type parameter {} is declared twice", p.text),
+                            );
+                        }
+                    }
+                    self.generic_structs.insert(key, (s, self.cur));
+                    continue;
+                }
                 Item::Struct(s) => (&s.name, TypeDefKind::Struct(Vec::new()), s.span),
+                Item::Type(t) if !t.type_params.is_empty() => {
+                    let key = self.q(&t.name.text);
+                    if self.types.contains_key(&key)
+                        || self.generic_structs.contains_key(&key)
+                        || self.generic_types.contains_key(&key)
+                    {
+                        return err(t.name.span, format!("{key} is declared twice"));
+                    }
+                    let mut seen = HashSet::new();
+                    for p in &t.type_params {
+                        if !seen.insert(p.text.as_str()) {
+                            return err(
+                                p.span,
+                                format!("type parameter {} is declared twice", p.text),
+                            );
+                        }
+                    }
+                    self.generic_types.insert(key, (t, self.cur));
+                    continue;
+                }
                 Item::Type(t) => match &t.def {
                     ast::TypeDef::Alias(target) => {
                         self.declare_type_name(&t.name, TypeName::Alias(target, self.cur))?;
@@ -1117,6 +1199,7 @@ impl<'a> Lowerer<'a> {
         let file = self.unit().file;
         for item in &file.items {
             match item {
+                Item::Struct(s) if !s.type_params.is_empty() => continue,
                 Item::Struct(s) => {
                     let Some(TypeName::Def(id)) = self.types.get(&self.q(&s.name.text)).copied()
                     else {
@@ -1124,8 +1207,14 @@ impl<'a> Lowerer<'a> {
                     };
                     let fields = self.fields(&s.fields)?;
                     for (idx, decl) in s.fields.iter().enumerate() {
-                        if let TypeExprKind::AnyTrait(path) = &decl.ty.kind {
-                            let trait_key = self.qualify(path);
+                        if let TypeExprKind::AnyTrait(path, targs) = &decl.ty.kind {
+                            let trait_key = if targs.is_empty() {
+                                self.qualify(path)
+                            } else {
+                                let (k, _) =
+                                    self.instantiate_generic_trait(path, targs, decl.ty.span)?;
+                                k
+                            };
                             self.field_opaque.insert((id, idx as u32), trait_key.clone());
                             self.carrier_fields.entry(id).or_default().push((
                                 idx as u32,
@@ -1138,6 +1227,7 @@ impl<'a> Lowerer<'a> {
                     }
                     self.program.types[id.index()].kind = TypeDefKind::Struct(fields);
                 }
+                Item::Type(t) if !t.type_params.is_empty() => continue,
                 Item::Type(ast::TypeItem { name, def: ast::TypeDef::Variant(decls), .. }) => {
                     let Some(TypeName::Def(id)) = self.types.get(&self.q(&name.text)).copied()
                     else {
@@ -1299,7 +1389,7 @@ impl<'a> Lowerer<'a> {
 
     fn ty_inner(&mut self, t: &TypeExpr) -> R<Ty> {
         match &t.kind {
-            TypeExprKind::AnyTrait(path) => self.resolve_any_trait(path, t.span),
+            TypeExprKind::AnyTrait(path, args) => self.resolve_any_trait(path, args, t.span),
             TypeExprKind::Tuple(items) => {
                 let items = items.iter().map(|i| self.ty(i)).collect::<R<Vec<_>>>()?;
                 Ok(self.intern(Type::Tuple(items)))
@@ -1314,24 +1404,36 @@ impl<'a> Lowerer<'a> {
                 if rest.len() != 1 {
                     return err(path.span, format!("there's no type {}", path.text()));
                 }
+                let qkey = self.qualify(path);
+                if unit == self.cur && args.is_empty() {
+                    let name = path.last();
+                    if let Some(&sub) = self.ty_subst.get(&name.text) {
+                        return Ok(sub);
+                    }
+                    if name.text == "Self" {
+                        if let Some(ty) = self.self_ty {
+                            return Ok(ty);
+                        }
+                        return err(
+                            name.span,
+                            "`Self` is the type of a `trait` or `impl`, and this isn't in one",
+                        );
+                    }
+                }
+                if self.generic_structs.contains_key(&qkey) {
+                    return self.instantiate_generic_struct(&qkey, args, t.span);
+                }
+                if self.generic_types.contains_key(&qkey) {
+                    return self.instantiate_generic_type(&qkey, args, t.span);
+                }
                 if unit != self.cur {
                     if !args.is_empty() {
                         return err(t.span, format!("{} takes no type arguments", path.text()));
                     }
-                    let key = self.qualify(path);
                     let written = ast::Ident { text: path.text(), span: path.span };
-                    return self.type_named(&key, &written);
+                    return self.type_named(&qkey, &written);
                 }
                 let name = path.last();
-                if name.text == "Self" && args.is_empty() {
-                    if let Some(ty) = self.self_ty {
-                        return Ok(ty);
-                    }
-                    return err(
-                        name.span,
-                        "`Self` is the type of an `impl` or `trait`, and this isn't in one",
-                    );
-                }
                 let arity = |n: usize| -> R<()> {
                     if args.len() == n {
                         Ok(())
@@ -1873,7 +1975,7 @@ impl<'a> Lowerer<'a> {
 
     // Functions and actions.
 
-    /// The current unit's functions and actions, with their `impl`'s type and optional trait.
+    /// The current unit's non-generic functions and actions, with their `impl`'s type and optional trait.
     fn fn_items(&self) -> Vec<(Option<&'a ast::Ident>, Option<&'a ast::Path>, &'a FnItem)> {
         let mut out = Vec::new();
         let file = self.unit().file;
@@ -1881,6 +1983,16 @@ impl<'a> Lowerer<'a> {
             match item {
                 Item::Fn(f) => out.push((None, None, f)),
                 Item::Impl(i) => {
+                    if !i.type_params.is_empty()
+                        || !i.trait_args.is_empty()
+                        || !i.ty_args.is_empty()
+                        || i.trait_path
+                            .as_ref()
+                            .is_some_and(|p| self.generic_traits.contains_key(&self.qualify(p)))
+                        || self.generic_structs.contains_key(&self.q(&i.ty.text))
+                    {
+                        continue;
+                    }
                     out.extend(i.items.iter().map(|f| (Some(&i.ty), i.trait_path.as_ref(), f)))
                 }
                 _ => {}
@@ -1908,7 +2020,21 @@ impl<'a> Lowerer<'a> {
 
     fn declare_callables(&mut self) -> R<()> {
         for unit in 0..self.units.len() {
-            self.in_unit(unit, |this| this.declare_unit_callables())?;
+            self.in_unit(unit, |this| {
+                let file = this.unit().file;
+                for item in &file.items {
+                    if let Item::Impl(i) = item
+                        && i.trait_path.is_none()
+                        && (!i.type_params.is_empty()
+                            || !i.ty_args.is_empty()
+                            || this.generic_structs.contains_key(&this.q(&i.ty.text)))
+                    {
+                        let key = this.q(&i.ty.text);
+                        this.generic_impls.entry(key).or_default().push((unit, i));
+                    }
+                }
+                this.declare_unit_callables()
+            })?;
         }
         Ok(())
     }
@@ -2031,6 +2157,7 @@ impl<'a> Lowerer<'a> {
                 }
             }
         }
+        errors.extend(self.drain_pending_mono_bodies());
         errors
     }
 
@@ -2169,6 +2296,40 @@ impl<'a> Lowerer<'a> {
                 Ok(self.mk(K::Local(LocalId(0)), ty, span))
             }
             ExprKind::Path(path) => self.path_expr(b, path, want),
+            ExprKind::GenericPath { path, type_args, member } => {
+                let Some(member) = member else {
+                    return err(
+                        span,
+                        format!("{}::<..> must name a constructor or method", path.text()),
+                    );
+                };
+                let key = self.qualify(path);
+                if self.generic_types.contains_key(&key) {
+                    let ty = self.instantiate_generic_type(&key, type_args, span)?;
+                    let Some((id, ctors)) = self.variant_ctors(ty) else {
+                        return err(span, format!("{} is not a variant type", path.text()));
+                    };
+                    let Some(idx) = ctors.iter().position(|c| c.name == member.text) else {
+                        return err(
+                            member.span,
+                            format!("{} has no constructor {}", path.text(), member.text),
+                        );
+                    };
+                    if !ctors[idx].fields.is_empty() {
+                        return err(
+                            span,
+                            format!(
+                                "{}::{} takes {} argument(s)",
+                                path.text(),
+                                member.text,
+                                ctors[idx].fields.len()
+                            ),
+                        );
+                    }
+                    return Ok(self.mk(K::Ctor(id, idx as u32, Vec::new()), ty, span));
+                }
+                err(span, format!("{}::<..>::{} must be called", path.text(), member.text))
+            }
             ExprKind::Tuple(items) => {
                 let wants: Vec<Option<Ty>> = match want.map(|w| self.program.ty(w).clone()) {
                     Some(Type::Tuple(ts)) if ts.len() == items.len() => {
@@ -2277,8 +2438,8 @@ impl<'a> Lowerer<'a> {
             ExprKind::MapOf { key, value, binders } => {
                 self.map_of(b, key, value, binders, want, span)
             }
-            ExprKind::Struct { path, fields, base } => {
-                self.struct_expr(b, path, fields, base.as_deref(), want, span)
+            ExprKind::Struct { path, type_args, fields, base } => {
+                self.struct_expr(b, path, type_args, fields, base.as_deref(), want, span)
             }
             ExprKind::Call { callee, args } => self.call_expr(b, callee, args, want, span),
             ExprKind::Method { receiver, method, args } => {
@@ -2617,6 +2778,18 @@ impl<'a> Lowerer<'a> {
             }
             [ty, name] => {
                 let key = format!("{prefix}{}", ty.text);
+                if self.generic_types.contains_key(&key)
+                    && let Some(w) = want
+                    && let Some((id, ctors)) = self.variant_ctors(w)
+                    && self.mono_origin.get(&id).is_some_and(|(orig, _)| orig == &key)
+                {
+                    return match ctors.iter().position(|c| c.name == name.text) {
+                        Some(i) => Ok(Some((id, i as u32))),
+                        None => {
+                            err(name.span, format!("{} has no constructor {}", ty.text, name.text))
+                        }
+                    };
+                }
                 let id = match self.types.get(&key).copied() {
                     Some(TypeName::Def(id)) => id,
                     // `Color::Black`, where `type Color = lib::Color;`.
@@ -2641,10 +2814,12 @@ impl<'a> Lowerer<'a> {
         }
     }
 
+    #[allow(clippy::too_many_arguments)]
     fn struct_expr(
         &mut self,
         b: &mut Body,
         path: &ast::Path,
+        type_args: &[TypeExpr],
         fields: &[(ast::Ident, Option<Expr>)],
         base: Option<&Expr>,
         want: Option<Ty>,
@@ -2666,26 +2841,56 @@ impl<'a> Lowerer<'a> {
         };
         // `Self`: the struct of the `impl` the body is in.
         let this = match path.segments.as_slice() {
-            [name] if name.text == "Self" => match b.owner.map(|ty| self.program.ty(ty).clone()) {
-                Some(Type::Def(id)) => Some((id, name)),
-                _ => {
-                    return err(
-                        path.span,
-                        "`Self` is the type of an `impl`, and this isn't in one",
-                    );
+            [name] if name.text == "Self" && type_args.is_empty() => {
+                match b.owner.map(|ty| self.program.ty(ty).clone()) {
+                    Some(Type::Def(id)) => Some((id, name)),
+                    _ => {
+                        return err(
+                            path.span,
+                            "`Self` is the type of an `impl`, and this isn't in one",
+                        );
+                    }
                 }
-            },
+            }
             _ => None,
         };
-        // A struct.
+        // A struct (possibly generic via `Bag::<Node, Msg> { .. }` or expected `want`).
         let named = match this {
             Some(found) => Some(found),
             None => match self.scoped(path) {
                 (unit, [name]) => {
                     let key = format!("{}{}", self.units[unit].prefix, name.text);
-                    match self.types.get(&key).copied() {
-                        Some(TypeName::Def(id)) => Some((id, name)),
-                        _ => None,
+                    if self.generic_structs.contains_key(&key) {
+                        if !type_args.is_empty() {
+                            let ty = self.instantiate_generic_struct(&key, type_args, path.span)?;
+                            match *self.program.ty(ty) {
+                                Type::Def(id) => Some((id, name)),
+                                _ => None,
+                            }
+                        } else if let Some(w) = want
+                            && let Type::Def(id) = *self.program.ty(w)
+                            && self.mono_origin.get(&id).is_some_and(|(orig, _)| orig == &key)
+                        {
+                            Some((id, name))
+                        } else {
+                            return err(
+                                path.span,
+                                format!(
+                                    "{} needs type arguments here: write `{}::<..> {{ .. }}`",
+                                    name.text, name.text
+                                ),
+                            );
+                        }
+                    } else if !type_args.is_empty() {
+                        return err(
+                            path.span,
+                            format!("{} takes no type arguments", name.text),
+                        );
+                    } else {
+                        match self.types.get(&key).copied() {
+                            Some(TypeName::Def(id)) => Some((id, name)),
+                            _ => None,
+                        }
                     }
                 }
                 _ => None,
@@ -2819,6 +3024,104 @@ impl<'a> Lowerer<'a> {
         span: Span,
     ) -> R<ir::Expr> {
         use ir::ExprKind as K;
+        if let ExprKind::GenericPath { path, type_args, member } = &callee.kind {
+            let Some(member) = member else {
+                return err(
+                    callee.span,
+                    format!("{}::<..> must name a constructor or method", path.text()),
+                );
+            };
+            let base_key = self.qualify(path);
+            let label = format!("{}::<..>::{}", path.text(), member.text);
+            if self.generic_types.contains_key(&base_key) {
+                let ty = self.instantiate_generic_type(&base_key, type_args, callee.span)?;
+                let Some((id, ctors)) = self.variant_ctors(ty) else {
+                    return err(callee.span, format!("{} is not a variant type", path.text()));
+                };
+                let Some(index) = ctors.iter().position(|c| c.name == member.text) else {
+                    return err(
+                        member.span,
+                        format!("{} has no constructor {}", path.text(), member.text),
+                    );
+                };
+                let params: Vec<Ty> = ctors[index].fields.iter().map(|f| f.ty).collect();
+                let lowered = self.call_args(b, args, &params, &ctors[index].name, span)?;
+                return Ok(self.mk(K::Ctor(id, index as u32, lowered), ty, span));
+            }
+            if self.generic_traits.contains_key(&base_key) {
+                let (inst_key, _) =
+                    self.instantiate_generic_trait(path, type_args, callee.span)?;
+                let Some(sig) = self
+                    .traits
+                    .get(&inst_key)
+                    .and_then(|tr| tr.methods.get(&member.text))
+                    .cloned()
+                else {
+                    return err(
+                        member.span,
+                        format!("trait `{inst_key}` has no method `{}`", member.text),
+                    );
+                };
+                if sig.self_mode.is_some() {
+                    return err(
+                        span,
+                        format!(
+                            "`{inst_key}::{}` takes `self`; call it as a method on `any {inst_key}`",
+                            member.text
+                        ),
+                    );
+                }
+                if sig.kind == FnKind::Action {
+                    return err(
+                        span,
+                        format!("{label} is an action: it takes a step, in an action"),
+                    );
+                }
+                if sig.is_spec && b.ctx == Ctx::Action {
+                    return err(
+                        span,
+                        format!(
+                            "`{inst_key}::{}` is a `spec fn` and cannot be called in an action",
+                            member.text
+                        ),
+                    );
+                }
+                if let Some(Callable::Fn { id, params, ret }) =
+                    self.callables.get(&sig.impl_key).cloned()
+                {
+                    if b.trait_ctor_span.is_none() && sig.ret_opaque.is_opaque() {
+                        b.trait_ctor_span = Some(self.sp(span));
+                    }
+                    let lowered = self.call_args(b, args, &params, &label, span)?;
+                    return Ok(self.mk(K::Call(id, lowered), ret, span));
+                }
+                return Ok(self.mk(K::Bool(false), sig.ret, span));
+            }
+            if self.generic_structs.contains_key(&base_key) {
+                let ty = self.instantiate_generic_struct(&base_key, type_args, callee.span)?;
+                let Type::Def(id) = *self.program.ty(ty) else {
+                    return err(callee.span, format!("there's no function {label}"));
+                };
+                self.ensure_mono_impl(id)?;
+                let def_name = self.program.def(id).name.clone();
+                let key = format!("{def_name}::{}", member.text);
+                let callable = match self.callables.get(&key).cloned() {
+                    Some(c) => Some(c),
+                    None => self.concrete_trait_callable(&def_name, &member.text, span)?,
+                };
+                return match callable {
+                    Some(Callable::Fn { id, params, ret }) => {
+                        let lowered = self.call_args(b, args, &params, &label, span)?;
+                        Ok(self.mk(K::Call(id, lowered), ret, span))
+                    }
+                    Some(Callable::Action { .. }) => {
+                        err(span, format!("{label} is an action: it takes a step, in an action"))
+                    }
+                    _ => err(callee.span, format!("there's no function {label}")),
+                };
+            }
+            return err(callee.span, format!("there's no generic type or trait {}", path.text()));
+        }
         let ExprKind::Path(path) = &callee.kind else {
             return err(callee.span, "only a named function can be called");
         };
@@ -3037,6 +3340,7 @@ impl<'a> Lowerer<'a> {
             return Ok(self.mk(K::Bool(false), sig.ret, span));
         }
         if let Type::Def(id) = *self.program.ty(recv.ty) {
+            self.ensure_mono_impl(id)?;
             let def_name = self.program.def(id).name.clone();
             let key = format!("{def_name}::{name}");
             let callable = match self.callables.get(&key).cloned() {
@@ -4294,7 +4598,14 @@ impl<'a> Lowerer<'a> {
                     out.push(StepPrefix::OneOf(local, set));
                     return Ok(());
                 }
-                if let Some(call) = self.action_call(b, value)? {
+                let want_trait_key = match ty {
+                    Some(t) => match self.type_expr_opaque(t, None) {
+                        Opaque::Trait(k) => Some(k),
+                        _ => None,
+                    },
+                    None => None,
+                };
+                if let Some(call) = self.action_call_with_hint(b, value, want_trait_key.as_deref())? {
                     if let Some(want) = want {
                         self.expect_ty(call.state, want, value.span)?;
                     }
@@ -4473,6 +4784,15 @@ impl<'a> Lowerer<'a> {
 
     /// `e` as a call of an action: `self.step(p)`, `s.step(p)`, `State::step(s, p)`, `step(p)`.
     fn action_call(&mut self, b: &mut Body, e: &Expr) -> R<Option<ActionCall>> {
+        self.action_call_with_hint(b, e, None)
+    }
+
+    fn action_call_with_hint(
+        &mut self,
+        b: &mut Body,
+        e: &Expr,
+        want_trait: Option<&str>,
+    ) -> R<Option<ActionCall>> {
         match &e.kind {
             ExprKind::Method { receiver, method, args } => {
                 // Lower the receiver only if its type could have the action.
@@ -4521,6 +4841,7 @@ impl<'a> Lowerer<'a> {
                     }));
                 }
                 let Type::Def(id) = *self.program.ty(recv.ty) else { return Ok(None) };
+                self.ensure_mono_impl(id)?;
                 let def_name = self.program.def(id).name.clone();
                 let key = format!("{def_name}::{}", method.text);
                 let callable = match self.callables.get(&key).cloned() {
@@ -4547,12 +4868,91 @@ impl<'a> Lowerer<'a> {
                 }))
             }
             ExprKind::Call { callee, args } => {
+                if let ExprKind::GenericPath { path, type_args, member: Some(member) } =
+                    &callee.kind
+                {
+                    let base_key = self.qualify(path);
+                    let label = format!("{}::<..>::{}", path.text(), member.text);
+                    if self.generic_traits.contains_key(&base_key) {
+                        let (inst_key, _) =
+                            self.instantiate_generic_trait(path, type_args, callee.span)?;
+                        if let Some(sig) = self
+                            .traits
+                            .get(&inst_key)
+                            .and_then(|tr| tr.methods.get(&member.text))
+                            .cloned()
+                        {
+                            if sig.kind != FnKind::Action {
+                                return Ok(None);
+                            }
+                            if sig.self_mode.is_some() {
+                                return err(
+                                    e.span,
+                                    format!(
+                                        "`{inst_key}::{}` takes `self`; call it as a method on `any {inst_key}`",
+                                        member.text
+                                    ),
+                                );
+                            }
+                            if let Some(Callable::Action { id, params, ret }) =
+                                self.callables.get(&sig.impl_key).cloned()
+                            {
+                                if b.trait_ctor_span.is_none() && sig.ret_opaque.is_opaque() {
+                                    b.trait_ctor_span = Some(self.sp(e.span));
+                                }
+                                let lowered = self.call_args(b, args, &params, &label, e.span)?;
+                                return Ok(Some(ActionCall {
+                                    action: id,
+                                    args: lowered,
+                                    params,
+                                    state: ret,
+                                    opaque: sig.ret_opaque,
+                                }));
+                            }
+                        }
+                        return Ok(None);
+                    }
+                    if self.generic_structs.contains_key(&base_key) {
+                        let ty =
+                            self.instantiate_generic_struct(&base_key, type_args, callee.span)?;
+                        let Type::Def(id) = *self.program.ty(ty) else { return Ok(None) };
+                        self.ensure_mono_impl(id)?;
+                        let def_name = self.program.def(id).name.clone();
+                        let key = format!("{def_name}::{}", member.text);
+                        let callable = match self.callables.get(&key).cloned() {
+                            Some(c) => Some(c),
+                            None => self.concrete_trait_callable(&def_name, &member.text, e.span)?,
+                        };
+                        let Some(Callable::Action { id, params, ret }) = callable else {
+                            return Ok(None);
+                        };
+                        let lowered = self.call_args(b, args, &params, &label, e.span)?;
+                        return Ok(Some(ActionCall {
+                            action: id,
+                            args: lowered,
+                            params,
+                            state: ret,
+                            opaque: Opaque::None,
+                        }));
+                    }
+                    return Ok(None);
+                }
                 let ExprKind::Path(path) = &callee.kind else { return Ok(None) };
                 // Trait associated action call, e.g. `Net::init()`.
                 if path.segments.len() >= 2 {
                     let (unit, rest) = self.scoped(path);
                     if rest.len() == 2 {
-                        let trait_key = format!("{}{}", self.units[unit].prefix, rest[0].text);
+                        let base_key = format!("{}{}", self.units[unit].prefix, rest[0].text);
+                        let trait_key = if self.traits.contains_key(&base_key) {
+                            base_key
+                        } else if self.generic_traits.contains_key(&base_key)
+                            && let Some(wt) = want_trait
+                            && wt.starts_with(&format!("{base_key}<"))
+                        {
+                            wt.to_owned()
+                        } else {
+                            base_key
+                        };
                         if let Some(sig) = self
                             .traits
                             .get(&trait_key)
@@ -4621,7 +5021,25 @@ impl<'a> Lowerer<'a> {
 
     // The model.
 
-    fn callable(&self, e: &Expr, what: &str) -> R<(String, Callable<'a>)> {
+    fn callable(&mut self, e: &Expr, what: &str) -> R<(String, Callable<'a>)> {
+        if let ExprKind::GenericPath { path, type_args, member: Some(member) } = &e.kind {
+            let base_key = self.qualify(path);
+            if self.generic_structs.contains_key(&base_key) {
+                let ty = self.instantiate_generic_struct(&base_key, type_args, e.span)?;
+                if let Type::Def(id) = *self.program.ty(ty) {
+                    self.ensure_mono_impl(id)?;
+                    let def_name = self.program.def(id).name.clone();
+                    let key = format!("{def_name}::{}", member.text);
+                    if let Some(c) = self.callables.get(&key) {
+                        return Ok((key, c.clone()));
+                    }
+                    return err(
+                        member.span,
+                        format!("there's no function {}::{}", def_name, member.text),
+                    );
+                }
+            }
+        }
         let ExprKind::Path(path) = &e.kind else {
             return err(e.span, format!("{what} names a function: `State::{what}`"));
         };
@@ -4706,7 +5124,7 @@ impl<'a> Lowerer<'a> {
 
     /// The actions `next` reaches that a system doesn't log (RFD0008): each an action of the
     /// state, once, that `next` takes steps of, directly or through other actions.
-    fn hidden(&self, value: &Expr, init: ActionId, next: ActionId, state: Ty) -> R<Vec<ActionId>> {
+    fn hidden(&mut self, value: &Expr, init: ActionId, next: ActionId, state: Ty) -> R<Vec<ActionId>> {
         let actions = &self.program.actions;
         let mut reached = vec![false; actions.len()];
         let mut todo = vec![next];
@@ -4931,7 +5349,7 @@ impl<'a> Lowerer<'a> {
             unreachable!("actions return structs")
         };
         self.program.state = state;
-        let predicates = |this: &Self, key: &str, states: usize| -> R<Vec<FnId>> {
+        let predicates = |this: &mut Self, key: &str, states: usize| -> R<Vec<FnId>> {
             let Some(value) = settings.get(key) else { return Ok(Vec::new()) };
             let mut ids = Vec::new();
             for e in this.list(value) {
@@ -5884,7 +6302,8 @@ fn names_in_inner<'e>(e: &'e Expr, out: &mut HashSet<&'e str>) {
         | ExprKind::Int(_)
         | ExprKind::BitVec(_)
         | ExprKind::SelfValue
-        | ExprKind::Hole => {}
+        | ExprKind::Hole
+        | ExprKind::GenericPath { .. } => {}
         ExprKind::Tuple(items) | ExprKind::Set(items) | ExprKind::Seq(items) => {
             items.iter().for_each(walk)
         }

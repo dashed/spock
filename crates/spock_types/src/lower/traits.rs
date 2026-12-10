@@ -65,8 +65,8 @@ pub(super) struct TraitDef<'a> {
     pub methods: HashMap<String, TraitMethodSig>,
 }
 
-/// Parses an expanded model name like `ring[Net=GoodNet, Disk=CrashDisk]` into
-/// `("ring", [("Net", "GoodNet"), ("Disk", "CrashDisk")])`.
+/// Parses an expanded model name like `ring[Net<Node, Token>=GoodNet, Disk=CrashDisk]` into
+/// `("ring", [("Net<Node, Token>", "GoodNet"), ("Disk", "CrashDisk")])`.
 pub(crate) fn parse_model_spec(spec: &str) -> (&str, Vec<(&str, &str)>) {
     let Some((base, rest)) = spec.split_once('[') else {
         return (spec, Vec::new());
@@ -75,11 +75,25 @@ pub(crate) fn parse_model_spec(spec: &str) -> (&str, Vec<(&str, &str)>) {
         return (spec, Vec::new());
     };
     let mut bindings = Vec::new();
-    for part in inner.split(',') {
-        let part = part.trim();
-        if let Some((tr, imp)) = part.split_once('=') {
-            bindings.push((tr.trim(), imp.trim()));
+    let mut depth = 0usize;
+    let mut start = 0usize;
+    for (i, ch) in inner.char_indices() {
+        match ch {
+            '<' | '(' => depth += 1,
+            '>' | ')' => depth = depth.saturating_sub(1),
+            ',' if depth == 0 => {
+                let part = inner[start..i].trim();
+                if let Some((tr, imp)) = part.split_once('=') {
+                    bindings.push((tr.trim(), imp.trim()));
+                }
+                start = i + 1;
+            }
+            _ => {}
         }
+    }
+    let tail = inner[start..].trim();
+    if let Some((tr, imp)) = tail.split_once('=') {
+        bindings.push((tr.trim(), imp.trim()));
     }
     (base, bindings)
 }
@@ -129,8 +143,49 @@ fn qualify_in_units(units: &[Unit<'_>], start: usize, path: &ast::Path) -> Strin
     format!("{}{}", units[unit].prefix, text.join("::"))
 }
 
+pub(super) fn ast_type_label(units: &[Unit<'_>], unit: usize, t: &TypeExpr) -> String {
+    match &t.kind {
+        TypeExprKind::Path(path, args) => {
+            let base = if path.segments.len() == 1
+                && matches!(
+                    path.last().text.as_str(),
+                    "Bool" | "Int" | "Nat" | "Set" | "Seq" | "Option" | "Map"
+                )
+            {
+                path.last().text.clone()
+            } else {
+                qualify_in_units(units, unit, path)
+            };
+            if args.is_empty() {
+                base
+            } else {
+                let inner: Vec<String> =
+                    args.iter().map(|a| ast_type_label(units, unit, a)).collect();
+                format!("{base}<{}>", inner.join(", "))
+            }
+        }
+        TypeExprKind::AnyTrait(path, args) => {
+            let base = qualify_in_units(units, unit, path);
+            if args.is_empty() {
+                format!("any {base}")
+            } else {
+                let inner: Vec<String> =
+                    args.iter().map(|a| ast_type_label(units, unit, a)).collect();
+                format!("any {base}<{}>", inner.join(", "))
+            }
+        }
+        TypeExprKind::Tuple(items) => {
+            let inner: Vec<String> =
+                items.iter().map(|a| ast_type_label(units, unit, a)).collect();
+            format!("({})", inner.join(", "))
+        }
+        TypeExprKind::Range { .. } => "Range".to_owned(),
+    }
+}
+
 fn expand_models_units(units: &[Unit<'_>]) -> Vec<String> {
-    let mut impls_by_trait: HashMap<String, Vec<String>> = HashMap::new();
+    // base_trait_key -> list of (imp_unit, impl_item, short_ty_key)
+    let mut impls_by_trait: HashMap<String, Vec<(usize, &ast::ImplItem, String)>> = HashMap::new();
     let mut structs: HashMap<String, (usize, &ast::StructItem)> = HashMap::new();
     let mut specs: HashMap<String, (usize, &ast::SpecItem)> = HashMap::new();
     let mut fn_rets: HashMap<String, (usize, &TypeExpr)> = HashMap::new();
@@ -157,10 +212,17 @@ fn expand_models_units(units: &[Unit<'_>]) -> Vec<String> {
                 Item::Impl(i) => {
                     if let Some(tr) = &i.trait_path {
                         let tr_key = qualify_in_units(units, u_idx, tr);
-                        impls_by_trait.entry(tr_key).or_default().push(q(&i.ty.text));
+                        impls_by_trait.entry(tr_key).or_default().push((
+                            u_idx,
+                            i,
+                            q(&i.ty.text),
+                        ));
                     } else {
                         for f in &i.items {
-                            fn_rets.insert(q(&format!("{}::{}", i.ty.text, f.name.text)), (u_idx, &f.ret));
+                            fn_rets.insert(
+                                q(&format!("{}::{}", i.ty.text, f.name.text)),
+                                (u_idx, &f.ret),
+                            );
                         }
                     }
                 }
@@ -176,43 +238,57 @@ fn expand_models_units(units: &[Unit<'_>]) -> Vec<String> {
     let mut out = Vec::new();
     for m in model_list {
         let (init_expr, pinned) = resolve_model_traits(units, m, &model_map, &specs);
-        let mut used_traits = Vec::new();
-        if let Some((init_unit, init_expr)) = init_expr
-            && let ast::ExprKind::Path(path) = &init_expr.kind
-        {
-            let qpath = qualify_in_units(units, init_unit, path);
-            let root_struct = fn_rets
-                .get(&qpath)
-                .and_then(|(ru, ret)| match &ret.kind {
-                    TypeExprKind::Path(p, args) if args.is_empty() => {
-                        Some(qualify_in_units(units, *ru, p))
-                    }
-                    _ => None,
-                })
-                .or_else(|| {
-                    qpath.rsplit_once("::").map(|(prefix, _)| prefix.to_owned())
-                });
+        // Each entry is `(display_key, base_key, arg_labels)`.
+        let mut used_traits: Vec<(String, String, Vec<String>)> = Vec::new();
+        if let Some((init_unit, init_expr)) = init_expr {
+            let root_struct = match &init_expr.kind {
+                ast::ExprKind::Path(path) => {
+                    let qpath = qualify_in_units(units, init_unit, path);
+                    fn_rets
+                        .get(&qpath)
+                        .and_then(|(ru, ret)| match &ret.kind {
+                            TypeExprKind::Path(p, _) => Some(qualify_in_units(units, *ru, p)),
+                            _ => None,
+                        })
+                        .or_else(|| qpath.rsplit_once("::").map(|(prefix, _)| prefix.to_owned()))
+                }
+                ast::ExprKind::GenericPath { path, .. } => {
+                    Some(qualify_in_units(units, init_unit, path))
+                }
+                _ => None,
+            };
             if let Some(name) = root_struct {
                 let mut seen_structs = HashSet::new();
                 collect_struct_traits(units, &name, &structs, &mut seen_structs, &mut used_traits);
             }
         }
-        let unpinned: Vec<String> =
-            used_traits.into_iter().filter(|t| !pinned.contains(t)).collect();
-        if unpinned.is_empty()
-            || unpinned
-                .iter()
-                .any(|t| impls_by_trait.get(t).is_none_or(|list| list.is_empty()))
-        {
+        let unpinned: Vec<(String, Vec<String>)> = used_traits
+            .into_iter()
+            .filter(|(disp, base, _)| !pinned.contains(disp) && !pinned.contains(base))
+            .map(|(disp, base, arg_labels)| {
+                let matching: Vec<String> = impls_by_trait
+                    .get(&base)
+                    .map(|list| {
+                        list.iter()
+                            .filter(|(iu, imp, _)| {
+                                impl_matches_ast(units, *iu, imp, &arg_labels)
+                            })
+                            .map(|(_, _, ty_key)| ty_key.clone())
+                            .collect()
+                    })
+                    .unwrap_or_default();
+                (disp, matching)
+            })
+            .collect();
+        if unpinned.is_empty() || unpinned.iter().any(|(_, list)| list.is_empty()) {
             out.push(m.name.text.clone());
             continue;
         }
         let mut combos: Vec<Vec<(String, String)>> = vec![Vec::new()];
-        for tr in unpinned {
-            let impls = &impls_by_trait[&tr];
+        for (tr, impls) in unpinned {
             let mut next = Vec::with_capacity(combos.len() * impls.len());
             for combo in &combos {
-                for imp in impls {
+                for imp in &impls {
                     let mut c = combo.clone();
                     c.push((tr.clone(), imp.clone()));
                     next.push(c);
@@ -226,6 +302,40 @@ fn expand_models_units(units: &[Unit<'_>]) -> Vec<String> {
         }
     }
     out
+}
+
+fn impl_matches_ast(
+    units: &[Unit<'_>],
+    imp_unit: usize,
+    imp: &ast::ImplItem,
+    arg_labels: &[String],
+) -> bool {
+    if imp.trait_args.len() != arg_labels.len() {
+        return false;
+    }
+    let params: HashSet<&str> = imp.type_params.iter().map(|p| p.text.as_str()).collect();
+    let mut bound: HashMap<&str, &str> = HashMap::new();
+    for (pat, actual) in imp.trait_args.iter().zip(arg_labels.iter()) {
+        if let TypeExprKind::Path(p, pargs) = &pat.kind
+            && p.segments.len() == 1
+            && pargs.is_empty()
+            && params.contains(p.last().text.as_str())
+        {
+            let name = p.last().text.as_str();
+            if let Some(&prev) = bound.get(name)
+                && prev != actual.as_str()
+            {
+                return false;
+            }
+            bound.insert(name, actual.as_str());
+        } else {
+            let pat_label = ast_type_label(units, imp_unit, pat);
+            if pat_label != *actual {
+                return false;
+            }
+        }
+    }
+    true
 }
 
 fn resolve_model_traits<'a>(
@@ -250,8 +360,15 @@ fn resolve_model_traits<'a>(
     for m in chain {
         for entry in &m.entries {
             match entry {
-                ast::ModelEntry::Type { ty, .. } => {
-                    pinned.insert(qualify_in_units(units, 0, ty));
+                ast::ModelEntry::Type { ty, ty_args, .. } => {
+                    let base = qualify_in_units(units, 0, ty);
+                    if ty_args.is_empty() {
+                        pinned.insert(base);
+                    } else {
+                        let args: Vec<String> =
+                            ty_args.iter().map(|a| ast_type_label(units, 0, a)).collect();
+                        pinned.insert(format!("{base}<{}>", args.join(", ")));
+                    }
                 }
                 ast::ModelEntry::Set { key, value, .. } if key.text == "init" => {
                     init_expr = Some((0, value));
@@ -280,7 +397,7 @@ fn collect_struct_traits<'a>(
     name: &str,
     structs: &HashMap<String, (usize, &'a ast::StructItem)>,
     seen: &mut HashSet<String>,
-    out: &mut Vec<String>,
+    out: &mut Vec<(String, String, Vec<String>)>,
 ) {
     if !seen.insert(name.to_owned()) {
         return;
@@ -297,20 +414,25 @@ fn collect_type_traits<'a>(
     ty: &'a TypeExpr,
     structs: &HashMap<String, (usize, &'a ast::StructItem)>,
     seen: &mut HashSet<String>,
-    out: &mut Vec<String>,
+    out: &mut Vec<(String, String, Vec<String>)>,
 ) {
     match &ty.kind {
-        TypeExprKind::AnyTrait(path) => {
-            let name = qualify_in_units(units, unit, path);
-            if !out.contains(&name) {
-                out.push(name);
+        TypeExprKind::AnyTrait(path, args) => {
+            let base = qualify_in_units(units, unit, path);
+            let arg_labels: Vec<String> =
+                args.iter().map(|a| ast_type_label(units, unit, a)).collect();
+            let disp = if arg_labels.is_empty() {
+                base.clone()
+            } else {
+                format!("{base}<{}>", arg_labels.join(", "))
+            };
+            if !out.iter().any(|(d, _, _)| d == &disp) {
+                out.push((disp, base, arg_labels));
             }
         }
         TypeExprKind::Path(path, args) => {
-            if args.is_empty() {
-                let qname = qualify_in_units(units, unit, path);
-                collect_struct_traits(units, &qname, structs, seen, out);
-            }
+            let qname = qualify_in_units(units, unit, path);
+            collect_struct_traits(units, &qname, structs, seen, out);
             for a in args {
                 collect_type_traits(units, unit, a, structs, seen, out);
             }
@@ -329,7 +451,7 @@ pub(super) fn trait_impl_key(ty_key: &str, trait_key: &str, method: &str) -> Str
 }
 
 impl<'a> Lowerer<'a> {
-    /// Registers every `trait` item across all units.
+    /// Registers every `trait` item across all units (generic traits go to `generic_traits`).
     pub(super) fn declare_traits(&mut self) -> R<()> {
         for unit in 0..self.units.len() {
             self.in_unit(unit, |this| {
@@ -337,7 +459,12 @@ impl<'a> Lowerer<'a> {
                 for item in &file.items {
                     let Item::Trait(tr) = item else { continue };
                     let key = this.q(&tr.name.text);
-                    if this.traits.contains_key(&key) || this.types.contains_key(&key) {
+                    if this.traits.contains_key(&key)
+                        || this.generic_traits.contains_key(&key)
+                        || this.types.contains_key(&key)
+                        || this.generic_types.contains_key(&key)
+                        || this.generic_structs.contains_key(&key)
+                    {
                         return err(tr.name.span, format!("{key} is declared twice"));
                     }
                     let mut seen_methods = HashSet::new();
@@ -349,17 +476,30 @@ impl<'a> Lowerer<'a> {
                             );
                         }
                     }
-                    this.traits.insert(
-                        key,
-                        TraitDef {
-                            unit,
-                            item: tr,
-                            impls: Vec::new(),
-                            bound: None,
-                            bound_key: None,
-                            methods: HashMap::new(),
-                        },
-                    );
+                    if !tr.type_params.is_empty() {
+                        let mut seen_params = HashSet::new();
+                        for p in &tr.type_params {
+                            if !seen_params.insert(p.text.as_str()) {
+                                return err(
+                                    p.span,
+                                    format!("type parameter {} is declared twice", p.text),
+                                );
+                            }
+                        }
+                        this.generic_traits.insert(key, (tr, unit));
+                    } else {
+                        this.traits.insert(
+                            key,
+                            TraitDef {
+                                unit,
+                                item: tr,
+                                impls: Vec::new(),
+                                bound: None,
+                                bound_key: None,
+                                methods: HashMap::new(),
+                            },
+                        );
+                    }
                 }
                 Ok(())
             })?;
@@ -372,7 +512,7 @@ impl<'a> Lowerer<'a> {
     /// `[Trait=Concrete]`, sole implementation, or an abstract placeholder when checking
     /// declarations without a model).
     pub(super) fn bind_traits(&mut self) -> R<()> {
-        // 1. Collect all `impl Trait for Type` blocks.
+        // 1. Collect all `impl Trait for Type` blocks (and register generic trait impl templates).
         for unit in 0..self.units.len() {
             self.in_unit(unit, |this| {
                 let file = this.unit().file;
@@ -380,6 +520,16 @@ impl<'a> Lowerer<'a> {
                     let Item::Impl(imp) = item else { continue };
                     let Some(trait_path) = &imp.trait_path else { continue };
                     let trait_key = this.qualify(trait_path);
+                    if this.generic_traits.contains_key(&trait_key) {
+                        this.generic_trait_impls.entry(trait_key).or_default().push((unit, imp));
+                        continue;
+                    }
+                    if !imp.type_params.is_empty() || !imp.trait_args.is_empty() {
+                        return err(
+                            trait_path.span,
+                            format!("trait {} takes no type arguments", trait_path.text()),
+                        );
+                    }
                     if !this.traits.contains_key(&trait_key) {
                         return err(
                             trait_path.span,
@@ -413,9 +563,13 @@ impl<'a> Lowerer<'a> {
         let entries = self.model.as_ref().map(|m| m.entries.clone()).unwrap_or_default();
         let mut pins: HashMap<String, (&'a TypeExpr, Span)> = HashMap::new();
         for entry in entries {
-            if let ast::ModelEntry::Type { ty, target, span } = entry {
+            if let ast::ModelEntry::Type { ty, ty_args, target, span } = entry {
                 let key = self.in_unit(0, |this| Ok(this.qualify(ty)))?;
-                if !self.traits.contains_key(&key) {
+                if self.generic_traits.contains_key(&key) {
+                    // Validated and applied when each generic trait instance is instantiated.
+                    continue;
+                }
+                if !ty_args.is_empty() || !self.traits.contains_key(&key) {
                     return err(
                         ty.span,
                         format!(
@@ -432,7 +586,8 @@ impl<'a> Lowerer<'a> {
         // 3. Validate `[Trait=Impl]` model-name bindings.
         let name_bindings = self.trait_bindings.clone();
         for tr_name in name_bindings.keys() {
-            if !self.traits.contains_key(tr_name) {
+            let base = tr_name.split_once('<').map(|(b, _)| b).unwrap_or(tr_name.as_str());
+            if !self.traits.contains_key(tr_name) && !self.generic_traits.contains_key(base) {
                 return err(Span::default(), format!("there's no trait {tr_name}"));
             }
         }
@@ -504,9 +659,18 @@ impl<'a> Lowerer<'a> {
         Ok(())
     }
 
-    /// Resolves `any Trait` in type position to the concrete bound struct's `Ty`.
-    pub(super) fn resolve_any_trait(&mut self, path: &ast::Path, span: Span) -> R<Ty> {
+    /// Resolves `any Trait` or `any Trait<..>` in type position to the concrete bound struct's `Ty`.
+    pub(super) fn resolve_any_trait(
+        &mut self,
+        path: &ast::Path,
+        args: &[TypeExpr],
+        span: Span,
+    ) -> R<Ty> {
         let key = self.qualify(path);
+        if !args.is_empty() || self.generic_traits.contains_key(&key) {
+            let (_, ty) = self.instantiate_generic_trait(path, args, span)?;
+            return Ok(ty);
+        }
         let Some(def) = self.traits.get(&key) else {
             return err(path.span, format!("there's no trait {}", path.text()));
         };
@@ -531,12 +695,22 @@ impl<'a> Lowerer<'a> {
 
     /// Computes the abstract `Opaque` shape of a `TypeExpr`, treating `Self` as `self_opaque`.
     pub(super) fn type_expr_opaque(
-        &self,
+        &mut self,
         t: &TypeExpr,
         self_opaque: Option<&str>,
     ) -> Opaque {
         match &t.kind {
-            TypeExprKind::AnyTrait(path) => Opaque::Trait(self.qualify(path)),
+            TypeExprKind::AnyTrait(path, args) => {
+                if args.is_empty() {
+                    Opaque::Trait(self.qualify(path))
+                } else if let Ok((inst_key, _)) =
+                    self.instantiate_generic_trait(path, args, t.span)
+                {
+                    Opaque::Trait(inst_key)
+                } else {
+                    Opaque::Trait(self.qualify(path))
+                }
+            }
             TypeExprKind::Path(path, args)
                 if path.segments.len() == 1
                     && args.is_empty()
@@ -563,13 +737,13 @@ impl<'a> Lowerer<'a> {
     /// Rejects `any Trait` inside containers (`Set`, `Map`, `Seq`, `Option`) or variant payloads
     /// where linear/opaque values could be duplicated or inspected.
     pub(super) fn forbid_any_trait_nested(&self, t: &TypeExpr, where_ctx: &str) -> R<()> {
-        if self.traits.is_empty() {
+        if self.traits.is_empty() && self.generic_traits.is_empty() {
             return Ok(());
         }
         let mut stack = vec![t];
         while let Some(cur) = stack.pop() {
             match &cur.kind {
-                TypeExprKind::AnyTrait(path) => {
+                TypeExprKind::AnyTrait(path, _) => {
                     return err(
                         cur.span,
                         format!(
@@ -594,6 +768,10 @@ impl<'a> Lowerer<'a> {
         for trait_key in trait_keys {
             let (trait_unit, trait_item, impls, bound_id, bound_key) = {
                 let def = &self.traits[&trait_key];
+                if !def.item.type_params.is_empty() {
+                    // Generic trait instances are checked and populated during instantiation.
+                    continue;
+                }
                 (def.unit, def.item, def.impls.clone(), def.bound, def.bound_key.clone())
             };
 
