@@ -156,7 +156,7 @@ fn walk_items(file: &ast::File, spans: &mut HashSet<(u32, u32)>) {
                     walk_type(target, spans);
                 }
             }
-            Item::Struct(_) => {}
+            Item::Struct(_) | Item::Trait(_) => {}
         }
     }
 }
@@ -297,6 +297,7 @@ fn walk_binders(binders: &[ast::Binder], spans: &mut HashSet<(u32, u32)>) {
 fn walk_type(ty: &ast::TypeExpr, spans: &mut HashSet<(u32, u32)>) {
     match &ty.kind {
         ast::TypeExprKind::Path(_, args) => args.iter().for_each(|arg| walk_type(arg, spans)),
+        ast::TypeExprKind::AnyTrait(_) => {}
         ast::TypeExprKind::Tuple(items) => items.iter().for_each(|item| walk_type(item, spans)),
         ast::TypeExprKind::Range { lo, hi, .. } => {
             walk_expr(lo, spans);

@@ -78,15 +78,10 @@ pub struct Loaded {
     pub expect: Expect,
 }
 
-/// The names of the file's models, in order.
+/// The names of the file's models, in order. Models with unpinned `any Trait` fields expand
+/// across all implementations of those traits in the file (e.g. `ring[Net=GoodNet]`).
 pub fn models(file: &ast::File) -> Vec<String> {
-    file.items
-        .iter()
-        .filter_map(|item| match item {
-            ast::Item::Model(m) => Some(m.name.text.clone()),
-            _ => None,
-        })
-        .collect()
+    lower::traits::expand_models(file)
 }
 
 /// Parses `source` and lowers `model` (or its only model) to a program, or gives the first

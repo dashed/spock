@@ -38,6 +38,7 @@ pub enum Item {
     Const(ConstItem),
     Type(TypeItem),
     Struct(StructItem),
+    Trait(TraitItem),
     Impl(ImplItem),
     Fn(FnItem),
     Spec(SpecItem),
@@ -51,6 +52,7 @@ impl Item {
             Item::Const(i) => i.span,
             Item::Type(i) => i.span,
             Item::Struct(i) => i.span,
+            Item::Trait(i) => i.span,
             Item::Impl(i) => i.span,
             Item::Fn(i) => i.span,
             Item::Spec(i) => i.span,
@@ -179,8 +181,43 @@ pub struct FieldDecl {
     pub span: Span,
 }
 
+/// `trait Net { action init() -> Self; action send(self, m: Msg) -> (Self, Sent); }`.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct TraitItem {
+    pub name: Ident,
+    pub items: Vec<TraitMethod>,
+    pub span: Span,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct TraitMethod {
+    pub is_spec: bool,
+    pub kind: FnKind,
+    pub name: Ident,
+    pub self_param: Option<SelfParam>,
+    pub params: Vec<Param>,
+    pub ret: TypeExpr,
+    pub span: Span,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum SelfMode {
+    /// `self`: consumes/moves the receiver (linear on `any Trait` values).
+    Move,
+    /// `&self`: read-only borrow (does not consume `any Trait` values).
+    Borrow,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct SelfParam {
+    pub mode: SelfMode,
+    pub span: Span,
+}
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ImplItem {
+    /// `impl Trait for Type { .. }`, if implementing a trait.
+    pub trait_path: Option<Path>,
     pub ty: Ident,
     pub items: Vec<FnItem>,
     pub span: Span,
@@ -195,10 +232,11 @@ pub enum FnKind {
 /// `fn f(self, x: T) -> R { .. }` or `action a(self, x: T) -> State { .. }`.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct FnItem {
+    pub is_spec: bool,
     pub kind: FnKind,
     pub name: Ident,
-    /// Where `self` is written, if it is.
-    pub self_param: Option<Span>,
+    /// Where `self` or `&self` is written, if it is.
+    pub self_param: Option<SelfParam>,
     pub params: Vec<Param>,
     pub ret: TypeExpr,
     pub body: Block,
@@ -225,6 +263,8 @@ pub struct ModelItem {
 pub enum ModelEntry {
     /// `type Proc = {a, b};`.
     Atoms { ty: Ident, atoms: Vec<Ident>, span: Span },
+    /// `type Net = GoodNet;`: pin a trait implementation in this model.
+    Type { ty: Ident, target: TypeExpr, span: Span },
     /// `const N = 3;`.
     Const { name: Ident, value: Expr, span: Span },
     /// `init = State::init;`, `invariants = [..];`, `deadlock = false;`.
@@ -254,6 +294,8 @@ pub struct TypeExpr {
 pub enum TypeExprKind {
     /// `Int`, `Proc`, `Set<T>`, `Map<K, V>`.
     Path(Path, Vec<TypeExpr>),
+    /// `any Net`: an opaque value implementing trait `Net`.
+    AnyTrait(Path),
     /// `(A, B)`.
     Tuple(Vec<TypeExpr>),
     /// `lo..hi` or `lo..=hi`.
@@ -713,6 +755,7 @@ fn drop_iter(first: DropNode) {
                         push_type(&mut work, t);
                     }
                 }
+                TypeExprKind::AnyTrait(_) => {}
                 TypeExprKind::Range { lo, hi, .. } => {
                     push_expr(&mut work, *lo);
                     push_expr(&mut work, *hi);
@@ -763,6 +806,7 @@ impl Drop for TypeExpr {
     fn drop(&mut self) {
         match &self.kind {
             TypeExprKind::Path(_, args) if args.is_empty() => {}
+            TypeExprKind::AnyTrait(_) => {}
             TypeExprKind::Tuple(items) if items.is_empty() => {}
             _ => {
                 drop_iter(DropNode::Type(std::mem::replace(

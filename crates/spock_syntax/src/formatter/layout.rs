@@ -282,6 +282,7 @@ impl<'a> Annotator<'a> {
         for entry in entries {
             match entry {
                 ModelEntry::Atoms { span, .. } => self.brace(*span, Group::Tight)?,
+                ModelEntry::Type { target, .. } => self.work.push(Visit::Type(target)),
                 ModelEntry::Const { value, .. } => self.work.push(Visit::Expr(value)),
                 ModelEntry::Set { value, .. } => {
                     if let ExprKind::Seq(items) = &value.kind
@@ -328,6 +329,18 @@ impl<'a> Annotator<'a> {
                 self.brace(s.span, Group::Rows)?;
                 self.collection(s.span, Punct::LBrace, !s.fields.is_empty())?;
                 self.work.extend(s.fields.iter().map(|f| Visit::Type(&f.ty)));
+            }
+            Item::Trait(t) => {
+                self.brace(t.span, Group::Block)?;
+                for m in &t.items {
+                    if let Some(sp) = m.self_param
+                        && sp.mode == crate::ast::SelfMode::Borrow
+                    {
+                        self.unary(sp.span, Punct::Amp)?;
+                    }
+                    self.work.push(Visit::Type(&m.ret));
+                    self.work.extend(m.params.iter().map(|p| Visit::Type(&p.ty)));
+                }
             }
             Item::Impl(i) => {
                 self.brace(i.span, Group::Block)?;
@@ -411,6 +424,7 @@ impl<'a> Annotator<'a> {
                 }
                 self.work.extend(args.iter().map(Visit::Type));
             }
+            TypeExprKind::AnyTrait(_) => {}
             TypeExprKind::Tuple(types) => self.work.extend(types.iter().map(Visit::Type)),
             TypeExprKind::Range { lo, hi, .. } => {
                 self.work.push(Visit::Expr(lo));
@@ -742,6 +756,11 @@ impl<'a> Annotator<'a> {
             Visit::Pattern(p) => self.pattern(p),
             Visit::Block(b) => self.block(b),
             Visit::Function(f) => {
+                if let Some(sp) = f.self_param
+                    && sp.mode == crate::ast::SelfMode::Borrow
+                {
+                    self.unary(sp.span, Punct::Amp)?;
+                }
                 self.work.push(Visit::Block(&f.body));
                 self.work.push(Visit::Type(&f.ret));
                 self.work.extend(f.params.iter().map(|p| Visit::Type(&p.ty)));

@@ -1,0 +1,365 @@
+//! Tests for traits, opaque `any Trait` fields, multi-impl model expansion, and linearity
+//! (`&self` borrow vs `self` move).
+
+const TOKEN_RING: &str = "
+const N: Int;
+type Node = 0..N;
+type Sent = | Delivered | Lost;
+
+trait Net {
+    action init() -> Self;
+    fn pending(&self) -> Int;
+    spec fn in_flight(&self) -> Set<Node>;
+    action send(self, to: Node) -> (Self, Sent);
+    action recv(self) -> (Self, Node);
+}
+
+struct GoodNet {
+    buf: Set<Node>,
+}
+
+impl GoodNet {
+    fn secret(&self) -> Int { self.buf.len() }
+}
+
+impl Net for GoodNet {
+    action init() -> Self { GoodNet { buf: {} } }
+    fn pending(&self) -> Int { self.buf.len() }
+    spec fn in_flight(&self) -> Set<Node> { self.buf }
+    action send(self, to: Node) -> (Self, Sent) {
+        (Self { buf: self.buf | {to} }, Sent::Delivered)
+    }
+    action recv(self) -> (Self, Node) {
+        let to = one_of(self.buf);
+        (Self { buf: self.buf - {to} }, to)
+    }
+}
+
+struct ShittyNet {
+    buf: Set<Node>,
+}
+
+impl Net for ShittyNet {
+    action init() -> Self { ShittyNet { buf: {} } }
+    fn pending(&self) -> Int { self.buf.len() }
+    spec fn in_flight(&self) -> Set<Node> { self.buf }
+    action send(self, to: Node) -> (Self, Sent) {
+        any {
+            (Self { buf: self.buf | {to} }, Sent::Delivered),
+            (self, Sent::Lost),
+        }
+    }
+    action recv(self) -> (Self, Node) {
+        let to = one_of(self.buf);
+        (Self { buf: self.buf - {to} }, to)
+    }
+}
+
+struct State {
+    has: Map<Node, Bool>,
+    net: any Net,
+}
+
+impl State {
+    action init() -> State {
+        let net = Net::init();
+        State {
+            has: { n -> n == 0 for n: Node },
+            net,
+        }
+    }
+
+    action pass(self, n: Node) -> State {
+        require self.has[n];
+        require self.net.pending() == 0;
+        let (net2, res) = self.net.send((n + 1) % N);
+        match res {
+            Delivered => Self { ..self, has: self.has.update(n, false), net: net2 },
+            Lost => Self { ..self, net: net2 },
+        }
+    }
+
+    action deliver(self) -> State {
+        let (net2, to) = self.net.recv();
+        Self { ..self, has: self.has.update(to, true), net: net2 }
+    }
+
+    action next(self) -> State {
+        any {
+            any n: Node { self.pass(n) },
+            self.deliver(),
+        }
+    }
+
+    fn one_token(self) -> Bool {
+        let held = { n for n: Node if self.has[n] }.len();
+        held + self.net.in_flight().len() == 1
+    }
+}
+
+model ring {
+    const N = 3;
+    init = State::init;
+    next = State::next;
+    invariants = [State::one_token];
+}
+
+model good_only {
+    ..ring;
+    type Net = GoodNet;
+}
+";
+
+fn err(source: &str, model: Option<&str>) -> String {
+    spock_types::load("test.spock", source, model).expect_err("expected error").message
+}
+
+#[test]
+fn models_expand_across_all_trait_implementations() {
+    let file = spock_syntax::parse(TOKEN_RING).expect("parses");
+    assert_eq!(
+        spock_types::models(&file),
+        vec!["ring[Net=GoodNet]", "ring[Net=ShittyNet]", "good_only"]
+    );
+
+    for m in ["ring[Net=GoodNet]", "ring[Net=ShittyNet]", "good_only"] {
+        let prog = spock_types::load("ring.spock", TOKEN_RING, Some(m)).expect("lowers");
+        assert_eq!(prog.validate(), Ok(()), "{m}");
+        assert_eq!(prog.model.name, m);
+    }
+
+    // Bare `ring` with multiple impls gives a helpful error naming the choices.
+    let msg = err(TOKEN_RING, Some("ring"));
+    assert!(msg.contains("multiple implementations"), "{msg}");
+}
+
+#[test]
+fn multiple_traits_expand_as_cartesian_product() {
+    let source = "
+        trait Net { action init() -> Self; }
+        trait Disk { action init() -> Self; }
+        struct NetA { x: 0..=1 }
+        struct NetB { x: 0..=1 }
+        struct DiskA { y: 0..=1 }
+        struct DiskB { y: 0..=1 }
+        impl Net for NetA { action init() -> Self { NetA { x: 0 } } }
+        impl Net for NetB { action init() -> Self { NetB { x: 1 } } }
+        impl Disk for DiskA { action init() -> Self { DiskA { y: 0 } } }
+        impl Disk for DiskB { action init() -> Self { DiskB { y: 1 } } }
+        struct State { net: any Net, disk: any Disk }
+        impl State {
+            action init() -> State {
+                let net = Net::init();
+                let disk = Disk::init();
+                State { net, disk }
+            }
+            action next(self) -> State { self }
+        }
+        model all_combos { init = State::init; next = State::next; }
+    ";
+    let file = spock_syntax::parse(source).expect("parses");
+    assert_eq!(
+        spock_types::models(&file),
+        vec![
+            "all_combos[Net=NetA, Disk=DiskA]",
+            "all_combos[Net=NetA, Disk=DiskB]",
+            "all_combos[Net=NetB, Disk=DiskA]",
+            "all_combos[Net=NetB, Disk=DiskB]",
+        ]
+    );
+    for m in spock_types::models(&file) {
+        let prog = spock_types::load("combo.spock", source, Some(&m)).expect("lowers");
+        assert_eq!(prog.validate(), Ok(()));
+    }
+}
+
+#[test]
+fn opacity_forbids_field_access_inherent_methods_concrete_literals_eq_and_spec_fn_in_actions() {
+    // 1. Direct field access on `any Net`
+    let bad_field = TOKEN_RING.replace("self.net.pending() == 0", "self.net.buf.len() == 0");
+    assert!(err(&bad_field, Some("good_only")).contains("is opaque"));
+
+    // 2. Calling inherent method `GoodNet::secret` through `any Net`
+    let bad_method = TOKEN_RING.replace("self.net.pending() == 0", "self.net.secret() == 0");
+    assert!(err(&bad_method, Some("good_only")).contains("has no method `secret`"));
+
+    // 3. Sneaking concrete `GoodNet` literal into `net: any Net` field
+    let bad_ctor = TOKEN_RING.replace(
+        "let net = Net::init();",
+        "let net = GoodNet { buf: {} };",
+    );
+    assert!(err(&bad_ctor, Some("good_only")).contains("expects `any Net`, found concrete"));
+
+    // 4. Comparing opaque `any Net` with `==`
+    let bad_eq = TOKEN_RING.replace("self.net.pending() == 0", "self.net == self.net");
+    assert!(err(&bad_eq, Some("good_only")).contains("cannot be compared"));
+
+    // 5. Direct `spec fn` call in an action
+    let bad_spec = TOKEN_RING.replace("self.net.pending() == 0", "self.net.in_flight().len() == 0");
+    assert!(err(&bad_spec, Some("good_only")).contains("`spec fn`"));
+
+    // 6. Indirect `spec fn` call through a helper `fn` from an action
+    let bad_indirect_spec = TOKEN_RING.replace(
+        "require self.net.pending() == 0;",
+        "require self.one_token();",
+    );
+    assert!(err(&bad_indirect_spec, Some("good_only")).contains("uses a `spec fn`"));
+
+    // 7. `any Net` inside `Set<any Net>`
+    let bad_container = "
+        trait Net { action init() -> Self; }
+        struct G { x: 0..=1 }
+        impl Net for G { action init() -> Self { G { x: 0 } } }
+        struct State { nets: Set<any Net> }
+        impl State {
+            action init() -> State { State { nets: {} } }
+            action next(self) -> State { self }
+        }
+        model m { init = State::init; next = State::next; }
+    ";
+    assert!(err(bad_container, Some("m")).contains("cannot appear inside"));
+
+    // 8. `enabled(self.net.recv())` inside an action
+    let bad_enabled = TOKEN_RING.replace(
+        "require self.net.pending() == 0;",
+        "require !enabled(self.net.recv());",
+    );
+    assert!(err(&bad_enabled, Some("good_only")).contains("`enabled(..)` cannot inspect"));
+}
+
+#[test]
+fn linearity_enforces_move_must_use_borrow_and_init_only() {
+    // 1. Duplication: calling consuming `self.net.send` twice on `self.net`
+    let dup = TOKEN_RING.replace(
+        "let (net2, res) = self.net.send((n + 1) % N);",
+        "let (net1, _) = self.net.send(n);\n        let (net2, res) = self.net.send((n + 1) % N);",
+    );
+    assert!(err(&dup, Some("good_only")).contains("use of moved value `self.net`"));
+
+    // 2. Borrow after move: `self.net.pending()` after `self.net.send()`
+    let borrow_after_move = TOKEN_RING.replace(
+        "require self.net.pending() == 0;\n        let (net2, res) = self.net.send((n + 1) % N);",
+        "let (net2, res) = self.net.send((n + 1) % N);\n        require self.net.pending() == 0;",
+    );
+    assert!(err(&borrow_after_move, Some("good_only")).contains("use of moved value `self.net`"));
+
+    // 3. Forgot to replace `net` in `Self { ..self }` on one branch (`Lost => self`)
+    let forgot_branch = TOKEN_RING.replace("Lost => Self { ..self, net: net2 },", "Lost => self,");
+    assert!(err(&forgot_branch, Some("good_only")).contains("use of moved value `self.net`"));
+
+    // 4. Forgot `net: net2` in struct update (`Self { ..self, has: ... }`)
+    let forgot_update = TOKEN_RING.replace(
+        "Delivered => Self { ..self, has: self.has.update(n, false), net: net2 },",
+        "Delivered => Self { ..self, has: self.has.update(n, false) },",
+    );
+    assert!(err(&forgot_update, Some("good_only")).contains("use of moved value `self.net`"));
+
+    // 5. Chained move works cleanly (`self.net -> n1 -> n2 -> State.net`)
+    let chained = TOKEN_RING.replace(
+        "let (net2, res) = self.net.send((n + 1) % N);",
+        "let (net1, _) = self.net.send((n + 1) % N);\n        let (net2, res) = net1.send((n + 1) % N);",
+    );
+    let prog = spock_types::load("chained.spock", &chained, Some("good_only")).expect("chained ok");
+    assert_eq!(prog.validate(), Ok(()));
+
+    // 6. Calling `Net::init()` inside an action reachable from `next`
+    let ctor_in_next = TOKEN_RING.replace(
+        "let (net2, res) = self.net.send((n + 1) % N);",
+        "let (net1, res) = self.net.send((n + 1) % N);\n        let net2 = Net::init();",
+    );
+    let msg = err(&ctor_in_next, Some("good_only"));
+    assert!(msg.contains("dropped") || msg.contains("only allowed during `init`"), "{msg}");
+
+    // 6b. Even if old net is consumed into a dead state via another action? Pure Net::init() in
+    // `next` when `State` wasn't a carrier in `next`? Actually let's test direct `Net::init()`
+    // replacing a field in an action that takes no carrier param!
+    let ctor_in_next_clean = "
+        trait Net { action init() -> Self; action drop_it(self) -> Bool; }
+        struct G { x: 0..=1 }
+        impl Net for G {
+            action init() -> Self { G { x: 0 } }
+            action drop_it(self) -> Bool { true }
+        }
+        struct State { net: any Net }
+        impl State {
+            action init() -> State { let net = Net::init(); State { net } }
+            action next(self) -> State {
+                let _ = self.net.drop_it();
+                let fresh = Net::init();
+                State { net: fresh }
+            }
+        }
+        model m { init = State::init; next = State::next; }
+    ";
+    assert!(err(ctor_in_next_clean, Some("m")).contains("only allowed during `init`"));
+
+    // 7. Moving out of `&self` borrowed receiver is rejected
+    let move_from_borrow = "
+        trait Net {
+            action init() -> Self;
+            action send(self) -> (Self, Bool);
+        }
+        struct G { x: 0..=1 }
+        impl Net for G {
+            action init() -> Self { G { x: 0 } }
+            action send(self) -> (Self, Bool) { (self, true) }
+        }
+        struct State { net: any Net }
+        impl State {
+            action init() -> State { let net = Net::init(); State { net } }
+            action peek(&self) -> (any Net, Bool) { self.net.send() }
+            action next(self) -> State { self }
+        }
+        model m { init = State::init; next = State::next; }
+    ";
+    assert!(err(move_from_borrow, Some("m")).contains("borrowed via `&self`"));
+}
+
+#[test]
+fn trait_conformance_errors_are_clear() {
+    let missing = "
+        trait Net {
+            action init() -> Self;
+            fn pending(&self) -> Int;
+        }
+        struct G { x: 0..=1 }
+        impl Net for G { action init() -> Self { G { x: 0 } } }
+        struct State { net: any Net }
+        impl State {
+            action init() -> State { let net = Net::init(); State { net } }
+            action next(self) -> State { self }
+        }
+        model m { init = State::init; next = State::next; }
+    ";
+    assert!(err(missing, Some("m")).contains("is missing `pending`"));
+
+    let wrong_self = "
+        trait Net {
+            action init() -> Self;
+            fn pending(&self) -> Int;
+        }
+        struct G { x: 0..=1 }
+        impl Net for G {
+            action init() -> Self { G { x: 0 } }
+            fn pending(self) -> Int { 0 }
+        }
+        struct State { net: any Net }
+        impl State {
+            action init() -> State { let net = Net::init(); State { net } }
+            action next(self) -> State { self }
+        }
+        model m { init = State::init; next = State::next; }
+    ";
+    assert!(err(wrong_self, Some("m")).contains("expects `&self`, found `self`"));
+
+    let no_impls = "
+        trait Net { action init() -> Self; }
+        struct State { net: any Net }
+        impl State {
+            action init() -> State { let net = Net::init(); State { net } }
+            action next(self) -> State { self }
+        }
+        model m { init = State::init; next = State::next; }
+    ";
+    assert!(err(no_impls, Some("m")).contains("has no implementations in scope"));
+}

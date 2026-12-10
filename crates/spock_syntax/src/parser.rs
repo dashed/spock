@@ -230,6 +230,15 @@ fn infix(tok: &Tok) -> Option<(Infix, u8, Assoc)> {
 
 /// Where an expression is: some positions can't hold a struct literal, because the `{`
 /// after a name there starts a block (`if x { .. }`, `any p in procs { .. }`).
+struct FnHeader {
+    is_spec: bool,
+    kind: FnKind,
+    name: Ident,
+    self_param: Option<SelfParam>,
+    params: Vec<Param>,
+    ret: TypeExpr,
+}
+
 #[derive(Clone, Copy)]
 struct Restrict {
     no_struct: bool,
@@ -374,12 +383,16 @@ impl Parser {
             Tok::Keyword(Keyword::Const) => self.const_item().map(Item::Const),
             Tok::Keyword(Keyword::Type) => self.type_item().map(Item::Type),
             Tok::Keyword(Keyword::Struct) => self.struct_item().map(Item::Struct),
+            Tok::Keyword(Keyword::Trait) => self.trait_item().map(Item::Trait),
             Tok::Keyword(Keyword::Impl) => self.impl_item().map(Item::Impl),
             Tok::Keyword(Keyword::Fn | Keyword::Action) => self.fn_item().map(Item::Fn),
+            Tok::Keyword(Keyword::Spec) if *self.peek_at(1) == Tok::Keyword(Keyword::Fn) => {
+                self.fn_item().map(Item::Fn)
+            }
             Tok::Keyword(Keyword::Spec) => self.spec_item().map(Item::Spec),
             Tok::Keyword(Keyword::Model) => self.model_item().map(Item::Model),
             _ => Err(self.unexpected(
-                "`use`, `const`, `type`, `struct`, `impl`, `fn`, `action`, `spec` or `model`",
+                "`use`, `const`, `type`, `struct`, `trait`, `impl`, `fn`, `action`, `spec` or `model`",
             )),
         }
     }
@@ -562,24 +575,74 @@ impl Parser {
         Ok(StructItem { name, fields, span: start.to(self.prev_span()) })
     }
 
-    fn impl_item(&mut self) -> Result<ImplItem> {
-        let start = self.expect_kw(Keyword::Impl)?;
-        let ty = self.ident("the type")?;
+    fn trait_item(&mut self) -> Result<TraitItem> {
+        let start = self.expect_kw(Keyword::Trait)?;
+        let name = self.ident("the trait's name")?;
         self.expect(Punct::LBrace)?;
         let mut items = Vec::new();
         while !self.eat(Punct::RBrace) {
-            if !self.at_kw(Keyword::Fn) && !self.at_kw(Keyword::Action) {
-                return Err(self.unexpected("`fn`, `action` or `}`"));
+            if !self.at_kw(Keyword::Fn)
+                && !self.at_kw(Keyword::Action)
+                && !self.at_kw(Keyword::Spec)
+            {
+                return Err(self.unexpected("`fn`, `action`, `spec fn` or `}`"));
+            }
+            items.push(self.trait_method()?);
+        }
+        Ok(TraitItem { name, items, span: start.to(self.prev_span()) })
+    }
+
+    fn trait_method(&mut self) -> Result<TraitMethod> {
+        let start = self.span();
+        let h = self.fn_header()?;
+        let end = self.expect(Punct::Semi)?;
+        Ok(TraitMethod {
+            is_spec: h.is_spec,
+            kind: h.kind,
+            name: h.name,
+            self_param: h.self_param,
+            params: h.params,
+            ret: h.ret,
+            span: start.to(end),
+        })
+    }
+
+    fn impl_item(&mut self) -> Result<ImplItem> {
+        let start = self.expect_kw(Keyword::Impl)?;
+        let first = self.path("the type or trait")?;
+        let (trait_path, ty) = if self.eat_kw(Keyword::For) {
+            let ty = self.ident("the implementing type")?;
+            (Some(first), ty)
+        } else {
+            if first.segments.len() != 1 {
+                return Err(Diagnostic::new(
+                    first.span,
+                    "expected a type name, or `impl Trait for Type`",
+                ));
+            }
+            let ty = first.segments.into_iter().next().expect("one segment");
+            (None, ty)
+        };
+        self.expect(Punct::LBrace)?;
+        let mut items = Vec::new();
+        while !self.eat(Punct::RBrace) {
+            if !self.at_kw(Keyword::Fn)
+                && !self.at_kw(Keyword::Action)
+                && !self.at_kw(Keyword::Spec)
+            {
+                return Err(self.unexpected("`fn`, `action`, `spec fn` or `}`"));
             }
             items.push(self.fn_item()?);
         }
-        Ok(ImplItem { ty, items, span: start.to(self.prev_span()) })
+        Ok(ImplItem { trait_path, ty, items, span: start.to(self.prev_span()) })
     }
 
-    fn fn_item(&mut self) -> Result<FnItem> {
-        let start = self.span();
+    fn fn_header(&mut self) -> Result<FnHeader> {
+        let is_spec = self.eat_kw(Keyword::Spec);
         let kind = if self.eat_kw(Keyword::Fn) {
             FnKind::Fn
+        } else if is_spec {
+            return Err(Diagnostic::new(self.span(), "`spec` applies to `fn`, not `action`"));
         } else {
             self.expect_kw(Keyword::Action)?;
             FnKind::Action
@@ -587,8 +650,16 @@ impl Parser {
         let name = self.ident("a name")?;
         self.expect(Punct::LParen)?;
         let mut self_param = None;
-        if self.at_kw(Keyword::SelfValue) {
-            self_param = Some(self.bump().span);
+        if self.at(Punct::Amp) && *self.peek_at(1) == Tok::Keyword(Keyword::SelfValue) {
+            let amp = self.bump().span;
+            let self_span = self.bump().span;
+            self_param = Some(SelfParam { mode: SelfMode::Borrow, span: amp.to(self_span) });
+            if !self.at(Punct::RParen) {
+                self.expect(Punct::Comma)?;
+            }
+        } else if self.at_kw(Keyword::SelfValue) {
+            let span = self.bump().span;
+            self_param = Some(SelfParam { mode: SelfMode::Move, span });
             if !self.at(Punct::RParen) {
                 self.expect(Punct::Comma)?;
             }
@@ -606,8 +677,23 @@ impl Parser {
         }
         self.bump();
         let ret = self.type_expr()?;
+        Ok(FnHeader { is_spec, kind, name, self_param, params, ret })
+    }
+
+    fn fn_item(&mut self) -> Result<FnItem> {
+        let start = self.span();
+        let h = self.fn_header()?;
         let body = self.block()?;
-        Ok(FnItem { kind, name, self_param, params, ret, span: start.to(body.span), body })
+        Ok(FnItem {
+            is_spec: h.is_spec,
+            kind: h.kind,
+            name: h.name,
+            self_param: h.self_param,
+            params: h.params,
+            ret: h.ret,
+            span: start.to(body.span),
+            body,
+        })
     }
 
     fn param(&mut self) -> Result<Param> {
@@ -655,12 +741,17 @@ impl Parser {
                     format!("`..base;` comes first: `model {} {{ ..base; .. }}`", name.text),
                 ));
             } else if self.eat_kw(Keyword::Type) {
-                let ty = self.ident("an abstract type")?;
+                let ty = self.ident("a type or trait")?;
                 self.expect(Punct::Eq)?;
-                self.expect(Punct::LBrace)?;
-                let atoms = self.list(Punct::Comma, Punct::RBrace, |p| p.ident("an atom"))?;
-                let span = entry_start.to(self.expect(Punct::Semi)?);
-                ModelEntry::Atoms { ty, atoms, span }
+                if self.eat(Punct::LBrace) {
+                    let atoms = self.list(Punct::Comma, Punct::RBrace, |p| p.ident("an atom"))?;
+                    let span = entry_start.to(self.expect(Punct::Semi)?);
+                    ModelEntry::Atoms { ty, atoms, span }
+                } else {
+                    let target = self.type_expr()?;
+                    let span = entry_start.to(self.expect(Punct::Semi)?);
+                    ModelEntry::Type { ty, target, span }
+                }
             } else if self.eat_kw(Keyword::Const) {
                 let name = self.ident("a constant")?;
                 self.expect(Punct::Eq)?;
@@ -700,10 +791,17 @@ impl Parser {
     }
 
     fn type_expr_inner(&mut self) -> Result<TypeExpr> {
+        let start = self.span();
+        if self.eat_kw(Keyword::Any) {
+            let path = self.path("a trait")?;
+            return Ok(TypeExpr {
+                span: start.to(self.prev_span()),
+                kind: TypeExprKind::AnyTrait(path),
+            });
+        }
         if let Some(range) = self.try_range_type()? {
             return Ok(range);
         }
-        let start = self.span();
         if self.eat(Punct::LParen) {
             let mut items = self.list(Punct::Comma, Punct::RParen, |p| p.type_expr())?;
             let span = start.to(self.prev_span());

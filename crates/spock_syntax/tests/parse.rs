@@ -364,7 +364,7 @@ fn errors_say_what_to_write() {
     assert_eq!(error("struct S { x: Int y: Int }"), "expected `,` or `}`, found `y`");
     assert_eq!(
         error("let x = 1;"),
-        "expected `use`, `const`, `type`, `struct`, `impl`, `fn`, `action`, `spec` or `model`, found `let`"
+        "expected `use`, `const`, `type`, `struct`, `trait`, `impl`, `fn`, `action`, `spec` or `model`, found `let`"
     );
     assert_eq!(error("fn f(n: Int) -> Int { let in = 1; in }"), "expected a pattern, found `in`");
     let arm = "after `=>`, braces start a block, so a set or a map here needs parentheses: \
@@ -444,4 +444,56 @@ fn deep_types_and_patterns_return_a_diagnostic() {
     // Parenthesized range bounds inside tuples still parse cleanly.
     let paren_range = "struct S { x: ((N - 1)..=N, 0..=(N - 1)) }";
     assert!(parse(paren_range).is_ok());
+}
+
+#[test]
+fn traits_any_types_and_borrow_self_parse_and_format() {
+    let source = "\
+trait Net {
+    action init() -> Self;
+    fn pending(&self) -> Int;
+    spec fn in_flight(&self) -> Set<Int>;
+    action send(self, m: Int) -> (Self, Bool);
+}
+
+struct GoodNet {
+    buf: Set<Int>,
+}
+
+impl Net for GoodNet {
+    action init() -> GoodNet { GoodNet { buf: {} } }
+
+    fn pending(&self) -> Int { self.buf.len() }
+
+    spec fn in_flight(&self) -> Set<Int> { self.buf }
+
+    action send(self, m: Int) -> (GoodNet, Bool) {
+        (Self { buf: self.buf | {m} }, true)
+    }
+}
+
+struct State {
+    net: any Net,
+}
+
+model pinned {
+    type Net = GoodNet;
+    init = State::init;
+    next = State::next;
+}
+";
+    let file = parse(source).expect("parses");
+    assert!(matches!(file.items[0], Item::Trait(_)));
+    let Item::Impl(ref imp) = file.items[2] else { panic!("expected impl") };
+    assert_eq!(imp.trait_path.as_ref().map(|p| p.text()), Some("Net".to_owned()));
+    assert_eq!(imp.ty.text, "GoodNet");
+    assert_eq!(imp.items[1].self_param.map(|s| s.mode), Some(spock_syntax::ast::SelfMode::Borrow));
+    assert!(imp.items[2].is_spec);
+    assert_eq!(imp.items[3].self_param.map(|s| s.mode), Some(spock_syntax::ast::SelfMode::Move));
+
+    let formatted = spock_syntax::format(source).expect("formats");
+    assert!(formatted.contains("fn pending(&self) -> Int"), "{formatted}");
+    assert!(formatted.contains("spec fn in_flight(&self) -> Set<Int>"), "{formatted}");
+    assert!(formatted.contains("net: any Net"), "{formatted}");
+    assert_eq!(spock_syntax::format(&formatted).expect("idempotent"), formatted);
 }

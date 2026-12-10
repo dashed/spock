@@ -1,0 +1,1378 @@
+//! Traits, opaque `any Trait` fields, multi-impl model expansion, and linearity (`&self` vs `self`).
+//!
+//! A trait declares an opaque interface of `fn`, `spec fn`, and `action` methods. A struct field
+//! typed `any Net` hides the concrete implementing struct from actions and enforces linear threading
+//! on `self`-consuming methods (while `&self` borrows read-only). When a model does not pin
+//! `type Net = Concrete;`, the checker expands the model across every `impl Net` in scope,
+//! monomorphizing each instance directly into `spock_ir` with zero IR or backend changes.
+
+use std::collections::{HashMap, HashSet};
+
+use spock_ir::{self as ir, ActionId, FnId, LocalId, Step, Ty, Type, TypeDefKind, TypeId};
+use spock_syntax::{
+    Diagnostic, Span,
+    ast::{self, FnKind, Item, SelfMode, TypeExpr, TypeExprKind},
+};
+
+use super::{Body, Callable, Lowerer, R, TypeName, err};
+
+/// Abstract opacity shape of a lowered expression or local.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(super) enum Opaque {
+    None,
+    /// An opaque `any Trait` value (keyed by qualified trait name, e.g. `"Net"`).
+    Trait(String),
+    /// A tuple whose components may hold opaque trait values, e.g. `(any Net, Sent)`.
+    Tuple(Vec<Opaque>),
+}
+
+impl Opaque {
+    pub(super) fn is_opaque(&self) -> bool {
+        match self {
+            Opaque::None => false,
+            Opaque::Trait(_) => true,
+            Opaque::Tuple(items) => items.iter().any(Opaque::is_opaque),
+        }
+    }
+}
+
+#[derive(Clone, Debug)]
+pub(super) struct TraitMethodSig {
+    pub is_spec: bool,
+    pub kind: FnKind,
+    pub self_mode: Option<SelfMode>,
+    pub params: Vec<Ty>,
+    pub ret: Ty,
+    pub ret_opaque: Opaque,
+    /// Callable key of the bound implementation's method: `<Concrete as Trait>::method`.
+    pub impl_key: String,
+}
+
+#[derive(Clone)]
+pub(super) struct TraitImpl<'a> {
+    pub unit: usize,
+    pub ty_key: String,
+    pub ty_id: TypeId,
+    pub item: &'a ast::ImplItem,
+}
+
+pub(super) struct TraitDef<'a> {
+    pub unit: usize,
+    pub item: &'a ast::TraitItem,
+    pub impls: Vec<TraitImpl<'a>>,
+    pub bound: Option<TypeId>,
+    pub bound_key: Option<String>,
+    pub methods: HashMap<String, TraitMethodSig>,
+}
+
+/// Parses an expanded model name like `ring[Net=GoodNet, Disk=CrashDisk]` into
+/// `("ring", [("Net", "GoodNet"), ("Disk", "CrashDisk")])`.
+pub(crate) fn parse_model_spec(spec: &str) -> (&str, Vec<(&str, &str)>) {
+    let Some((base, rest)) = spec.split_once('[') else {
+        return (spec, Vec::new());
+    };
+    let Some(inner) = rest.strip_suffix(']') else {
+        return (spec, Vec::new());
+    };
+    let mut bindings = Vec::new();
+    for part in inner.split(',') {
+        let part = part.trim();
+        if let Some((tr, imp)) = part.split_once('=') {
+            bindings.push((tr.trim(), imp.trim()));
+        }
+    }
+    (base, bindings)
+}
+
+/// Expands a file's models across all in-file implementations of any unpinned `any Trait` fields
+/// referenced by each model's state struct.
+pub(crate) fn expand_models(file: &ast::File) -> Vec<String> {
+    let mut impls_by_trait: HashMap<String, Vec<String>> = HashMap::new();
+    let mut structs: HashMap<&str, &ast::StructItem> = HashMap::new();
+    let mut specs: HashMap<&str, &ast::SpecItem> = HashMap::new();
+    let mut model_map: HashMap<&str, &ast::ModelItem> = HashMap::new();
+    let mut model_list: Vec<&ast::ModelItem> = Vec::new();
+    let mut fn_rets: HashMap<String, &TypeExpr> = HashMap::new();
+
+    for item in &file.items {
+        match item {
+            Item::Struct(s) => {
+                structs.insert(s.name.text.as_str(), s);
+            }
+            Item::Spec(s) => {
+                specs.insert(s.name.text.as_str(), s);
+            }
+            Item::Model(m) => {
+                model_map.insert(m.name.text.as_str(), m);
+                model_list.push(m);
+            }
+            Item::Fn(f) => {
+                fn_rets.insert(f.name.text.clone(), &f.ret);
+            }
+            Item::Impl(i) => {
+                if let Some(tr) = &i.trait_path {
+                    impls_by_trait.entry(tr.text()).or_default().push(i.ty.text.clone());
+                } else {
+                    for f in &i.items {
+                        fn_rets.insert(format!("{}::{}", i.ty.text, f.name.text), &f.ret);
+                    }
+                }
+            }
+            _ => {}
+        }
+    }
+
+    if impls_by_trait.is_empty() {
+        return model_list.into_iter().map(|m| m.name.text.clone()).collect();
+    }
+
+    let mut out = Vec::new();
+    for m in model_list {
+        let (init_expr, pinned) = resolve_model_traits(m, &model_map, &specs);
+        let mut used_traits = Vec::new();
+        if let Some(init_expr) = init_expr
+            && let ast::ExprKind::Path(path) = &init_expr.kind
+        {
+            let root_struct = fn_rets
+                .get(&path.text())
+                .and_then(|ret| match &ret.kind {
+                    TypeExprKind::Path(p, args) if p.segments.len() == 1 && args.is_empty() => {
+                        Some(p.last().text.as_str())
+                    }
+                    _ => None,
+                })
+                .or_else(|| {
+                    if path.segments.len() == 2 {
+                        Some(path.segments[0].text.as_str())
+                    } else {
+                        None
+                    }
+                });
+            if let Some(name) = root_struct {
+                let mut seen_structs = HashSet::new();
+                collect_struct_traits(name, &structs, &mut seen_structs, &mut used_traits);
+            }
+        }
+        let unpinned: Vec<String> =
+            used_traits.into_iter().filter(|t| !pinned.contains(t.as_str())).collect();
+        if unpinned.is_empty()
+            || unpinned
+                .iter()
+                .any(|t| impls_by_trait.get(t).is_none_or(|list| list.is_empty()))
+        {
+            out.push(m.name.text.clone());
+            continue;
+        }
+        let mut combos: Vec<Vec<(String, String)>> = vec![Vec::new()];
+        for tr in unpinned {
+            let impls = &impls_by_trait[&tr];
+            let mut next = Vec::with_capacity(combos.len() * impls.len());
+            for combo in &combos {
+                for imp in impls {
+                    let mut c = combo.clone();
+                    c.push((tr.clone(), imp.clone()));
+                    next.push(c);
+                }
+            }
+            combos = next;
+        }
+        for combo in combos {
+            let suffix: Vec<String> = combo.into_iter().map(|(t, i)| format!("{t}={i}")).collect();
+            out.push(format!("{}[{}]", m.name.text, suffix.join(", ")));
+        }
+    }
+    out
+}
+
+fn resolve_model_traits<'a>(
+    model: &'a ast::ModelItem,
+    models: &HashMap<&'a str, &'a ast::ModelItem>,
+    specs: &HashMap<&'a str, &'a ast::SpecItem>,
+) -> (Option<&'a ast::Expr>, HashSet<&'a str>) {
+    let mut chain = Vec::new();
+    let mut seen = HashSet::new();
+    let mut cur = Some(model);
+    while let Some(m) = cur {
+        if !seen.insert(m.name.text.as_str()) {
+            break;
+        }
+        chain.push(m);
+        cur = m.base.as_ref().and_then(|b| models.get(b.text.as_str()).copied());
+    }
+    chain.reverse();
+    let mut init_expr: Option<&'a ast::Expr> = None;
+    let mut pinned: HashSet<&'a str> = HashSet::new();
+    for m in chain {
+        for entry in &m.entries {
+            match entry {
+                ast::ModelEntry::Type { ty, .. } => {
+                    pinned.insert(ty.text.as_str());
+                }
+                ast::ModelEntry::Set { key, value, .. } if key.text == "init" => {
+                    init_expr = Some(value);
+                }
+                ast::ModelEntry::Spec { spec, .. } => {
+                    if spec.segments.len() == 1
+                        && let Some(sp) = specs.get(spec.last().text.as_str())
+                    {
+                        for se in &sp.entries {
+                            if let ast::ModelEntry::Set { key, value, .. } = se
+                                && key.text == "init"
+                            {
+                                init_expr = Some(value);
+                            }
+                        }
+                    }
+                }
+                _ => {}
+            }
+        }
+    }
+    (init_expr, pinned)
+}
+
+fn collect_struct_traits<'a>(
+    name: &'a str,
+    structs: &HashMap<&'a str, &'a ast::StructItem>,
+    seen: &mut HashSet<&'a str>,
+    out: &mut Vec<String>,
+) {
+    if !seen.insert(name) {
+        return;
+    }
+    let Some(s) = structs.get(name) else { return };
+    for f in &s.fields {
+        collect_type_traits(&f.ty, structs, seen, out);
+    }
+}
+
+fn collect_type_traits<'a>(
+    ty: &'a TypeExpr,
+    structs: &HashMap<&'a str, &'a ast::StructItem>,
+    seen: &mut HashSet<&'a str>,
+    out: &mut Vec<String>,
+) {
+    match &ty.kind {
+        TypeExprKind::AnyTrait(path) => {
+            let name = path.text();
+            if !out.contains(&name) {
+                out.push(name);
+            }
+        }
+        TypeExprKind::Path(path, args) => {
+            if path.segments.len() == 1 && args.is_empty() {
+                collect_struct_traits(path.last().text.as_str(), structs, seen, out);
+            }
+            for a in args {
+                collect_type_traits(a, structs, seen, out);
+            }
+        }
+        TypeExprKind::Tuple(items) => {
+            for i in items {
+                collect_type_traits(i, structs, seen, out);
+            }
+        }
+        TypeExprKind::Range { .. } => {}
+    }
+}
+
+pub(super) fn trait_impl_key(ty_key: &str, trait_key: &str, method: &str) -> String {
+    format!("<{ty_key} as {trait_key}>::{method}")
+}
+
+impl<'a> Lowerer<'a> {
+    /// Registers every `trait` item across all units.
+    pub(super) fn declare_traits(&mut self) -> R<()> {
+        for unit in 0..self.units.len() {
+            self.in_unit(unit, |this| {
+                let file = this.unit().file;
+                for item in &file.items {
+                    let Item::Trait(tr) = item else { continue };
+                    let key = this.q(&tr.name.text);
+                    if this.traits.contains_key(&key) || this.types.contains_key(&key) {
+                        return err(tr.name.span, format!("{key} is declared twice"));
+                    }
+                    let mut seen_methods = HashSet::new();
+                    for m in &tr.items {
+                        if !seen_methods.insert(m.name.text.as_str()) {
+                            return err(
+                                m.name.span,
+                                format!("trait {} declares {} twice", tr.name.text, m.name.text),
+                            );
+                        }
+                    }
+                    this.traits.insert(
+                        key,
+                        TraitDef {
+                            unit,
+                            item: tr,
+                            impls: Vec::new(),
+                            bound: None,
+                            bound_key: None,
+                            methods: HashMap::new(),
+                        },
+                    );
+                }
+                Ok(())
+            })?;
+        }
+        Ok(())
+    }
+
+    /// Collects all `impl Trait for Struct` items across all units and binds each trait to the
+    /// concrete struct chosen by the model (pinned `type Trait = Concrete;`, expanded
+    /// `[Trait=Concrete]`, sole implementation, or an abstract placeholder when checking
+    /// declarations without a model).
+    pub(super) fn bind_traits(&mut self) -> R<()> {
+        // 1. Collect all `impl Trait for Type` blocks.
+        for unit in 0..self.units.len() {
+            self.in_unit(unit, |this| {
+                let file = this.unit().file;
+                for item in &file.items {
+                    let Item::Impl(imp) = item else { continue };
+                    let Some(trait_path) = &imp.trait_path else { continue };
+                    let trait_key = this.qualify(trait_path);
+                    if !this.traits.contains_key(&trait_key) {
+                        return err(
+                            trait_path.span,
+                            format!("there's no trait {}", trait_path.text()),
+                        );
+                    }
+                    let ty_key = this.q(&imp.ty.text);
+                    let Some(TypeName::Def(ty_id)) = this.types.get(&ty_key).copied() else {
+                        return err(imp.ty.span, format!("there's no struct {}", imp.ty.text));
+                    };
+                    if !matches!(this.program.def(ty_id).kind, TypeDefKind::Struct(_)) {
+                        return err(
+                            imp.ty.span,
+                            format!("only structs can implement a trait, not {}", imp.ty.text),
+                        );
+                    }
+                    let def = this.traits.get_mut(&trait_key).expect("trait exists");
+                    if def.impls.iter().any(|existing| existing.ty_id == ty_id) {
+                        return err(
+                            imp.span,
+                            format!("{} already implements {}", imp.ty.text, trait_path.text()),
+                        );
+                    }
+                    def.impls.push(TraitImpl { unit, ty_key, ty_id, item: imp });
+                }
+                Ok(())
+            })?;
+        }
+
+        // 2. Validate model `type Trait = Target;` pins.
+        let entries = self.model.as_ref().map(|m| m.entries.clone()).unwrap_or_default();
+        let mut pins: HashMap<String, (&'a TypeExpr, Span)> = HashMap::new();
+        for entry in entries {
+            if let ast::ModelEntry::Type { ty, target, span } = entry {
+                let key = ty.text.clone();
+                if !self.traits.contains_key(&key) {
+                    return err(
+                        ty.span,
+                        format!(
+                            "{} isn't a trait (to give an abstract type atoms, write `type {} = {{..}};`)",
+                            ty.text, ty.text
+                        ),
+                    );
+                }
+                pins.insert(key, (target, *span));
+            }
+        }
+
+        // 3. Validate `[Trait=Impl]` model-name bindings.
+        let name_bindings = self.trait_bindings.clone();
+        for tr_name in name_bindings.keys() {
+            if !self.traits.contains_key(tr_name) {
+                return err(Span::default(), format!("there's no trait {tr_name}"));
+            }
+        }
+
+        // 4. Bind each trait to its selected concrete struct (if resolvable).
+        let trait_keys: Vec<String> = self.traits.keys().cloned().collect();
+        for key in trait_keys {
+            if let Some((target, span)) = pins.get(&key).copied() {
+                let target_ty = self.in_unit(0, |this| this.ty(target))?;
+                let Type::Def(ty_id) = *self.program.ty(target_ty) else {
+                    return err(
+                        span,
+                        format!("{} must be a struct implementing {key}", self.show(target_ty)),
+                    );
+                };
+                let def = self.traits.get_mut(&key).expect("trait");
+                let Some(found) = def.impls.iter().find(|i| i.ty_id == ty_id) else {
+                    return err(
+                        span,
+                        format!(
+                            "{} does not implement trait {key}",
+                            self.program.def(ty_id).name
+                        ),
+                    );
+                };
+                def.bound = Some(ty_id);
+                def.bound_key = Some(found.ty_key.clone());
+            } else if let Some(impl_name) = name_bindings.get(&key) {
+                let def = self.traits.get_mut(&key).expect("trait");
+                let Some(found) = def.impls.iter().find(|i| i.ty_key == *impl_name) else {
+                    let avail: Vec<&str> = def.impls.iter().map(|i| i.ty_key.as_str()).collect();
+                    return err(
+                        Span::default(),
+                        format!(
+                            "{impl_name} does not implement trait {key}; implementations are {}",
+                            avail.join(", ")
+                        ),
+                    );
+                };
+                def.bound = Some(found.ty_id);
+                def.bound_key = Some(found.ty_key.clone());
+            } else {
+                let def = self.traits.get(&key).expect("trait");
+                if def.impls.len() == 1 {
+                    let only = def.impls[0].clone();
+                    let def = self.traits.get_mut(&key).expect("trait");
+                    def.bound = Some(only.ty_id);
+                    def.bound_key = Some(only.ty_key);
+                } else if self.allow_abstract && def.impls.is_empty() {
+                    // Authoring without a model: synthesize an abstract placeholder so trait
+                    // callers typecheck cleanly even before any `impl` is written.
+                    let id = TypeId(self.program.types.len() as u32);
+                    let span = def.item.span;
+                    self.program.types.push(ir::TypeDef {
+                        name: format!("any {key}"),
+                        kind: TypeDefKind::Abstract,
+                        span: self.sp(span),
+                    });
+                    let def = self.traits.get_mut(&key).expect("trait");
+                    def.bound = Some(id);
+                } else if self.allow_abstract && !def.impls.is_empty() {
+                    let first = def.impls[0].clone();
+                    let def = self.traits.get_mut(&key).expect("trait");
+                    def.bound = Some(first.ty_id);
+                    def.bound_key = Some(first.ty_key);
+                }
+            }
+        }
+        Ok(())
+    }
+
+    /// Resolves `any Trait` in type position to the concrete bound struct's `Ty`.
+    pub(super) fn resolve_any_trait(&mut self, path: &ast::Path, span: Span) -> R<Ty> {
+        let key = self.qualify(path);
+        let Some(def) = self.traits.get(&key) else {
+            return err(path.span, format!("there's no trait {}", path.text()));
+        };
+        if let Some(id) = def.bound {
+            return Ok(self.intern(Type::Def(id)));
+        }
+        if def.impls.is_empty() {
+            return err(span, format!("trait {} has no implementations in scope", path.text()));
+        }
+        let choices: Vec<String> =
+            def.impls.iter().map(|i| format!("{key}={}", i.ty_key)).collect();
+        let model_name = self.model.as_ref().map(|m| m.name.text.as_str()).unwrap_or("model");
+        err(
+            span,
+            format!(
+                "trait {} has multiple implementations; choose one with `--model {model_name}[{}]` or pin `type {key} = ..;`",
+                path.text(),
+                choices.join("` / `")
+            ),
+        )
+    }
+
+    /// Computes the abstract `Opaque` shape of a `TypeExpr`, treating `Self` as `self_opaque`.
+    pub(super) fn type_expr_opaque(
+        &self,
+        t: &TypeExpr,
+        self_opaque: Option<&str>,
+    ) -> Opaque {
+        match &t.kind {
+            TypeExprKind::AnyTrait(path) => Opaque::Trait(self.qualify(path)),
+            TypeExprKind::Path(path, args)
+                if path.segments.len() == 1
+                    && args.is_empty()
+                    && path.last().text == "Self" =>
+            {
+                match self_opaque {
+                    Some(tr) => Opaque::Trait(tr.to_owned()),
+                    None => Opaque::None,
+                }
+            }
+            TypeExprKind::Tuple(items) => {
+                let parts: Vec<Opaque> =
+                    items.iter().map(|i| self.type_expr_opaque(i, self_opaque)).collect();
+                if parts.iter().any(Opaque::is_opaque) {
+                    Opaque::Tuple(parts)
+                } else {
+                    Opaque::None
+                }
+            }
+            _ => Opaque::None,
+        }
+    }
+
+    /// Rejects `any Trait` inside containers (`Set`, `Map`, `Seq`, `Option`) or variant payloads
+    /// where linear/opaque values could be duplicated or inspected.
+    pub(super) fn forbid_any_trait_nested(&self, t: &TypeExpr, where_ctx: &str) -> R<()> {
+        if self.traits.is_empty() {
+            return Ok(());
+        }
+        let mut stack = vec![t];
+        while let Some(cur) = stack.pop() {
+            match &cur.kind {
+                TypeExprKind::AnyTrait(path) => {
+                    return err(
+                        cur.span,
+                        format!(
+                            "`any {}` cannot appear inside {where_ctx}; store it directly in a struct field",
+                            path.text()
+                        ),
+                    );
+                }
+                TypeExprKind::Path(_, args) | TypeExprKind::Tuple(args) => {
+                    stack.extend(args.iter());
+                }
+                TypeExprKind::Range { .. } => {}
+            }
+        }
+        Ok(())
+    }
+
+    /// Declares trait method signatures and verifies every `impl Trait for Struct` conforms to
+    /// its trait (even non-selected impls, so broken impls are always caught).
+    pub(super) fn check_trait_impls(&mut self) -> R<()> {
+        let trait_keys: Vec<String> = self.traits.keys().cloned().collect();
+        for trait_key in trait_keys {
+            let (trait_unit, trait_item, impls, bound_id, bound_key) = {
+                let def = &self.traits[&trait_key];
+                (def.unit, def.item, def.impls.clone(), def.bound, def.bound_key.clone())
+            };
+
+            // Verify every `impl Trait for Concrete` against `trait_item`.
+            for imp in &impls {
+                let impl_ty = self.intern(Type::Def(imp.ty_id));
+                // Lower expected trait method signatures with `Self = impl_ty`.
+                struct ExpectedMethod {
+                    kind: FnKind,
+                    is_spec: bool,
+                    self_mode: Option<SelfMode>,
+                    params: Vec<Ty>,
+                    ret: Ty,
+                }
+                let mut expected: HashMap<String, ExpectedMethod> = HashMap::new();
+                self.in_unit(trait_unit, |this| {
+                    let prev_self = this.self_ty.replace(impl_ty);
+                    let res = (|| {
+                        for m in &trait_item.items {
+                            let mut params = Vec::new();
+                            if m.self_param.is_some() {
+                                params.push(impl_ty);
+                            }
+                            for p in &m.params {
+                                params.push(this.ty(&p.ty)?);
+                            }
+                            let ret = this.ty(&m.ret)?;
+                            expected.insert(
+                                m.name.text.clone(),
+                                ExpectedMethod {
+                                    kind: m.kind,
+                                    is_spec: m.is_spec,
+                                    self_mode: m.self_param.map(|s| s.mode),
+                                    params,
+                                    ret,
+                                },
+                            );
+                        }
+                        Ok(())
+                    })();
+                    this.self_ty = prev_self;
+                    res
+                })?;
+
+                let mut implemented = HashSet::new();
+                self.in_unit(imp.unit, |this| {
+                    for f in &imp.item.items {
+                        let mname = &f.name.text;
+                        let Some(exp) = expected.get(mname) else {
+                            return err(
+                                f.name.span,
+                                format!("`{mname}` is not a member of trait `{trait_key}`"),
+                            );
+                        };
+                        implemented.insert(mname.clone());
+                        if f.kind != exp.kind {
+                            let want = if exp.kind == FnKind::Action { "action" } else { "fn" };
+                            return err(
+                                f.name.span,
+                                format!(
+                                    "`{mname}` in `impl {trait_key} for {}` must be `{want}`",
+                                    imp.ty_key
+                                ),
+                            );
+                        }
+                        if f.is_spec != exp.is_spec {
+                            let msg = if exp.is_spec {
+                                format!(
+                                    "`{mname}` in `impl {trait_key} for {}` must be `spec fn`",
+                                    imp.ty_key
+                                )
+                            } else {
+                                format!(
+                                    "`{mname}` is not a `spec fn` in trait `{trait_key}`"
+                                )
+                            };
+                            return err(f.name.span, msg);
+                        }
+                        let got_self = f.self_param.map(|s| s.mode);
+                        if got_self != exp.self_mode {
+                            let desc = |m: Option<SelfMode>| match m {
+                                None => "no `self`",
+                                Some(SelfMode::Move) => "`self`",
+                                Some(SelfMode::Borrow) => "`&self`",
+                            };
+                            return err(
+                                f.name.span,
+                                format!(
+                                    "`{mname}` in `impl {trait_key} for {}` expects {}, found {}",
+                                    imp.ty_key,
+                                    desc(exp.self_mode),
+                                    desc(got_self)
+                                ),
+                            );
+                        }
+                        let key = trait_impl_key(&imp.ty_key, &trait_key, mname);
+                        let (got_params, got_ret) = match this.callables.get(&key) {
+                            Some(Callable::Fn { params, ret, .. })
+                            | Some(Callable::Action { params, ret, .. }) => {
+                                (params.clone(), *ret)
+                            }
+                            _ => {
+                                return err(
+                                    f.name.span,
+                                    format!("`{mname}` in `impl {trait_key}` cannot return a formula"),
+                                );
+                            }
+                        };
+                        if got_params.len() != exp.params.len() {
+                            return err(
+                                f.name.span,
+                                format!(
+                                    "`{mname}` in `impl {trait_key} for {}` takes {} parameters, trait expects {}",
+                                    imp.ty_key,
+                                    got_params.len(),
+                                    exp.params.len()
+                                ),
+                            );
+                        }
+                        for (gp, ep) in got_params.iter().zip(exp.params.iter()) {
+                            if gp != ep {
+                                return err(
+                                    f.name.span,
+                                    format!(
+                                        "parameter type mismatch in `{mname}`: trait `{trait_key}` expects {}, found {}",
+                                        this.show(*ep),
+                                        this.show(*gp)
+                                    ),
+                                );
+                            }
+                        }
+                        if got_ret != exp.ret {
+                            return err(
+                                f.ret.span,
+                                format!(
+                                    "return type mismatch in `{mname}`: trait `{trait_key}` expects {}, found {}",
+                                    this.show(exp.ret),
+                                    this.show(got_ret)
+                                ),
+                            );
+                        }
+                    }
+                    for m in &trait_item.items {
+                        if !implemented.contains(&m.name.text) {
+                            return err(
+                                imp.item.span,
+                                format!(
+                                    "`impl {trait_key} for {}` is missing `{}`",
+                                    imp.ty_key, m.name.text
+                                ),
+                            );
+                        }
+                    }
+                    Ok(())
+                })?;
+            }
+
+            // Populate `methods` table for the bound implementation (used for dispatch & opacity).
+            if let Some(bound_id) = bound_id {
+                let bound_ty = self.intern(Type::Def(bound_id));
+                let mut methods = HashMap::new();
+                self.in_unit(trait_unit, |this| {
+                    let prev_self = this.self_ty.replace(bound_ty);
+                    let res = (|| {
+                        for m in &trait_item.items {
+                            let mut params = Vec::new();
+                            if m.self_param.is_some() {
+                                params.push(bound_ty);
+                            }
+                            for p in &m.params {
+                                params.push(this.ty(&p.ty)?);
+                            }
+                            let ret = this.ty(&m.ret)?;
+                            let ret_opaque = this.type_expr_opaque(&m.ret, Some(&trait_key));
+                            let impl_key = bound_key
+                                .as_deref()
+                                .map(|bk| trait_impl_key(bk, &trait_key, &m.name.text))
+                                .unwrap_or_default();
+                            methods.insert(
+                                m.name.text.clone(),
+                                TraitMethodSig {
+                                    is_spec: m.is_spec,
+                                    kind: m.kind,
+                                    self_mode: m.self_param.map(|s| s.mode),
+                                    params,
+                                    ret,
+                                    ret_opaque,
+                                    impl_key,
+                                },
+                            );
+                        }
+                        Ok(())
+                    })();
+                    this.self_ty = prev_self;
+                    res
+                })?;
+                self.traits.get_mut(&trait_key).expect("trait").methods = methods;
+            }
+        }
+        Ok(())
+    }
+
+    /// Resolves `ConcreteStruct::method` or `concrete_val.method(...)` against trait
+    /// implementations of `ty_key` when no inherent method exists.
+    pub(super) fn concrete_trait_callable(
+        &self,
+        ty_key: &str,
+        method: &str,
+        span: Span,
+    ) -> R<Option<Callable<'a>>> {
+        let mut found: Vec<(&str, Callable<'a>)> = Vec::new();
+        for (trait_key, def) in &self.traits {
+            if !def.impls.iter().any(|imp| imp.ty_key == ty_key) {
+                continue;
+            }
+            let key = trait_impl_key(ty_key, trait_key, method);
+            if let Some(c) = self.callables.get(&key) {
+                found.push((trait_key.as_str(), c.clone()));
+            }
+        }
+        match found.len() {
+            0 => Ok(None),
+            1 => Ok(Some(found.into_iter().next().expect("one").1)),
+            _ => {
+                let names: Vec<&str> = found.into_iter().map(|(t, _)| t).collect();
+                err(
+                    span,
+                    format!(
+                        "`{ty_key}::{method}` is implemented by multiple traits ({})",
+                        names.join(", ")
+                    ),
+                )
+            }
+        }
+    }
+
+    /// Computes the `Opaque` shape of a lowered expression in `b`.
+    pub(super) fn expr_opaque(&self, b: &Body, e: &ir::Expr) -> Opaque {
+        if self.field_opaque.is_empty()
+            && b.local_opaque.is_empty()
+            && self.fn_ret_opaque.is_empty()
+        {
+            return Opaque::None;
+        }
+        crate::grow_stack(|| match &e.kind {
+            ir::ExprKind::Local(id) => {
+                b.local_opaque.get(id).cloned().unwrap_or(Opaque::None)
+            }
+            ir::ExprKind::Field(base, field_idx) => {
+                if let Type::Def(struct_id) = *self.program.ty(base.ty)
+                    && let Some(tr) = self.field_opaque.get(&(struct_id, *field_idx))
+                {
+                    return Opaque::Trait(tr.clone());
+                }
+                Opaque::None
+            }
+            ir::ExprKind::Component(base, idx) => match self.expr_opaque(b, base) {
+                Opaque::Tuple(mut items) if (*idx as usize) < items.len() => {
+                    items.swap_remove(*idx as usize)
+                }
+                _ => Opaque::None,
+            },
+            ir::ExprKind::Tuple(items) => {
+                let parts: Vec<Opaque> =
+                    items.iter().map(|i| self.expr_opaque(b, i)).collect();
+                if parts.iter().any(Opaque::is_opaque) {
+                    Opaque::Tuple(parts)
+                } else {
+                    Opaque::None
+                }
+            }
+            ir::ExprKind::Call(fn_id, _) => {
+                self.fn_ret_opaque.get(fn_id).cloned().unwrap_or(Opaque::None)
+            }
+            ir::ExprKind::If { then, .. } => self.expr_opaque(b, then),
+            ir::ExprKind::Match { arms, .. } => {
+                arms.first().map(|(_, arm)| self.expr_opaque(b, arm)).unwrap_or(Opaque::None)
+            }
+            _ => Opaque::None,
+        })
+    }
+
+    /// Propagates `spec fn` usage across the function call graph and rejects any `action`
+    /// that calls a `spec fn` (directly or through helper `fn`s).
+    pub(super) fn check_spec_fn_isolation(&self) -> R<()> {
+        if self.spec_fns.is_empty() {
+            return Ok(());
+        }
+        let mut reaches_spec = self.spec_fns.clone();
+        loop {
+            let mut changed = false;
+            for (idx, f) in self.program.fns.iter().enumerate() {
+                let id = FnId(idx as u32);
+                if reaches_spec.contains(&id) {
+                    continue;
+                }
+                let mut calls_spec = false;
+                f.body.visit(&mut |e| {
+                    if let ir::ExprKind::Call(callee, _) = e.kind
+                        && reaches_spec.contains(&callee)
+                    {
+                        calls_spec = true;
+                    }
+                });
+                if calls_spec {
+                    reaches_spec.insert(id);
+                    changed = true;
+                }
+            }
+            if !changed {
+                break;
+            }
+        }
+        for action in &self.program.actions {
+            let mut violation: Option<(ir::Span, FnId)> = None;
+            action.body.visit(
+                &mut |e| {
+                    if violation.is_none()
+                        && let ir::ExprKind::Call(callee, _) = e.kind
+                        && reaches_spec.contains(&callee)
+                    {
+                        violation = Some((e.span, callee));
+                    }
+                },
+                &mut |_| {},
+            );
+            if let Some((span, callee)) = violation {
+                let fname = &self.program.fns[callee.index()].name;
+                let file = &self.program.files[span.file as usize];
+                return Err(Diagnostic::new(
+                    Span { lo: span.lo, hi: span.hi },
+                    format!(
+                        "`{fname}` uses a `spec fn` and cannot be called in action `{}`",
+                        action.name
+                    ),
+                )
+                .in_file(file));
+            }
+        }
+        Ok(())
+    }
+
+    /// Rejects any trait constructor (`Net::init()`) reachable from a model's `next` action.
+    pub(super) fn check_trait_ctors_init_only(&self, next: ActionId) -> R<()> {
+        if self.trait_ctor_actions.is_empty() {
+            return Ok(());
+        }
+        let mut visited = vec![false; self.program.actions.len()];
+        let mut stack = vec![next];
+        while let Some(id) = stack.pop() {
+            if std::mem::replace(&mut visited[id.index()], true) {
+                continue;
+            }
+            if let Some(span) = self.trait_ctor_actions.get(&id) {
+                let name = &self.program.actions[id.index()].name;
+                let file = &self.program.files[span.file as usize];
+                return Err(Diagnostic::new(
+                    Span { lo: span.lo, hi: span.hi },
+                    format!(
+                        "trait constructor called in `{name}` is only allowed during `init`, not `next`"
+                    ),
+                )
+                .in_file(file));
+            }
+            self.program.actions[id.index()].body.visit(&mut |_| {}, &mut |callee| {
+                if !visited[callee.index()] {
+                    stack.push(callee);
+                }
+            });
+        }
+        Ok(())
+    }
+
+    /// Checks linear use-once and must-use discipline on `any Trait` values inside an action body.
+    pub(super) fn check_action_linearity(
+        &self,
+        action_name: &str,
+        self_mode: Option<SelfMode>,
+        body: &Body,
+        step: &Step,
+    ) -> R<()> {
+        if self.field_opaque.is_empty() && body.local_opaque.is_empty() {
+            return Ok(());
+        }
+        let mut state = LinState::default();
+        // Register linear handles carried by parameters.
+        let param_count = body.param_count;
+        for i in 0..param_count {
+            let id = LocalId(i as u32);
+            let is_borrowed = i == 0 && self_mode == Some(SelfMode::Borrow);
+            self.register_local_linearity(id, body, is_borrowed, &mut state);
+        }
+        self.check_step_lin(action_name, body, step, &mut state)
+    }
+
+    fn register_local_linearity(
+        &self,
+        id: LocalId,
+        body: &Body,
+        borrowed: bool,
+        state: &mut LinState,
+    ) {
+        let local = &body.locals[id.index()];
+        let name = local.name.clone();
+        let span = local.span;
+        if let Some(op) = body.local_opaque.get(&id) {
+            match op {
+                Opaque::Trait(_) => {
+                    if borrowed {
+                        state.borrowed.insert(LinKey::Local(id), (name, span));
+                    } else {
+                        state.live.insert(LinKey::Local(id), (name, span));
+                    }
+                    return;
+                }
+                Opaque::Tuple(items) => {
+                    for (idx, item) in items.iter().enumerate() {
+                        if matches!(item, Opaque::Trait(_)) {
+                            let label = format!("{name}.{idx}");
+                            if borrowed {
+                                state.borrowed.insert(LinKey::Comp(id, idx as u32), (label, span));
+                            } else {
+                                state.live.insert(LinKey::Comp(id, idx as u32), (label, span));
+                            }
+                        }
+                    }
+                    return;
+                }
+                Opaque::None => {}
+            }
+        }
+        if let Type::Def(struct_id) = *self.program.ty(local.ty)
+            && let Some(fields) = self.carrier_fields.get(&struct_id)
+        {
+            for (fidx, fname, _) in fields {
+                let label = format!("{name}.{fname}");
+                if borrowed {
+                    state.borrowed.insert(LinKey::Field(id, *fidx), (label, span));
+                } else {
+                    state.live.insert(LinKey::Field(id, *fidx), (label, span));
+                }
+            }
+        }
+    }
+
+    fn check_step_lin(
+        &self,
+        action_name: &str,
+        body: &Body,
+        step: &Step,
+        state: &mut LinState,
+    ) -> R<()> {
+        match step {
+            Step::Stop => Ok(()),
+            Step::Yield(e) => {
+                self.check_expr_lin(body, e, LinUse::Move, state)?;
+                if let Some((_, (name, span))) = state.live.iter().min_by_key(|(_, (_, s))| s.lo) {
+                    return err(
+                        Span { lo: span.lo, hi: span.hi },
+                        format!(
+                            "linear value `{name}` is dropped in `{action_name}`; consume it or return it in the state"
+                        ),
+                    );
+                }
+                Ok(())
+            }
+            Step::Let { local, value, then } => {
+                self.check_expr_lin(body, value, LinUse::Move, state)?;
+                self.register_local_linearity(*local, body, false, state);
+                self.check_step_lin(action_name, body, then, state)
+            }
+            Step::Bind { local, action, args, then } => {
+                let recv_mode = self
+                    .action_self_mode
+                    .get(action)
+                    .copied()
+                    .unwrap_or(SelfMode::Move);
+                for (i, arg) in args.iter().enumerate() {
+                    let mode = if i == 0 && recv_mode == SelfMode::Borrow {
+                        LinUse::Borrow
+                    } else {
+                        LinUse::Move
+                    };
+                    self.check_expr_lin(body, arg, mode, state)?;
+                }
+                self.register_local_linearity(*local, body, false, state);
+                self.check_step_lin(action_name, body, then, state)
+            }
+            Step::OneOf { domain, then, .. } => {
+                self.check_domain_lin(body, domain, state)?;
+                self.check_step_lin(action_name, body, then, state)
+            }
+            Step::Random { domain, outcome, .. } => {
+                self.check_domain_lin(body, domain, state)?;
+                self.check_expr_lin(body, outcome, LinUse::Move, state)?;
+                if let Some((_, (name, span))) = state.live.iter().min_by_key(|(_, (_, s))| s.lo) {
+                    return err(
+                        Span { lo: span.lo, hi: span.hi },
+                        format!(
+                            "linear value `{name}` is dropped in `{action_name}`; consume it or return it in the state"
+                        ),
+                    );
+                }
+                Ok(())
+            }
+            Step::If { cond, then, otherwise } => {
+                self.check_expr_lin(body, cond, LinUse::Borrow, state)?;
+                let mut then_state = state.clone();
+                self.check_step_lin(action_name, body, then, &mut then_state)?;
+                self.check_step_lin(action_name, body, otherwise, state)
+            }
+            Step::Match { scrutinee, arms } => {
+                self.check_expr_lin(body, scrutinee, LinUse::Borrow, state)?;
+                for (_, arm) in arms {
+                    let mut arm_state = state.clone();
+                    self.check_step_lin(action_name, body, arm, &mut arm_state)?;
+                }
+                Ok(())
+            }
+            Step::Any(branches) => {
+                for branch in branches {
+                    let mut br_state = state.clone();
+                    self.check_step_lin(action_name, body, branch, &mut br_state)?;
+                }
+                Ok(())
+            }
+        }
+    }
+
+    fn use_key(
+        &self,
+        key: LinKey,
+        label: &str,
+        span: ir::Span,
+        mode: LinUse,
+        state: &mut LinState,
+    ) -> R<()> {
+        let syn_span = Span { lo: span.lo, hi: span.hi };
+        if state.moved.contains_key(&key) {
+            return err(syn_span, format!("use of moved value `{label}`"));
+        }
+        match mode {
+            LinUse::Borrow => Ok(()),
+            LinUse::Move => {
+                if state.borrowed.contains_key(&key) {
+                    return err(
+                        syn_span,
+                        format!("cannot move `{label}`: borrowed via `&self`"),
+                    );
+                }
+                if state.live.remove(&key).is_some() {
+                    state.moved.insert(key, span);
+                }
+                Ok(())
+            }
+        }
+    }
+
+    fn check_expr_lin(
+        &self,
+        body: &Body,
+        e: &ir::Expr,
+        mode: LinUse,
+        state: &mut LinState,
+    ) -> R<()> {
+        use ir::ExprKind as K;
+        match &e.kind {
+            K::Local(id) => {
+                let lname = &body.locals[id.index()].name;
+                if let Some(op) = body.local_opaque.get(id) {
+                    match op {
+                        Opaque::Trait(_) => {
+                            return self.use_key(LinKey::Local(*id), lname, e.span, mode, state);
+                        }
+                        Opaque::Tuple(items) => {
+                            for (idx, item) in items.iter().enumerate() {
+                                if matches!(item, Opaque::Trait(_)) {
+                                    self.use_key(
+                                        LinKey::Comp(*id, idx as u32),
+                                        &format!("{lname}.{idx}"),
+                                        e.span,
+                                        mode,
+                                        state,
+                                    )?;
+                                }
+                            }
+                            return Ok(());
+                        }
+                        Opaque::None => {}
+                    }
+                }
+                if let Type::Def(struct_id) = *self.program.ty(e.ty)
+                    && let Some(fields) = self.carrier_fields.get(&struct_id)
+                {
+                    for (fidx, fname, _) in fields {
+                        self.use_key(
+                            LinKey::Field(*id, *fidx),
+                            &format!("{lname}.{fname}"),
+                            e.span,
+                            mode,
+                            state,
+                        )?;
+                    }
+                }
+                Ok(())
+            }
+            K::Field(base, fidx) => {
+                if let K::Local(id) = base.kind
+                    && let Type::Def(struct_id) = *self.program.ty(base.ty)
+                {
+                    if self.field_opaque.contains_key(&(struct_id, *fidx)) {
+                        let lname = &body.locals[id.index()].name;
+                        let fname = match &self.program.def(struct_id).kind {
+                            TypeDefKind::Struct(fs) => fs[*fidx as usize].name.as_str(),
+                            _ => "",
+                        };
+                        return self.use_key(
+                            LinKey::Field(id, *fidx),
+                            &format!("{lname}.{fname}"),
+                            e.span,
+                            mode,
+                            state,
+                        );
+                    }
+                    // Accessing a non-trait field of a carrier local does not touch its trait
+                    // fields (partial moves on `self.net` still allow reading `self.has`).
+                    return Ok(());
+                }
+                self.check_expr_lin(body, base, LinUse::Borrow, state)
+            }
+            K::Component(base, cidx) => {
+                if let K::Local(id) = base.kind
+                    && let Some(Opaque::Tuple(items)) = body.local_opaque.get(&id)
+                {
+                    if matches!(items.get(*cidx as usize), Some(Opaque::Trait(_))) {
+                        let lname = &body.locals[id.index()].name;
+                        return self.use_key(
+                            LinKey::Comp(id, *cidx),
+                            &format!("{lname}.{cidx}"),
+                            e.span,
+                            mode,
+                            state,
+                        );
+                    }
+                    // Reading a non-opaque sibling component (e.g. `res` in `(net2, res)`)
+                    // does not touch the opaque component.
+                    return Ok(());
+                }
+                self.check_expr_lin(body, base, mode, state)
+            }
+            K::Call(fn_id, args) => {
+                let recv_mode = self
+                    .fn_self_mode
+                    .get(fn_id)
+                    .copied()
+                    .unwrap_or(SelfMode::Borrow);
+                for (i, arg) in args.iter().enumerate() {
+                    let arg_mode = if i == 0 && recv_mode == SelfMode::Move {
+                        LinUse::Move
+                    } else {
+                        LinUse::Borrow
+                    };
+                    self.check_expr_lin(body, arg, arg_mode, state)?;
+                }
+                Ok(())
+            }
+            K::Struct(_, fields) | K::Tuple(fields) => {
+                for f in fields {
+                    self.check_expr_lin(body, f, LinUse::Move, state)?;
+                }
+                Ok(())
+            }
+            K::Update { base, updates } => {
+                let mut overwritten: HashSet<u32> = HashSet::new();
+                for (path, val) in updates {
+                    for step in path {
+                        if let ir::PathStep::Index(idx) = step {
+                            self.check_expr_lin(body, idx, LinUse::Borrow, state)?;
+                        }
+                    }
+                    if let [ir::PathStep::Field(fidx)] = path.as_slice() {
+                        overwritten.insert(*fidx);
+                    }
+                    self.check_expr_lin(body, val, LinUse::Move, state)?;
+                }
+                if let K::Local(id) = base.kind
+                    && let Type::Def(struct_id) = *self.program.ty(base.ty)
+                    && let Some(fields) = self.carrier_fields.get(&struct_id)
+                {
+                    let lname = &body.locals[id.index()].name;
+                    for (fidx, fname, _) in fields {
+                        if !overwritten.contains(fidx) {
+                            self.use_key(
+                                LinKey::Field(id, *fidx),
+                                &format!("{lname}.{fname}"),
+                                e.span,
+                                mode,
+                                state,
+                            )?;
+                        }
+                    }
+                    return Ok(());
+                }
+                self.check_expr_lin(body, base, mode, state)
+            }
+            K::Enabled(action_id, args) => {
+                if self.trait_actions.contains(action_id) {
+                    return err(
+                        Span { lo: e.span.lo, hi: e.span.hi },
+                        "`enabled(..)` cannot inspect an opaque trait action inside an action",
+                    );
+                }
+                for a in args {
+                    self.check_expr_lin(body, a, LinUse::Borrow, state)?;
+                }
+                Ok(())
+            }
+            K::If { cond, then, otherwise } => {
+                self.check_expr_lin(body, cond, LinUse::Borrow, state)?;
+                let mut s1 = state.clone();
+                self.check_expr_lin(body, then, mode, &mut s1)?;
+                let mut s2 = state.clone();
+                self.check_expr_lin(body, otherwise, mode, &mut s2)?;
+                s1.merge_branch(&s2);
+                *state = s1;
+                Ok(())
+            }
+            K::Match { scrutinee, arms } => {
+                self.check_expr_lin(body, scrutinee, LinUse::Borrow, state)?;
+                let mut merged: Option<LinState> = None;
+                for (_, arm) in arms {
+                    let mut s = state.clone();
+                    self.check_expr_lin(body, arm, mode, &mut s)?;
+                    match &mut merged {
+                        None => merged = Some(s),
+                        Some(m) => m.merge_branch(&s),
+                    }
+                }
+                if let Some(s) = merged {
+                    *state = s;
+                }
+                Ok(())
+            }
+            K::Let { local, value, body: then } => {
+                self.check_expr_lin(body, value, LinUse::Move, state)?;
+                self.register_local_linearity(*local, body, false, state);
+                self.check_expr_lin(body, then, mode, state)
+            }
+            K::Unary(_, x) => self.check_expr_lin(body, x, LinUse::Borrow, state),
+            K::Binary(_, a, b) | K::Index(a, b) => {
+                self.check_expr_lin(body, a, LinUse::Borrow, state)?;
+                self.check_expr_lin(body, b, LinUse::Borrow, state)
+            }
+            K::Set(xs) | K::Seq(xs) | K::Ctor(_, _, xs) | K::Builtin(_, xs) => {
+                for x in xs {
+                    self.check_expr_lin(body, x, LinUse::Borrow, state)?;
+                }
+                Ok(())
+            }
+            K::Map(pairs) => {
+                for (k, v) in pairs {
+                    self.check_expr_lin(body, k, LinUse::Borrow, state)?;
+                    self.check_expr_lin(body, v, LinUse::Borrow, state)?;
+                }
+                Ok(())
+            }
+            K::SetOf { binders, filter, value } => {
+                for (_, dom) in binders {
+                    self.check_domain_lin(body, dom, state)?;
+                }
+                if let Some(f) = filter {
+                    self.check_expr_lin(body, f, LinUse::Borrow, state)?;
+                }
+                self.check_expr_lin(body, value, LinUse::Borrow, state)
+            }
+            K::MapOf { domain, value, .. } => {
+                self.check_domain_lin(body, domain, state)?;
+                self.check_expr_lin(body, value, LinUse::Borrow, state)
+            }
+            K::Quant { binders, body: qbody, .. } => {
+                for (_, dom) in binders {
+                    self.check_domain_lin(body, dom, state)?;
+                }
+                self.check_expr_lin(body, qbody, LinUse::Borrow, state)
+            }
+            K::Choose { domain, body: pred, .. } => {
+                self.check_domain_lin(body, domain, state)?;
+                self.check_expr_lin(body, pred, LinUse::Borrow, state)
+            }
+            K::Bool(_) | K::Int(_) | K::BitVec(_) | K::Atom(_, _) | K::Const(_) => Ok(()),
+        }
+    }
+
+    fn check_domain_lin(&self, body: &Body, dom: &ir::Domain, state: &mut LinState) -> R<()> {
+        match dom {
+            ir::Domain::Set(e) => self.check_expr_lin(body, e, LinUse::Borrow, state),
+            ir::Domain::Type(_) => Ok(()),
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum LinUse {
+    Move,
+    Borrow,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+enum LinKey {
+    Local(LocalId),
+    Field(LocalId, u32),
+    Comp(LocalId, u32),
+}
+
+#[derive(Clone, Default)]
+struct LinState {
+    live: HashMap<LinKey, (String, ir::Span)>,
+    borrowed: HashMap<LinKey, (String, ir::Span)>,
+    moved: HashMap<LinKey, ir::Span>,
+}
+
+impl LinState {
+    fn merge_branch(&mut self, other: &LinState) {
+        for (k, v) in &other.moved {
+            self.moved.entry(*k).or_insert(*v);
+        }
+        for (k, v) in &other.live {
+            self.live.entry(*k).or_insert_with(|| v.clone());
+        }
+    }
+}

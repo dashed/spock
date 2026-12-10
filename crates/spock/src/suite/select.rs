@@ -144,7 +144,11 @@ fn file_cases(file: &SpecFile, selection: &Selection, color: bool) -> Vec<Case> 
     }
     models
         .into_iter()
-        .filter(|model| selection.model.as_ref().is_none_or(|wanted| wanted == model))
+        .filter(|model| {
+            selection.model.as_ref().is_none_or(|wanted| {
+                wanted == model || model.strip_prefix(wanted.as_str()).is_some_and(|r| r.starts_with('['))
+            })
+        })
         .filter(|model| {
             selection
                 .filter
