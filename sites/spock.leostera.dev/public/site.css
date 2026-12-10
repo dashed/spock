@@ -312,8 +312,15 @@ code, pre { font-family: var(--font-mono); font-variant-ligatures: none; }
   color: var(--surface);
   box-shadow: inset 0 0 0 2px var(--teal);
 }
-.hero-chart-body { padding: 16px 20px 12px; }
-.hero-chart-body[hidden] { display: none; }
+.hero-chart-panels { display: grid; }
+.hero-chart-body {
+  grid-area: 1 / 1;
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  padding: 16px 20px 12px;
+}
+.hero-chart-body[hidden] { display: flex; visibility: hidden; pointer-events: none; }
 .hero-chart-head {
   display: flex;
   align-items: flex-start;
@@ -346,7 +353,7 @@ code, pre { font-family: var(--font-mono); font-variant-ligatures: none; }
   color: var(--ink);
   background: var(--surface-tint);
 }
-.hero-bar-list { display: flex; flex-direction: column; gap: 11px; }
+.hero-bar-list { display: flex; flex-direction: column; gap: 10px; }
 .hero-bar-row {
   display: grid;
   grid-template-columns: 96px minmax(0, 1fr) 92px;
@@ -431,7 +438,7 @@ code, pre { font-family: var(--font-mono); font-variant-ligatures: none; }
   border-top: 1px solid var(--hair-strong);
   background: color-mix(in srgb, var(--surface-tint) 50%, var(--surface));
 }
-.hero-chart-note { margin: 0; font-size: 11.5px; color: var(--ink-3); line-height: 1.4; }
+.hero-chart-meta { font-family: var(--font-mono); font-size: 11.5px; color: var(--ink-3); }
 .hero-repro-link {
   flex: none;
   font-size: 12px;
@@ -623,11 +630,13 @@ code, pre { font-family: var(--font-mono); font-variant-ligatures: none; }
 }
 .mobile-side-switch button[aria-pressed='true'] { background: #1f333b; color: #fff; }
 
+.code-stage-panels { display: grid; }
 .code-split {
+  grid-area: 1 / 1;
   display: grid;
   grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
 }
-.code-split[hidden] { display: none; }
+.code-split[hidden] { display: grid; visibility: hidden; pointer-events: none; }
 .code-pane { display: flex; flex-direction: column; min-width: 0; }
 .code-pane + .code-pane { border-left: 1px solid var(--code-border); }
 .code-pane-head {
@@ -685,15 +694,11 @@ code, pre { font-family: var(--font-mono); font-variant-ligatures: none; }
 .code-stage-foot {
   grid-column: 1 / -1;
   display: flex;
-  flex-wrap: wrap;
   align-items: center;
-  justify-content: space-between;
-  gap: 12px;
-  padding: 11px 16px;
+  justify-content: flex-end;
+  padding: 10px 16px;
   background: var(--code-head);
   border-top: 1px solid var(--code-border);
-  font-size: 13px;
-  color: #9cb9c2;
 }
 .stage-install-chip {
   padding: 5px 10px;

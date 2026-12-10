@@ -34,6 +34,7 @@ describe('spock.leostera.dev worker', () => {
     expect(html).toContain('tla-ts');
     expect(html).toContain('Quint');
     expect(html).toContain('everystate');
+    expect(html).toContain('warpspec');
     expect(html).toContain('data-bench-replay');
     expect(html).toContain('href="/book"');
     expect(html).toContain('href="/install.md">install.md</a>');

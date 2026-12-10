@@ -1,8 +1,7 @@
 /**
- * Measured benchmark numbers for spock.leostera.dev:
- * - Five-checker head-to-head runs on Apple M4 Pro (12 workers, identical exact distinct states):
- *   bench/results/2026-12-10-checkers.json (spock, spock --gpu, everystate, tla-ts, TLC, Quint).
- * - Larger corpus, Metal/CUDA GPU, and proof timings from paper/spock.tex and RFD0010.
+ * Measured benchmark numbers for spock.leostera.dev (Apple M4 Pro, 12 workers / Metal GPU):
+ * post-COI/POR default runs from bench/results/2026-12-10-checkers.json plus RFD0010 GPU
+ * and proof timings (spock, spock --gpu, warpspec, everystate, tla-ts, TLC, Quint).
  */
 import { esc } from './html.ts';
 
@@ -16,18 +15,21 @@ interface Compared {
 }
 
 const COMPARED: Compared[] = [
-  { name: 'bakery', model: 'two_procs', states: '655,200', secs: [5.33, 2.23, 0.25, null] },
-  { name: 'lamport_mutex', model: 'three_procs', states: '724,274', secs: [4.15, 1.14, 0.35, 0.11] },
-  { name: 'paxos_commit', model: 'two_rms', states: '1,321,761', secs: [21.56, 4.84, 0.96, 0.13] },
-  { name: 'cf1s_folklore', model: 'four_procs', states: '2,057,174', secs: [30.9, 6.52, 3.08, null] },
-  { name: 'boulanger', model: 'three_procs', states: '7,866,982', secs: [34.87, 29.11, 4.41, null] },
-  { name: 'slush', model: 'medium', states: '9,886,336', secs: [45.02, 18.03, 4.97, null] },
+  { name: 'bakery', model: 'two_procs', states: '655,200', secs: [5.33, 2.23, 0.247, null] },
+  { name: 'lamport_mutex', model: 'three_procs', states: '724,274', secs: [4.15, 1.14, 0.334, 0.135] },
+  { name: 'paxos_commit', model: 'two_rms', states: '1,321,761', secs: [21.56, 4.84, 0.983, 0.138] },
+  { name: 'cf1s_folklore', model: 'four_procs', states: '2,057,174', secs: [30.9, 6.52, 1.032, null] },
+  { name: 'boulanger', model: 'three_procs', states: '7,866,982', secs: [34.87, 29.11, 2.559, null] },
+  { name: 'slush', model: 'medium', states: '9,886,336', secs: [45.02, 18.03, 3.67, null] },
+  { name: 'dijkstra_mutex', model: 'four', states: '33,288,512', secs: [null, 36.27, 8.071, 0.319] },
 ];
 
-const fmtTime = (secs: number): string =>
-  secs < 1 ? `${Math.round(secs * 1000)} ms` : `${secs.toFixed(2)} s`;
+const fmtTime = (secs: number): string => {
+  if (secs < 1) return `${Math.round(secs * 1000)} ms`;
+  if (secs >= 100) return `${Math.round(secs).toLocaleString('en-US')} s`;
+  return `${secs.toFixed(2)} s`;
+};
 
-/** Shared nice physical axis ceiling and 4 evenly-spaced ticks (mirrors AlloyKit's HeroBenchChart). */
 function buildNiceAxis(rawMax: number): { axisMax: number; ticks: number[] } {
   const target = rawMax * 1.1;
   const roughStep = target / 3;
@@ -42,13 +44,14 @@ function buildNiceAxis(rawMax: number): { axisMax: number; ticks: number[] } {
 }
 
 function fmtTick(v: number, isLast: boolean): string {
-  const num = Number.isInteger(v) ? String(v) : v.toFixed(1).replace(/\.0$/, '');
+  const num = Number.isInteger(v)
+    ? v.toLocaleString('en-US')
+    : v.toFixed(1).replace(/\.0$/, '');
   return isLast ? `${num} s` : num;
 }
 
 interface HeroBar {
   checker: string;
-  detail: string;
   secs: number;
   kind: 'spock' | 'gpu' | 'other';
 }
@@ -57,7 +60,7 @@ interface HeroTab {
   id: string;
   label: string;
   title: string;
-  subtitle: string;
+  states: string;
   bars: HeroBar[];
 }
 
@@ -66,55 +69,54 @@ const HERO_TABS: HeroTab[] = [
     id: 'two-phase',
     label: 'TwoPhase',
     title: 'Two-Phase Commit (7 RMs)',
-    subtitle: '296,448 exact distinct states · M4 Pro · 12 workers',
+    states: '296,448 states',
     bars: [
-      { checker: 'spock', detail: 'Cranelift JIT', secs: 0.51, kind: 'spock' },
-      { checker: 'everystate', detail: 'Rust parallel', secs: 1.59, kind: 'other' },
-      { checker: 'tla-ts', detail: 'TypeScript', secs: 3.09, kind: 'other' },
-      { checker: 'TLC', detail: 'JVM', secs: 6.61, kind: 'other' },
-      { checker: 'Quint', detail: 'TLC backend', secs: 24.05, kind: 'other' },
-    ],
-  },
-  {
-    id: 'lamport',
-    label: 'Lamport',
-    title: 'Lamport Mutex (3 procs)',
-    subtitle: '724,274 exact distinct states · M4 Pro · 12 workers',
-    bars: [
-      { checker: 'spock --gpu', detail: 'Metal GPU', secs: 0.11, kind: 'gpu' },
-      { checker: 'spock', detail: 'Cranelift JIT', secs: 0.35, kind: 'spock' },
-      { checker: 'tla-ts', detail: 'TypeScript', secs: 1.05, kind: 'other' },
-      { checker: 'everystate', detail: 'Rust parallel', secs: 1.14, kind: 'other' },
-      { checker: 'TLC', detail: 'JVM', secs: 4.15, kind: 'other' },
-    ],
-  },
-  {
-    id: 'ewd840',
-    label: 'EWD840',
-    title: 'EWD840 Ring (N = 6)',
-    subtitle: '36,990 exact distinct states · M4 Pro · 12 workers',
-    bars: [
-      { checker: 'spock', detail: 'Cranelift JIT', secs: 0.36, kind: 'spock' },
-      { checker: 'everystate', detail: 'Rust parallel', secs: 0.39, kind: 'other' },
-      { checker: 'TLC', detail: 'JVM', secs: 3.86, kind: 'other' },
-      { checker: 'Quint', detail: 'TLC backend', secs: 13.41, kind: 'other' },
+      { checker: 'spock --gpu', secs: 0.081, kind: 'gpu' },
+      { checker: 'spock', secs: 0.085, kind: 'spock' },
+      { checker: 'everystate', secs: 1.59, kind: 'other' },
+      { checker: 'tla-ts', secs: 3.09, kind: 'other' },
+      { checker: 'TLC', secs: 6.61, kind: 'other' },
+      { checker: 'Quint', secs: 24.05, kind: 'other' },
     ],
   },
   {
     id: 'paxos',
     label: 'Paxos',
     title: 'Paxos Commit (2 RMs)',
-    subtitle: '1,321,761 exact distinct states · M4 Pro · 12 workers',
+    states: '1,321,761 states',
     bars: [
-      { checker: 'spock --gpu', detail: 'Metal GPU', secs: 0.13, kind: 'gpu' },
-      { checker: 'spock', detail: 'Cranelift JIT', secs: 0.96, kind: 'spock' },
-      { checker: 'everystate', detail: 'Rust parallel', secs: 4.84, kind: 'other' },
-      { checker: 'TLC', detail: 'JVM', secs: 21.56, kind: 'other' },
+      { checker: 'warpspec', secs: 0.03, kind: 'other' },
+      { checker: 'spock --gpu', secs: 0.138, kind: 'gpu' },
+      { checker: 'spock', secs: 0.983, kind: 'spock' },
+      { checker: 'everystate', secs: 4.84, kind: 'other' },
+      { checker: 'TLC', secs: 21.56, kind: 'other' },
+    ],
+  },
+  {
+    id: 'ewd998',
+    label: 'EWD998',
+    title: 'EWD998 (N = 4)',
+    states: '248,006,200 states',
+    bars: [
+      { checker: 'spock --gpu', secs: 1.33, kind: 'gpu' },
+      { checker: 'warpspec', secs: 1.87, kind: 'other' },
+      { checker: 'TLC', secs: 401.5, kind: 'other' },
+    ],
+  },
+  {
+    id: 'lamport',
+    label: 'Lamport',
+    title: 'Lamport Mutex (N = 4)',
+    states: '561,679,480 states',
+    bars: [
+      { checker: 'spock --gpu', secs: 13.17, kind: 'gpu' },
+      { checker: 'warpspec', secs: 19.18, kind: 'other' },
+      { checker: 'TLC', secs: 1824, kind: 'other' },
     ],
   },
 ];
 
-/** AlloyKit-style shared-scale animated benchmark chart comparing spock, everystate, tla-ts, TLC & Quint. */
+/** AlloyKit-style shared-scale animated benchmark chart (zero height shift across tabs). */
 export function heroBenchChart(): string {
   const tabButtons = HERO_TABS.map(
     (t, i) =>
@@ -124,14 +126,14 @@ export function heroBenchChart(): string {
   const panels = HERO_TABS.map((t, i) => {
     const rawMax = Math.max(...t.bars.map((b) => b.secs));
     const { axisMax, ticks } = buildNiceAxis(rawMax);
-    const fastest = Math.min(...t.bars.map((b) => b.secs));
+    const spockBest = Math.min(...t.bars.filter((b) => b.kind !== 'other').map((b) => b.secs));
     const slowest = rawMax;
 
     const rows = t.bars
       .map((b) => {
         const w = Math.max(14, (b.secs / axisMax) * 1000);
         const ratio = slowest / b.secs;
-        const showBadge = b.secs === fastest && ratio >= 2;
+        const showBadge = b.kind !== 'other' && b.secs === spockBest && ratio >= 2;
         const badge = ratio >= 10 ? `${Math.round(ratio)}×` : `${ratio.toFixed(1)}×`;
         const fillClass =
           b.kind === 'gpu'
@@ -160,15 +162,17 @@ export function heroBenchChart(): string {
       .join('');
 
     return `<div class="hero-chart-body" role="tabpanel" id="hchart-${t.id}" aria-labelledby="hchart-tab-${t.id}"${i === 0 ? '' : ' hidden'}>
-        <div class="hero-chart-head">
-          <div>
-            <h2>${esc(t.title)}</h2>
-            <p>${esc(t.subtitle)}</p>
+        <div>
+          <div class="hero-chart-head">
+            <div>
+              <h2>${esc(t.title)}</h2>
+              <p>${esc(t.states)}</p>
+            </div>
+            <button type="button" class="hero-replay-btn" data-bench-replay aria-label="Replay ${esc(t.title)} benchmark">▶ replay</button>
           </div>
-          <button type="button" class="hero-replay-btn" data-bench-replay aria-label="Replay ${esc(t.title)} benchmark in real time">▶ replay</button>
-        </div>
-        <div class="hero-bar-list">
-          ${rows}
+          <div class="hero-bar-list">
+            ${rows}
+          </div>
         </div>
         <div class="hero-axis-row" aria-hidden="true">
           <span></span>
@@ -182,9 +186,11 @@ export function heroBenchChart(): string {
       <div class="hero-chart-tabs" role="tablist" aria-label="Benchmark protocol">
         ${tabButtons}
       </div>
-      ${panels}
+      <div class="hero-chart-panels">
+        ${panels}
+      </div>
       <div class="hero-chart-foot">
-        <p class="hero-chart-note">Shared wall-clock scale · shorter is better · zero state-hash collisions</p>
+        <span class="hero-chart-meta">Apple M4 Pro · 12 workers</span>
         <a class="hero-repro-link" href="#speed">All benchmarks ↓</a>
       </div>
     </div>`;
@@ -214,7 +220,7 @@ export function compareCard(): string {
       </div>`;
   }).join('\n      ');
   return `<figure class="compare">
-    <figcaption><span class="compare-title">Exact-state search</span><span class="compare-sub">Wall clock, M4 Pro · 12 workers · shorter is better</span></figcaption>
+    <figcaption><span class="compare-title">Exact-state search</span><span class="compare-sub">Apple M4 Pro · 12 workers</span></figcaption>
     <div class="bar-groups">
       ${groups}
     </div>
@@ -246,14 +252,14 @@ function table(head: string[], us: number[], rows: Row[], label: string): string
 /** GPU: breadth-first search time, with the same run's end-to-end time in parentheses. */
 export const gpuTable = (): string =>
   table(
-    ['Model', 'Exact states', 'TLC', 'spock, M4 Pro', 'spock, RTX 2080 Ti'],
-    [3, 4],
+    ['Model', 'States', 'TLC', 'warpspec', 'spock · M4 Pro', 'spock · RTX 2080 Ti'],
+    [4, 5],
     [
-      { name: 'paxos_commit', detail: 'two_rms', cells: ['1,321,761', '21.56 s', '0.049 s (0.13 s)', '0.022 s (0.39 s)'] },
-      { name: 'tcommit', detail: '14 resource managers', cells: ['4,799,352', '—', '0.076 s (0.65 s)', '0.028 s (2.05 s)'] },
-      { name: 'ewd998', detail: 'N = 4, safety', cells: ['248,006,200', '401.5 s', '1.326 s (2.2 s)', '0.702 s (1.24 s)'] },
-      { name: 'key_value_store', detail: 'k2v2t4', cells: ['343,576,953', '—', '3.310 s (4.0 s)', '1.916 s (3.21 s)'] },
-      { name: 'lamport_mutex', detail: 'N = 4', cells: ['561,679,480', '1,824 s', '13.172 s', 'OOM'] },
+      { name: 'paxos_commit', detail: 'two_rms', cells: ['1,321,761', '21.56 s', '30 ms', '49 ms (0.14 s)', '22 ms (0.39 s)'] },
+      { name: 'tcommit', detail: '14 RMs', cells: ['4,799,352', '—', '—', '76 ms (0.65 s)', '28 ms (2.05 s)'] },
+      { name: 'ewd998', detail: 'N = 4', cells: ['248,006,200', '401.5 s', '1.87 s', '1.33 s (2.2 s)', '0.70 s (1.24 s)'] },
+      { name: 'key_value_store', detail: 'k2v2t4', cells: ['343,576,953', '—', '—', '3.31 s (4.0 s)', '1.92 s (3.21 s)'] },
+      { name: 'lamport_mutex', detail: 'N = 4', cells: ['561,679,480', '1,824 s', '19.18 s', '13.17 s', 'OOM'] },
     ],
     'GPU breadth-first search time',
   );

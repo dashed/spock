@@ -36,7 +36,12 @@ for (const button of document.querySelectorAll('[data-copy]')) {
 const REPLAY_MS = 1150;
 const easeOutCubic = (t) => 1 - (1 - t) ** 3;
 const reducedMotion = () => window.matchMedia('(prefers-reduced-motion: reduce)').matches;
-const fmtTime = (secs) => (secs < 1 ? Math.round(secs * 1000) + ' ms' : secs.toFixed(2) + ' s');
+const fmtTime = (secs) =>
+  secs < 1
+    ? Math.round(secs * 1000) + ' ms'
+    : secs >= 100
+      ? Math.round(secs).toLocaleString('en-US') + ' s'
+      : secs.toFixed(2) + ' s';
 
 const activeFrames = new WeakMap();
 

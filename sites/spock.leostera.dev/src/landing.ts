@@ -349,7 +349,6 @@ function integrationsStage(): string {
           <div class="code-scroll" tabindex="0"><pre>${paintNumberedCode(t.code)}</pre></div>
         </div>
         <div class="code-stage-foot">
-          <span>${esc(t.summary)}</span>
           <button type="button" class="stage-install-chip" data-copy="${esc(t.install)}" data-toast="Install command copied"><code>$ ${esc(t.install)}</code></button>
         </div>
       </div>`,
@@ -365,7 +364,9 @@ function integrationsStage(): string {
           <button type="button" data-side="right" aria-pressed="true">Test</button>
         </div>
       </div>
-      ${panels}
+      <div class="code-stage-panels">
+        ${panels}
+      </div>
     </div>`;
 }
 
@@ -530,7 +531,6 @@ ${worksWithStrip()}
         </div>
         <pre class="run">${paintTerminal(GPU_RUN)}</pre>
         <div class="table-card">${gpuTable()}</div>
-        <p class="section-note">GPU BFS time, with end-to-end wall clock in parentheses.</p>
       </div>
     </div>
   </section>
