@@ -89,8 +89,13 @@ Each example pairs a model that holds with one that is supposed to fail.
 ## Fast enough for every commit
 
 Specs compile to machine code, share a configurable worker budget, or run exactly on Apple
-and NVIDIA GPUs when eligible. See the [benchmarks](bench/README.md) for named historical
-builds, workloads and measurement limits; those numbers are not a new-release speed claim. An unchanged check answers from the cache.
+and NVIDIA GPUs when eligible. Linear opaque `any Trait` fields are automatically flattened
+(SROA) and total post-commit branches folded across CPU, GPU and SMT with exact parity; for
+safety + deadlock models, opt-in `--coi` (dead-subfield cone-of-influence projection with
+concrete trace replay), `--por` (BFS ample-set partial-order reduction), or `--reduce`
+(`--coi --por`) cut state spaces further. See the [benchmarks](bench/README.md) for named
+commits, workloads and measurement limits; those numbers are not a new-release speed claim.
+An unchanged check answers from the cache.
 `spock check` checks every model in CI against what it expects, including models that must
 fail. It runs from Cargo or npm, in Vitest, in the browser and in Cloudflare Workers.
 
