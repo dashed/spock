@@ -27,6 +27,7 @@
 
 [
   "struct"
+  "trait"
   "type"
   "impl"
 ] @keyword.type

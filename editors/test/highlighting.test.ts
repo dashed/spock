@@ -48,7 +48,7 @@ function append(token: string, scope: string, group: string) {
   probes.push({ line: lines.length, column: 0, scope, group });
 }
 for (const keyword of keywords) {
-  const declaration = ['action', 'const', 'fn', 'impl', 'model', 'spec', 'struct', 'type', 'use'].includes(keyword);
+  const declaration = ['action', 'const', 'fn', 'impl', 'model', 'spec', 'struct', 'trait', 'type', 'use'].includes(keyword);
   if (['true', 'false'].includes(keyword)) append(keyword, 'constant.language.boolean.spock', 'spockBoolean');
   else if (keyword === 'self') append(keyword, 'variable.language.spock', 'spockSelf');
   else append(keyword, declaration ? 'keyword.declaration.spock' : 'keyword.control.spock', declaration ? 'spockDeclaration' : 'spockControl');

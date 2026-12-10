@@ -20,7 +20,7 @@
       }
     },
     {
-      "match": "\\b(struct|type|impl)\\s+([A-Za-z_][A-Za-z0-9_]*)\\b",
+      "match": "\\b(struct|trait|type|impl)\\s+([A-Za-z_][A-Za-z0-9_]*)\\b",
       "captures": {
         "1": {
           "name": "keyword.declaration.spock"
@@ -65,7 +65,7 @@
     },
     {
       "name": "keyword.declaration.spock",
-      "match": "\\b(?:action|const|fn|impl|model|spec|struct|type|use)\\b"
+      "match": "\\b(?:action|const|fn|impl|model|spec|struct|trait|type|use)\\b"
     },
     {
       "name": "keyword.control.spock",

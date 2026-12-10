@@ -60,8 +60,8 @@ module.exports = grammar({
   reserved: {
     global: _ => [
       'action', 'all', 'any', 'as', 'choose', 'const', 'else', 'exists', 'false', 'fn', 'for',
-      'if', 'impl', 'in', 'let', 'match', 'model', 'require', 'self', 'spec', 'struct', 'true',
-      'type', 'use',
+      'if', 'impl', 'in', 'let', 'match', 'model', 'require', 'self', 'spec', 'struct', 'trait',
+      'true', 'type', 'use',
     ],
   },
 
@@ -96,6 +96,7 @@ module.exports = grammar({
       $.const_declaration,
       $.type_declaration,
       $.struct_declaration,
+      $.trait_declaration,
       $.impl_declaration,
       $.function_declaration,
       $.action_declaration,
@@ -178,8 +179,27 @@ module.exports = grammar({
 
     struct_declaration: $ => seq('struct', field('name', $._type_name), field('body', $.field_declaration_list)),
 
+    trait_declaration: $ => seq(
+      'trait',
+      field('name', $._type_name),
+      field('body', $.trait_declaration_list),
+    ),
+
+    trait_declaration_list: $ => seq('{', repeat($.trait_method_signature), '}'),
+
+    trait_method_signature: $ => seq(
+      optional('spec'),
+      choice('fn', 'action'),
+      field('name', $.identifier),
+      field('parameters', $.parameters),
+      '->',
+      field('return_type', $._type),
+      ';',
+    ),
+
     impl_declaration: $ => seq(
       'impl',
+      optional(seq(field('trait', $._type_name), 'for')),
       field('type', $._type_name),
       field('body', $.declaration_list),
     ),

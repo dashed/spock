@@ -5,7 +5,7 @@ endif
 
 syntax case match
 syntax iskeyword 48-57,65-90,_,97-122
-syntax keyword spockDeclaration action const fn impl model spec struct type use
+syntax keyword spockDeclaration action const fn impl model spec struct trait type use
 syntax keyword spockControl all any as choose else exists for if in let match require
 syntax keyword spockSelf self
 syntax keyword spockBoolean true false

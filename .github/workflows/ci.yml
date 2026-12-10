@@ -60,7 +60,7 @@ jobs:
       - name: Build release spock binary for differential and integration checks
         run: cargo gc build --release -p spock-cli --locked
       - name: Differential COI / POR / exact soundness sweep
-        run: python3 -u redteam/engine/reduce_diff.py --spock target/release/spock --timeout 5
+        run: python3 -u redteam/engine/reduce_diff.py --spock target/release/spock --timeout 5 --jobs 4
       - uses: actions/upload-artifact@v4
         with:
           name: spock-linux-x64
@@ -121,7 +121,7 @@ jobs:
         run: |
           set -euo pipefail
           ./crates/spock_wasm/build.sh
-          node --test crates/spock_wasm/js
+          node --test crates/spock_wasm/js/*.test.mjs
 
   editors:
     needs: [rust]
@@ -187,7 +187,7 @@ jobs:
         run: |
           set -euo pipefail
           chmod +x "$SPOCK_BIN"
-          npm ci --ignore-scripts
+          npm install --no-package-lock --ignore-scripts
           npm run typecheck
           npm test
 

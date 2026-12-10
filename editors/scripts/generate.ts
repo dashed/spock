@@ -28,7 +28,7 @@ export const settings = literals(
   readFileSync(resolve(project, 'crates/spock_types/src/lower.rs'), 'utf8'),
   /const SETTINGS:[^=]*=\s*&\[([\s\S]*?)\];/,
 );
-const declarations = ['action', 'const', 'fn', 'impl', 'model', 'spec', 'struct', 'type', 'use'];
+const declarations = ['action', 'const', 'fn', 'impl', 'model', 'spec', 'struct', 'trait', 'type', 'use'];
 const control = ['all', 'any', 'as', 'choose', 'else', 'exists', 'for', 'if', 'in', 'let', 'match', 'require'];
 export const types = ['Bool', 'Int', 'Nat', 'Set', 'Map', 'Seq', 'Option', 'Temporal', 'Fairness', 'Self',
   'i8', 'i16', 'i32', 'i64', 'u8', 'u16', 'u32', 'u64'];
@@ -61,7 +61,7 @@ export function textmate(): SourceGrammar {
     patterns: [
       { include: '#line-comment' }, { include: '#block-comment' },
       declaration(['fn', 'action'], 'entity.name.function'),
-      declaration(['struct', 'type', 'impl'], 'entity.name.type'),
+      declaration(['struct', 'trait', 'type', 'impl'], 'entity.name.type'),
       declaration(['model', 'spec'], 'entity.name.namespace'),
       declaration(['const'], 'entity.name.constant'),
       {
