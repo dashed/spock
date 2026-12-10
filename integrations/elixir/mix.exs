@@ -1,13 +1,39 @@
-defmodule StockLedger.MixProject do
+defmodule SpockTrace.MixProject do
   use Mix.Project
+
+  @version "0.15.0"
+  @source_url "https://github.com/leostera/spock"
 
   def project do
     [
-      app: :stock_ledger,
-      version: "0.1.0",
+      app: :spock_trace,
+      version: @version,
       elixir: "~> 1.18",
-      test_ignore_filters: [~r"/support/"],
-      deps: []
+      start_permanent: Mix.env() == :prod,
+      description: "Trace recorder, coverage tracker, and ExUnit bridge for `spock trace` conformance.",
+      package: package(),
+      deps: deps(),
+      source_url: @source_url
     ]
+  end
+
+  def application do
+    [extra_applications: [:logger]]
+  end
+
+  defp package do
+    [
+      name: "spock_trace",
+      licenses: ["MIT"],
+      files: ~w(lib .formatter.exs mix.exs README.md LICENSE),
+      links: %{
+        "GitHub" => @source_url,
+        "Package Directory" => "#{@source_url}/tree/main/integrations/elixir"
+      }
+    ]
+  end
+
+  defp deps do
+    []
   end
 end
