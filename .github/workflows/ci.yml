@@ -236,13 +236,13 @@ jobs:
           persist-credentials: false
       - uses: actions/setup-go@v5
         with:
-          go-version-file: plugins/go/spock-trace/go.mod
+          go-version-file: plugins/go/spocktest/go.mod
       - uses: actions/download-artifact@v4
         with:
           name: spock-linux-x64
           path: ${{ runner.temp }}/spock-bin
-      - name: Run Go spock-trace plugin tests
-        working-directory: plugins/go/spock-trace
+      - name: Run Go spocktest plugin tests
+        working-directory: plugins/go/spocktest
         env:
           SPOCK_BIN: ${{ runner.temp }}/spock-bin/spock
           CGO_ENABLED: "0"
@@ -325,15 +325,15 @@ jobs:
         with:
           name: spock-linux-x64
           path: ${{ runner.temp }}/spock-bin
-      - name: Run Ruby spock-trace gem tests and build
-        working-directory: plugins/rubygems/spock-trace
+      - name: Run Ruby minitest-spock gem tests and build
+        working-directory: plugins/rubygems/minitest-spock
         env:
           SPOCK_BIN: ${{ runner.temp }}/spock-bin/spock
         run: |
           set -euo pipefail
           chmod +x "$SPOCK_BIN"
-          ruby -Ilib test/spock_trace_test.rb
-          gem build spock-trace.gemspec
+          ruby -Ilib test/minitest_spock_test.rb
+          gem build minitest-spock.gemspec
 
   integration-beam:
     needs: [rust]
@@ -355,24 +355,24 @@ jobs:
         with:
           name: spock-linux-x64
           path: ${{ runner.temp }}/spock-bin
-      - name: Run Erlang spock_trace_erl EUnit tests
-        working-directory: plugins/hexpm/spock_trace_erl
+      - name: Run Erlang eunit_spock EUnit tests
+        working-directory: plugins/hexpm/eunit_spock
         env:
           SPOCK_BIN: ${{ runner.temp }}/spock-bin/spock
         run: |
           set -euo pipefail
           chmod +x "$SPOCK_BIN"
           rebar3 eunit
-      - name: Run Elixir spock_trace ExUnit tests
-        working-directory: plugins/hexpm/spock_trace
+      - name: Run Elixir ex_unit_spock ExUnit tests
+        working-directory: plugins/hexpm/ex_unit_spock
         env:
           SPOCK_BIN: ${{ runner.temp }}/spock-bin/spock
         run: |
           set -euo pipefail
           mix compile --warnings-as-errors
           mix test
-      - name: Install Gleam 1.19.2 and run Gleam spock_trace_gleam tests
-        working-directory: plugins/hexpm/spock_trace_gleam
+      - name: Install Gleam 1.19.2 and run Gleam gleeunit_spock tests
+        working-directory: plugins/hexpm/gleeunit_spock
         env:
           SPOCK_BIN: ${{ runner.temp }}/spock-bin/spock
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
@@ -406,8 +406,8 @@ jobs:
         with:
           name: spock-linux-x64
           path: ${{ runner.temp }}/spock-bin
-      - name: Build and test Kotlin spock-trace Maven library
-        working-directory: plugins/maven/spock-trace
+      - name: Build and test Kotlin spock-junit5 Maven library
+        working-directory: plugins/maven/spock-junit5
         env:
           SPOCK_BIN: ${{ runner.temp }}/spock-bin/spock
         run: |
@@ -427,8 +427,8 @@ jobs:
         with:
           name: spock-linux-x64
           path: ${{ runner.temp }}/spock-bin
-      - name: Install .NET 8 SDK and run Spock.Trace NuGet tests & pack
-        working-directory: plugins/nuget/Spock.Trace
+      - name: Install .NET 8 SDK and run Spock.Xunit NuGet tests & pack
+        working-directory: plugins/nuget/Spock.Xunit
         env:
           SPOCK_BIN: ${{ runner.temp }}/spock-bin/spock
           DOTNET_SKIP_FIRST_TIME_EXPERIENCE: "1"
@@ -442,8 +442,8 @@ jobs:
           export DOTNET_ROOT="$RUNNER_TEMP/dotnet"
           export PATH="$DOTNET_ROOT:$PATH"
           dotnet --version
-          dotnet test tests/Spock.Trace.Tests/Spock.Trace.Tests.csproj --disable-build-servers
-          dotnet pack src/Spock.Trace/Spock.Trace.csproj -c Release --disable-build-servers
+          dotnet test tests/Spock.Xunit.Tests/Spock.Xunit.Tests.csproj --disable-build-servers
+          dotnet pack src/Spock.Xunit/Spock.Xunit.csproj -c Release --disable-build-servers
 
   integration-swift:
     runs-on: macos-15
@@ -455,9 +455,9 @@ jobs:
       - uses: dtolnay/rust-toolchain@df2a88e9fe4098bad09cb42c3dec7187f15861fc # master
         with:
           toolchain: "1.100.1"
-      - name: Build spock for macOS and run Swift SpockTrace XCTest tests
+      - name: Build spock for macOS and run Swift xctest-spock XCTest tests
         run: |
           set -euo pipefail
           cargo build --release -p spock-cli --locked
           SPOCK_BIN="$PWD/target/release/spock" \
-            swift test --package-path plugins/swiftpm/SpockTrace --enable-xctest --disable-swift-testing
+            swift test --package-path plugins/swiftpm/xctest-spock --enable-xctest --disable-swift-testing
