@@ -741,16 +741,23 @@ impl Parser {
                     format!("`..base;` comes first: `model {} {{ ..base; .. }}`", name.text),
                 ));
             } else if self.eat_kw(Keyword::Type) {
-                let ty = self.ident("a type or trait")?;
+                let ty_path = self.path("a type or trait")?;
                 self.expect(Punct::Eq)?;
                 if self.eat(Punct::LBrace) {
+                    if ty_path.segments.len() != 1 {
+                        return Err(Diagnostic::new(
+                            ty_path.span,
+                            "only a local abstract type can be given atoms",
+                        ));
+                    }
+                    let ty = ty_path.segments.into_iter().next().expect("one segment");
                     let atoms = self.list(Punct::Comma, Punct::RBrace, |p| p.ident("an atom"))?;
                     let span = entry_start.to(self.expect(Punct::Semi)?);
                     ModelEntry::Atoms { ty, atoms, span }
                 } else {
                     let target = self.type_expr()?;
                     let span = entry_start.to(self.expect(Punct::Semi)?);
-                    ModelEntry::Type { ty, target, span }
+                    ModelEntry::Type { ty: ty_path, target, span }
                 }
             } else if self.eat_kw(Keyword::Const) {
                 let name = self.ident("a constant")?;

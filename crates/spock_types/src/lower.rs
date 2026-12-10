@@ -248,22 +248,22 @@ fn lower_prepared(
 }
 
 /// A file the check reads, once for each `use` of it, with the names it's used under.
-struct Unit<'a> {
-    file: &'a ast::File,
-    path: String,
+pub(super) struct Unit<'a> {
+    pub(super) file: &'a ast::File,
+    pub(super) path: String,
     /// Its index in [`ir::Program::files`], for spans.
-    index: u32,
+    pub(super) index: u32,
     /// What its items' names start with: nothing for the file checked, `consensus::` for the
     /// file `use consensus` reads, `consensus::other::` for one that file uses.
-    prefix: String,
+    pub(super) prefix: String,
     /// The `use` that reads it, and the unit that has the `use`, where its givens are lowered.
-    used: Option<(&'a ast::UseItem, usize)>,
+    pub(super) used: Option<(&'a ast::UseItem, usize)>,
     /// The names of its `use`s, and their units.
-    uses: HashMap<String, usize>,
+    pub(super) uses: HashMap<String, usize>,
 }
 
 /// The file checked, and a unit for each `use`, in its file and in the files it uses.
-fn units<'a>(
+pub(super) fn units<'a>(
     file: &'a ast::File,
     path: &str,
     graph: &'a crate::files::Graph<'_>,
@@ -408,10 +408,10 @@ fn resolve_model<'a>(file: &'a ast::File, model: Option<&str>) -> R<ResolvedMode
     Ok(ResolvedModel { name: &target.name, span: target.span, entries })
 }
 
-#[derive(Clone, Copy, PartialEq, Eq, Hash)]
+#[derive(Clone, PartialEq, Eq, Hash)]
 enum ModelKey<'a> {
     Atoms(&'a str),
-    Type(&'a str),
+    Type(String),
     Const(&'a str),
     Set(&'a str),
     Spec,
@@ -422,7 +422,7 @@ impl<'a> ModelKey<'a> {
     fn of(entry: &'a ast::ModelEntry) -> Self {
         match entry {
             ast::ModelEntry::Atoms { ty, .. } => Self::Atoms(&ty.text),
-            ast::ModelEntry::Type { ty, .. } => Self::Type(&ty.text),
+            ast::ModelEntry::Type { ty, .. } => Self::Type(ty.text()),
             ast::ModelEntry::Const { name, .. } => Self::Const(&name.text),
             ast::ModelEntry::Set { key, .. } => Self::Set(&key.text),
             ast::ModelEntry::Spec { .. } => Self::Spec,
@@ -437,7 +437,7 @@ fn duplicate_model_entry(entry: &ast::ModelEntry) -> Diagnostic {
             Diagnostic::new(ty.span, format!("the model gives {} atoms twice", ty.text))
         }
         ast::ModelEntry::Type { ty, .. } => {
-            Diagnostic::new(ty.span, format!("the model binds {} twice", ty.text))
+            Diagnostic::new(ty.span, format!("the model binds {} twice", ty.text()))
         }
         ast::ModelEntry::Const { name, .. } => {
             Diagnostic::new(name.span, format!("the model gives {} twice", name.text))

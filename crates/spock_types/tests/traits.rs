@@ -363,3 +363,89 @@ fn trait_conformance_errors_are_clear() {
     ";
     assert!(err(no_impls, Some("m")).contains("has no implementations in scope"));
 }
+
+#[test]
+fn commit_rule_forbids_require_after_consuming_trait_action() {
+    let bad = TOKEN_RING.replace(
+        "match res {\n            Delivered => Self { ..self, has: self.has.update(n, false), net: net2 },\n            Lost => Self { ..self, net: net2 },\n        }",
+        "require res == Sent::Delivered;\n        Self { ..self, has: self.has.update(n, false), net: net2 }",
+    );
+    let msg = err(&bad, Some("good_only"));
+    assert!(
+        msg.contains("cannot guard with `require` after consuming trait action"),
+        "got: {msg}"
+    );
+}
+
+#[test]
+fn cross_module_traits_expand_and_pin_cleanly() {
+    use std::collections::HashMap;
+    struct MemFiles(HashMap<&'static str, &'static str>);
+    impl spock_types::Files for MemFiles {
+        fn read(&self, path: &str) -> Result<String, String> {
+            self.0.get(path).map(|s| (*s).to_owned()).ok_or_else(|| "missing".into())
+        }
+        fn identity(
+            &self,
+            path: &str,
+        ) -> Result<spock_types::FileIdentity, spock_types::FileIdentityError> {
+            Ok(spock_types::FileIdentity::lexical(path))
+        }
+    }
+
+    let db_mod = "
+        type Key = 0..2;
+        type Ack = | Ok | Failed;
+        trait Db {
+            action init() -> Self;
+            action put(self, k: Key) -> (Self, Ack);
+            fn has(&self, k: Key) -> Bool;
+        }
+        struct Mem { keys: Set<Key> }
+        impl Db for Mem {
+            action init() -> Self { Mem { keys: {} } }
+            action put(self, k: Key) -> (Self, Ack) { (Self { keys: self.keys | {k} }, Ack::Ok) }
+            fn has(&self, k: Key) -> Bool { k in self.keys }
+        }
+        struct Flaky { inner: Mem }
+        impl Db for Flaky {
+            action init() -> Self { let inner = Mem::init(); Flaky { inner } }
+            action put(self, k: Key) -> (Self, Ack) {
+                any {
+                    { let (inner, ack) = self.inner.put(k); (Self { inner }, ack) },
+                    (self, Ack::Failed),
+                }
+            }
+            fn has(&self, k: Key) -> Bool { self.inner.has(k) }
+        }
+    ";
+
+    let app_src = "
+        use db;
+        struct App { db: any db::Db }
+        impl App {
+            action init() -> App { let d = db::Db::init(); App { db: d } }
+            action write(self, k: db::Key) -> App {
+                let (d, _) = self.db.put(k);
+                App { db: d }
+            }
+            action next(self) -> App { any k: db::Key { self.write(k) } }
+        }
+        model app { init = App::init; next = App::next; }
+        model pinned { ..app; type db::Db = db::Mem; }
+    ";
+
+    let files = MemFiles(HashMap::from([("mem/db.spock", db_mod)]));
+    let root = spock_types::SourceRoot::infer("mem/app.spock");
+    let entry = spock_types::Entry { path: "mem/app.spock", source: app_src, root: &root, files: &files };
+    let parsed = spock_syntax::parse(app_src).expect("parses");
+
+    let expanded = spock_types::models_in_entry(&parsed, entry);
+    assert_eq!(expanded, vec!["app[db::Db=db::Mem]", "app[db::Db=db::Flaky]", "pinned"]);
+
+    for m in &expanded {
+        let loaded = spock_types::load_entry(entry, Some(m), spock_types::Constants::Bound)
+            .unwrap_or_else(|e| panic!("failed to lower {m}: {e:?}"));
+        assert_eq!(loaded.program.validate(), Ok(()));
+    }
+}

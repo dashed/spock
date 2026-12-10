@@ -273,9 +273,18 @@ action receive(self, p: Proc) -> State {
 }
 ```
 
-- An action's body is statements and then a step. A step is a state, such as
-  `Self { ..self, x: 1 }` or `State { .. }`, or a call of an action, or `any`, `if` or
-  `match` around more steps.
+- An action's body is statements and then a step. A model's `init` and `next` return the
+  state struct; helper actions may return any type (e.g., `action coin_flip() -> Bool`,
+  `action send(self, m: Msg) -> (Self, Ack)`) and bind via `let pat = act(..);`.
+- **Traits, opaque `any Trait` fields, and linearity:** Declare an opaque interface with
+  `trait Net { action init() -> Self; fn pending(&self) -> Int; spec fn in_flight(&self) -> Set<Msg>; action send(self, m: Msg) -> (Self, Ack); }`,
+  implement it with `impl Net for GoodNet { .. }`, and hold it in state as `net: any Net`.
+  Actions can only call methods declared on the trait (`spec fn` is invariant/property-only);
+  `self` consumes the handle linearly (requiring the returned handle back in `State` and
+  forbidding `require` after the call), while `&self` borrows read-only. Models that leave
+  `Net` unpinned expand automatically across every `impl Net` in scope (`m[Net=GoodNet]`,
+  `m[Net=ShittyNet]`), or pin one with `type Net = GoodNet;`. Wrapper structs compose over
+  concrete impls (`struct Flaky { inner: Mem }`).
 - `Self { ..self, x: 1, m: self.m.update(k, v) }` is `self` with `x` and `m` replaced.
   Everything it doesn't name stays the same, so there is no `UNCHANGED`. `..base` comes
   first, `Self` is the type of the `impl`, and `Self { ..self, x }` is short for `x: x`.

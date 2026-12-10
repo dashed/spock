@@ -10,11 +10,11 @@ use std::collections::{HashMap, HashSet};
 
 use spock_ir::{self as ir, ActionId, FnId, LocalId, Step, Ty, Type, TypeDefKind, TypeId};
 use spock_syntax::{
-    Diagnostic, Span,
+    Diagnostic, Files, SourceRoot, Span,
     ast::{self, FnKind, Item, SelfMode, TypeExpr, TypeExprKind},
 };
 
-use super::{Body, Callable, Lowerer, R, TypeName, err};
+use super::{Body, Callable, Lowerer, R, TypeName, Unit, err};
 
 /// Abstract opacity shape of a lowered expression or local.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -84,41 +84,88 @@ pub(crate) fn parse_model_spec(spec: &str) -> (&str, Vec<(&str, &str)>) {
     (base, bindings)
 }
 
+/// Expands a file's models across all implementations of unpinned `any Trait` fields in `file`
+/// and any modules it `use`s under `root`. Falls back to single-file expansion if a `use`d file
+/// cannot be read (so lowering reports the `use` diagnostic per model as usual).
+pub(crate) fn expand_models_graph(
+    file: &ast::File,
+    path: &str,
+    root: &SourceRoot,
+    files: &dyn Files,
+) -> Vec<String> {
+    let Ok(graph) = crate::files::read_graph(file, path, root, files) else {
+        return expand_models(file);
+    };
+    let Ok(units) = super::units(file, path, &graph) else {
+        return expand_models(file);
+    };
+    expand_models_units(&units)
+}
+
 /// Expands a file's models across all in-file implementations of any unpinned `any Trait` fields
 /// referenced by each model's state struct.
 pub(crate) fn expand_models(file: &ast::File) -> Vec<String> {
+    let single = Unit {
+        file,
+        path: String::new(),
+        index: 0,
+        prefix: String::new(),
+        used: None,
+        uses: HashMap::new(),
+    };
+    expand_models_units(&[single])
+}
+
+fn qualify_in_units(units: &[Unit<'_>], start: usize, path: &ast::Path) -> String {
+    let mut unit = start;
+    let mut rest = path.segments.as_slice();
+    while rest.len() > 1
+        && let Some(&child) = units[unit].uses.get(&rest[0].text)
+    {
+        unit = child;
+        rest = &rest[1..];
+    }
+    let text: Vec<&str> = rest.iter().map(|s| s.text.as_str()).collect();
+    format!("{}{}", units[unit].prefix, text.join("::"))
+}
+
+fn expand_models_units(units: &[Unit<'_>]) -> Vec<String> {
     let mut impls_by_trait: HashMap<String, Vec<String>> = HashMap::new();
-    let mut structs: HashMap<&str, &ast::StructItem> = HashMap::new();
-    let mut specs: HashMap<&str, &ast::SpecItem> = HashMap::new();
+    let mut structs: HashMap<String, (usize, &ast::StructItem)> = HashMap::new();
+    let mut specs: HashMap<String, (usize, &ast::SpecItem)> = HashMap::new();
+    let mut fn_rets: HashMap<String, (usize, &TypeExpr)> = HashMap::new();
     let mut model_map: HashMap<&str, &ast::ModelItem> = HashMap::new();
     let mut model_list: Vec<&ast::ModelItem> = Vec::new();
-    let mut fn_rets: HashMap<String, &TypeExpr> = HashMap::new();
 
-    for item in &file.items {
-        match item {
-            Item::Struct(s) => {
-                structs.insert(s.name.text.as_str(), s);
-            }
-            Item::Spec(s) => {
-                specs.insert(s.name.text.as_str(), s);
-            }
-            Item::Model(m) => {
-                model_map.insert(m.name.text.as_str(), m);
-                model_list.push(m);
-            }
-            Item::Fn(f) => {
-                fn_rets.insert(f.name.text.clone(), &f.ret);
-            }
-            Item::Impl(i) => {
-                if let Some(tr) = &i.trait_path {
-                    impls_by_trait.entry(tr.text()).or_default().push(i.ty.text.clone());
-                } else {
-                    for f in &i.items {
-                        fn_rets.insert(format!("{}::{}", i.ty.text, f.name.text), &f.ret);
+    for (u_idx, unit) in units.iter().enumerate() {
+        let q = |name: &str| format!("{}{name}", unit.prefix);
+        for item in &unit.file.items {
+            match item {
+                Item::Struct(s) => {
+                    structs.insert(q(&s.name.text), (u_idx, s));
+                }
+                Item::Spec(s) => {
+                    specs.insert(q(&s.name.text), (u_idx, s));
+                }
+                Item::Model(m) if u_idx == 0 => {
+                    model_map.insert(m.name.text.as_str(), m);
+                    model_list.push(m);
+                }
+                Item::Fn(f) => {
+                    fn_rets.insert(q(&f.name.text), (u_idx, &f.ret));
+                }
+                Item::Impl(i) => {
+                    if let Some(tr) = &i.trait_path {
+                        let tr_key = qualify_in_units(units, u_idx, tr);
+                        impls_by_trait.entry(tr_key).or_default().push(q(&i.ty.text));
+                    } else {
+                        for f in &i.items {
+                            fn_rets.insert(q(&format!("{}::{}", i.ty.text, f.name.text)), (u_idx, &f.ret));
+                        }
                     }
                 }
+                _ => {}
             }
-            _ => {}
         }
     }
 
@@ -128,33 +175,30 @@ pub(crate) fn expand_models(file: &ast::File) -> Vec<String> {
 
     let mut out = Vec::new();
     for m in model_list {
-        let (init_expr, pinned) = resolve_model_traits(m, &model_map, &specs);
+        let (init_expr, pinned) = resolve_model_traits(units, m, &model_map, &specs);
         let mut used_traits = Vec::new();
-        if let Some(init_expr) = init_expr
+        if let Some((init_unit, init_expr)) = init_expr
             && let ast::ExprKind::Path(path) = &init_expr.kind
         {
+            let qpath = qualify_in_units(units, init_unit, path);
             let root_struct = fn_rets
-                .get(&path.text())
-                .and_then(|ret| match &ret.kind {
-                    TypeExprKind::Path(p, args) if p.segments.len() == 1 && args.is_empty() => {
-                        Some(p.last().text.as_str())
+                .get(&qpath)
+                .and_then(|(ru, ret)| match &ret.kind {
+                    TypeExprKind::Path(p, args) if args.is_empty() => {
+                        Some(qualify_in_units(units, *ru, p))
                     }
                     _ => None,
                 })
                 .or_else(|| {
-                    if path.segments.len() == 2 {
-                        Some(path.segments[0].text.as_str())
-                    } else {
-                        None
-                    }
+                    qpath.rsplit_once("::").map(|(prefix, _)| prefix.to_owned())
                 });
             if let Some(name) = root_struct {
                 let mut seen_structs = HashSet::new();
-                collect_struct_traits(name, &structs, &mut seen_structs, &mut used_traits);
+                collect_struct_traits(units, &name, &structs, &mut seen_structs, &mut used_traits);
             }
         }
         let unpinned: Vec<String> =
-            used_traits.into_iter().filter(|t| !pinned.contains(t.as_str())).collect();
+            used_traits.into_iter().filter(|t| !pinned.contains(t)).collect();
         if unpinned.is_empty()
             || unpinned
                 .iter()
@@ -185,10 +229,11 @@ pub(crate) fn expand_models(file: &ast::File) -> Vec<String> {
 }
 
 fn resolve_model_traits<'a>(
+    units: &[Unit<'a>],
     model: &'a ast::ModelItem,
     models: &HashMap<&'a str, &'a ast::ModelItem>,
-    specs: &HashMap<&'a str, &'a ast::SpecItem>,
-) -> (Option<&'a ast::Expr>, HashSet<&'a str>) {
+    specs: &HashMap<String, (usize, &'a ast::SpecItem)>,
+) -> (Option<(usize, &'a ast::Expr)>, HashSet<String>) {
     let mut chain = Vec::new();
     let mut seen = HashSet::new();
     let mut cur = Some(model);
@@ -200,26 +245,25 @@ fn resolve_model_traits<'a>(
         cur = m.base.as_ref().and_then(|b| models.get(b.text.as_str()).copied());
     }
     chain.reverse();
-    let mut init_expr: Option<&'a ast::Expr> = None;
-    let mut pinned: HashSet<&'a str> = HashSet::new();
+    let mut init_expr: Option<(usize, &'a ast::Expr)> = None;
+    let mut pinned: HashSet<String> = HashSet::new();
     for m in chain {
         for entry in &m.entries {
             match entry {
                 ast::ModelEntry::Type { ty, .. } => {
-                    pinned.insert(ty.text.as_str());
+                    pinned.insert(qualify_in_units(units, 0, ty));
                 }
                 ast::ModelEntry::Set { key, value, .. } if key.text == "init" => {
-                    init_expr = Some(value);
+                    init_expr = Some((0, value));
                 }
                 ast::ModelEntry::Spec { spec, .. } => {
-                    if spec.segments.len() == 1
-                        && let Some(sp) = specs.get(spec.last().text.as_str())
-                    {
+                    let qspec = qualify_in_units(units, 0, spec);
+                    if let Some((su, sp)) = specs.get(&qspec) {
                         for se in &sp.entries {
                             if let ast::ModelEntry::Set { key, value, .. } = se
                                 && key.text == "init"
                             {
-                                init_expr = Some(value);
+                                init_expr = Some((*su, value));
                             }
                         }
                     }
@@ -232,44 +276,48 @@ fn resolve_model_traits<'a>(
 }
 
 fn collect_struct_traits<'a>(
-    name: &'a str,
-    structs: &HashMap<&'a str, &'a ast::StructItem>,
-    seen: &mut HashSet<&'a str>,
+    units: &[Unit<'a>],
+    name: &str,
+    structs: &HashMap<String, (usize, &'a ast::StructItem)>,
+    seen: &mut HashSet<String>,
     out: &mut Vec<String>,
 ) {
-    if !seen.insert(name) {
+    if !seen.insert(name.to_owned()) {
         return;
     }
-    let Some(s) = structs.get(name) else { return };
+    let Some((u_idx, s)) = structs.get(name) else { return };
     for f in &s.fields {
-        collect_type_traits(&f.ty, structs, seen, out);
+        collect_type_traits(units, *u_idx, &f.ty, structs, seen, out);
     }
 }
 
 fn collect_type_traits<'a>(
+    units: &[Unit<'a>],
+    unit: usize,
     ty: &'a TypeExpr,
-    structs: &HashMap<&'a str, &'a ast::StructItem>,
-    seen: &mut HashSet<&'a str>,
+    structs: &HashMap<String, (usize, &'a ast::StructItem)>,
+    seen: &mut HashSet<String>,
     out: &mut Vec<String>,
 ) {
     match &ty.kind {
         TypeExprKind::AnyTrait(path) => {
-            let name = path.text();
+            let name = qualify_in_units(units, unit, path);
             if !out.contains(&name) {
                 out.push(name);
             }
         }
         TypeExprKind::Path(path, args) => {
-            if path.segments.len() == 1 && args.is_empty() {
-                collect_struct_traits(path.last().text.as_str(), structs, seen, out);
+            if args.is_empty() {
+                let qname = qualify_in_units(units, unit, path);
+                collect_struct_traits(units, &qname, structs, seen, out);
             }
             for a in args {
-                collect_type_traits(a, structs, seen, out);
+                collect_type_traits(units, unit, a, structs, seen, out);
             }
         }
         TypeExprKind::Tuple(items) => {
             for i in items {
-                collect_type_traits(i, structs, seen, out);
+                collect_type_traits(units, unit, i, structs, seen, out);
             }
         }
         TypeExprKind::Range { .. } => {}
@@ -366,13 +414,14 @@ impl<'a> Lowerer<'a> {
         let mut pins: HashMap<String, (&'a TypeExpr, Span)> = HashMap::new();
         for entry in entries {
             if let ast::ModelEntry::Type { ty, target, span } = entry {
-                let key = ty.text.clone();
+                let key = self.in_unit(0, |this| Ok(this.qualify(ty)))?;
                 if !self.traits.contains_key(&key) {
                     return err(
                         ty.span,
                         format!(
                             "{} isn't a trait (to give an abstract type atoms, write `type {} = {{..}};`)",
-                            ty.text, ty.text
+                            ty.text(),
+                            ty.text()
                         ),
                     );
                 }
@@ -998,7 +1047,17 @@ impl<'a> Lowerer<'a> {
         state: &mut LinState,
     ) -> R<()> {
         match step {
-            Step::Stop => Ok(()),
+            Step::Stop => {
+                if let Some((op_name, span)) = &state.committed {
+                    return err(
+                        Span { lo: span.lo, hi: span.hi },
+                        format!(
+                            "cannot guard with `require` after consuming trait action `{op_name}`; handle its result explicitly with `match` or `if`"
+                        ),
+                    );
+                }
+                Ok(())
+            }
             Step::Yield(e) => {
                 self.check_expr_lin(body, e, LinUse::Move, state)?;
                 if let Some((_, (name, span))) = state.live.iter().min_by_key(|(_, (_, s))| s.lo) {
@@ -1022,6 +1081,10 @@ impl<'a> Lowerer<'a> {
                     .get(action)
                     .copied()
                     .unwrap_or(SelfMode::Move);
+                let commits = self.trait_actions.contains(action)
+                    && recv_mode == SelfMode::Move
+                    && args.first().is_some_and(|a| self.expr_opaque(body, a).is_opaque());
+                let commit_span = args.first().map(|a| a.span).unwrap_or_default();
                 for (i, arg) in args.iter().enumerate() {
                     let mode = if i == 0 && recv_mode == SelfMode::Borrow {
                         LinUse::Borrow
@@ -1029,6 +1092,10 @@ impl<'a> Lowerer<'a> {
                         LinUse::Move
                     };
                     self.check_expr_lin(body, arg, mode, state)?;
+                }
+                if commits && state.committed.is_none() {
+                    let op_name = self.program.actions[action.index()].name.clone();
+                    state.committed = Some((op_name, commit_span));
                 }
                 self.register_local_linearity(*local, body, false, state);
                 self.check_step_lin(action_name, body, then, state)
@@ -1364,6 +1431,8 @@ struct LinState {
     live: HashMap<LinKey, (String, ir::Span)>,
     borrowed: HashMap<LinKey, (String, ir::Span)>,
     moved: HashMap<LinKey, ir::Span>,
+    /// Set once a `self`-consuming opaque trait action runs on this path (forbids later `require`).
+    committed: Option<(String, ir::Span)>,
 }
 
 impl LinState {
@@ -1373,6 +1442,9 @@ impl LinState {
         }
         for (k, v) in &other.live {
             self.live.entry(*k).or_insert_with(|| v.clone());
+        }
+        if self.committed.is_none() {
+            self.committed = other.committed.clone();
         }
     }
 }

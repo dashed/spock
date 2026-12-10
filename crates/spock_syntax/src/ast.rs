@@ -263,8 +263,8 @@ pub struct ModelItem {
 pub enum ModelEntry {
     /// `type Proc = {a, b};`.
     Atoms { ty: Ident, atoms: Vec<Ident>, span: Span },
-    /// `type Net = GoodNet;`: pin a trait implementation in this model.
-    Type { ty: Ident, target: TypeExpr, span: Span },
+    /// `type Net = GoodNet;` or `type db::Db = db::Mem;`: pin a trait implementation in this model.
+    Type { ty: Path, target: TypeExpr, span: Span },
     /// `const N = 3;`.
     Const { name: Ident, value: Expr, span: Span },
     /// `init = State::init;`, `invariants = [..];`, `deadlock = false;`.

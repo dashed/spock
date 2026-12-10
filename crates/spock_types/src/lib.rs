@@ -84,6 +84,12 @@ pub fn models(file: &ast::File) -> Vec<String> {
     lower::traits::expand_models(file)
 }
 
+/// As [`models`], also resolving `use`d modules under `entry.root` so traits and
+/// implementations declared in imported modules expand automatically.
+pub fn models_in_entry(file: &ast::File, entry: Entry<'_>) -> Vec<String> {
+    lower::traits::expand_models_graph(file, entry.path, entry.root, entry.files)
+}
+
 /// Parses `source` and lowers `model` (or its only model) to a program, or gives the first
 /// error, in the order the file is written.
 pub fn load(
