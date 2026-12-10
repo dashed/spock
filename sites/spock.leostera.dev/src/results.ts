@@ -40,6 +40,99 @@ function barRow(checker: string, secs: number, slowest: number, best: boolean): 
         </div>`;
 }
 
+/** Compact AlloyKit-style tabbed hero chart comparing wall-clock times (all verified measurements). */
+export function heroBenchChart(): string {
+  const cpuRows = [
+    { name: 'bakery', sub: '655k states', tlc: 5.18, spock: 0.34 },
+    { name: 'lamport_mutex', sub: '724k states', tlc: 3.52, spock: 0.3 },
+    { name: 'paxos_commit', sub: '1.32M states', tlc: 22.88, spock: 1.16 },
+    { name: 'boulanger', sub: '7.87M states', tlc: 34.87, spock: 4.41 },
+    { name: 'slush', sub: '9.89M states', tlc: 45.02, spock: 4.97 },
+  ];
+  const gpuRows = [
+    { name: 'elevator', sub: 'safety_medium', base: 20.0, fast: 0.32 },
+    { name: 'elevator', sub: 'safety_large', base: 56.1, fast: 1.6 },
+    { name: 'key_value_store', sub: 'small', base: 3.3, fast: 0.11 },
+    { name: 'dijkstra_mutex', sub: 'four', base: 8.6, fast: 0.32 },
+    { name: 'pcon_proof', sub: 'mc', base: 1.93, fast: 0.26 },
+  ];
+
+  const renderRows = (
+    rows: { name: string; sub: string; slow: number; fast: number }[],
+    fastClass: string,
+  ): string =>
+    rows
+      .map((r) => {
+        const fastPct = Math.max(2, (100 * r.fast) / r.slow);
+        const ratio = r.slow / r.fast;
+        const badge = ratio >= 10 ? `${Math.round(ratio)}×` : `${ratio.toFixed(1)}×`;
+        return `<div class="hero-bar-group">
+            <div class="hero-bar-label"><strong>${esc(r.name)}</strong><span>${esc(r.sub)}</span></div>
+            <div class="hero-bar-bands">
+              <div class="hero-band-row">
+                <div class="hero-band-track"><svg viewBox="0 0 100 10" preserveAspectRatio="none" aria-hidden="true"><rect class="${fastClass}" width="${fastPct.toFixed(2)}" height="10"/></svg></div>
+                <span class="hero-band-val is-with">${esc(s(r.fast))} <em class="hero-ratio">${esc(badge)}</em></span>
+              </div>
+              <div class="hero-band-row">
+                <div class="hero-band-track"><svg viewBox="0 0 100 10" preserveAspectRatio="none" aria-hidden="true"><rect class="hero-fill-base" width="100" height="10"/></svg></div>
+                <span class="hero-band-val is-without">${esc(s(r.slow))}</span>
+              </div>
+            </div>
+          </div>`;
+      })
+      .join('\n          ');
+
+  const cpuHtml = renderRows(
+    cpuRows.map((r) => ({ name: r.name, sub: r.sub, slow: r.tlc, fast: r.spock })),
+    'hero-fill-spock',
+  );
+  const gpuHtml = renderRows(
+    gpuRows.map((r) => ({ name: r.name, sub: r.sub, slow: r.base, fast: r.fast })),
+    'hero-fill-gpu',
+  );
+
+  return `<div class="hero-chart" data-hero-chart>
+      <div class="hero-chart-tabs" role="tablist" aria-label="Benchmark view">
+        <button type="button" class="hero-chart-tab" role="tab" id="hchart-tab-cpu" aria-controls="hchart-cpu" aria-selected="true" tabindex="0">CPU vs TLC</button>
+        <button type="button" class="hero-chart-tab" role="tab" id="hchart-tab-gpu" aria-controls="hchart-gpu" aria-selected="false" tabindex="-1">GPU vs CPU</button>
+      </div>
+      <div class="hero-chart-body" role="tabpanel" id="hchart-cpu" aria-labelledby="hchart-tab-cpu">
+        <div class="hero-chart-head">
+          <div>
+            <h2>Exact-state search</h2>
+            <p>Wall clock, M4 Pro · 12 workers · shorter is better</p>
+          </div>
+          <div class="hero-chart-legend" aria-hidden="true">
+            <span class="hero-legend-item"><i class="hero-swatch is-spock"></i>spock</span>
+            <span class="hero-legend-item"><i class="hero-swatch is-base"></i>TLC</span>
+          </div>
+        </div>
+        <div class="hero-bar-rows">
+          ${cpuHtml}
+        </div>
+      </div>
+      <div class="hero-chart-body" role="tabpanel" id="hchart-gpu" aria-labelledby="hchart-tab-gpu" hidden>
+        <div class="hero-chart-head">
+          <div>
+            <h2>Metal GPU acceleration</h2>
+            <p>Warm end-to-end, M4 Pro · shorter is better</p>
+          </div>
+          <div class="hero-chart-legend" aria-hidden="true">
+            <span class="hero-legend-item"><i class="hero-swatch is-gpu"></i>--gpu</span>
+            <span class="hero-legend-item"><i class="hero-swatch is-base"></i>CPU</span>
+          </div>
+        </div>
+        <div class="hero-bar-rows">
+          ${gpuHtml}
+        </div>
+      </div>
+      <div class="hero-chart-foot">
+        <p class="hero-chart-note">Every checker explores the exact same distinct state set; zero state-hash collisions.</p>
+        <a class="hero-repro-link" href="#speed">Full benchmarks ↓</a>
+      </div>
+    </div>`;
+}
+
 /** Every checker we have numbers for, stacked on each spec. */
 export function compareCard(): string {
   const groups = COMPARED.map((r) => {
