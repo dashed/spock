@@ -1860,12 +1860,6 @@ impl<'a> Lowerer<'a> {
                     Callable::Fn { id, params, ret }
                 }
                 FnKind::Action => {
-                    if self.struct_fields(ret).is_none() {
-                        return err(
-                            f.ret.span,
-                            format!("action {} must return a state, a struct", f.name.text),
-                        );
-                    }
                     let id = ActionId(self.program.actions.len() as u32);
                     self.program.actions.push(ir::Action {
                         name: key.clone(),
@@ -3965,11 +3959,27 @@ impl<'a> Lowerer<'a> {
                     return Ok(());
                 }
                 if let Some(call) = self.action_call(b, value)? {
-                    let PatternKind::Path(name) = &pattern.kind else {
-                        return err(pattern.span, "a step binds a name");
-                    };
-                    let local = b.bind(&name.text(), call.state, pattern.span);
-                    out.push(StepPrefix::Bind(local, call.action, call.args));
+                    if let Some(want) = want {
+                        self.expect_ty(call.state, want, value.span)?;
+                    }
+                    match &pattern.kind {
+                        PatternKind::Path(name) if name.segments.len() == 1 => {
+                            let local = b.bind(&name.text(), call.state, pattern.span);
+                            out.push(StepPrefix::Bind(local, call.action, call.args));
+                        }
+                        PatternKind::Wild => {
+                            let local = b.bind("_", call.state, pattern.span);
+                            out.push(StepPrefix::Bind(local, call.action, call.args));
+                        }
+                        _ => {
+                            let tmp = b.bind("(step)", call.state, *span);
+                            out.push(StepPrefix::Bind(tmp, call.action, call.args));
+                            let whole = self.mk(ir::ExprKind::Local(tmp), call.state, *span);
+                            for (local, value) in self.let_pattern(b, pattern, whole, *span)? {
+                                out.push(StepPrefix::Let(local, value));
+                            }
+                        }
+                    }
                     return Ok(());
                 }
                 let value = self.expr(b, value, want)?;
@@ -4214,6 +4224,9 @@ impl<'a> Lowerer<'a> {
         };
         if !params.is_empty() {
             return err(init.span, format!("{key} takes parameters, and init can't"));
+        }
+        if self.struct_fields(ret).is_none() {
+            return err(init.span, format!("{key} must return a struct to be init"));
         }
         let Some(next) = settings.get("next") else {
             return err(name.span, format!("{owner} {} needs `next = State::next;`", name.text));
@@ -5152,7 +5165,9 @@ impl<'a> Lowerer<'a> {
                 };
                 let (action, args) = match &action_arg.kind {
                     ExprKind::Path(p) => match self.callables.get(&self.qualify(p)).cloned() {
-                        Some(Callable::Action { id, params, .. }) if params == [state] => {
+                        Some(Callable::Action { id, params, ret })
+                            if params == [state] && ret == state =>
+                        {
                             (id, Vec::new())
                         }
                         _ => {
