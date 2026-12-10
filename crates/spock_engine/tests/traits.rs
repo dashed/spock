@@ -342,3 +342,152 @@ fn coi_projects_dead_trait_subfields_and_replays_concrete_counterexamples() {
         );
     }
 }
+
+#[test]
+fn por_reduces_disjoint_trait_pipelines_and_preserves_violations_deadlocks_and_c3_cycles() {
+    use spock_engine::{Backend, Options, check_on};
+
+    // 1. C3-BFS ignoring-problem test: independent invisible cycle `a: 0 <-> 1` alongside a
+    //    buggy action `b = true` violating `inv: !self.b`. Without C3-BFS, POR would ignore `b`.
+    let cycle_bug = r#"
+struct State { a: 0..=1, b: Bool }
+impl State {
+    action init() -> State { State { a: 0, b: false } }
+    action flip_a(self) -> State { Self { ..self, a: 1 - self.a } }
+    action trip_b(self) -> State { require !self.b; Self { ..self, b: true } }
+    action next(self) -> State { any { self.flip_a(), self.trip_b() } }
+    fn inv(self) -> Bool { !self.b }
+}
+model m { init = State::init; next = State::next; invariants = [State::inv]; deadlock = false; }
+"#;
+    let p_cycle = load(cycle_bug, "m");
+    let por_opts = Options { workers: 1, por: true, ..Options::default() };
+    let red_opts = Options { workers: 1, coi: true, por: true, ..Options::default() };
+    for (label, opts) in [("por", &por_opts), ("reduce", &red_opts)] {
+        for backend in [Backend::MachineCode, Backend::Vm] {
+            let rep = check_on(&p_cycle, opts, backend);
+            assert!(
+                matches!(&rep.outcome, Outcome::InvariantViolated { name, .. } if name == "State::inv"),
+                "C3-BFS ({label}, {backend:?}) must still catch State::inv across cycle: {:?}",
+                rep.outcome
+            );
+        }
+    }
+
+    // 2. Deadlock preservation under POR: independent invisible counter `a: 0..=2` + deadlocking
+    //    step `done: false -> true` (at `done == true && a == 2`, no action is enabled -> deadlock).
+    let deadlock_spec = r#"
+struct State { a: 0..=2, done: Bool }
+impl State {
+    action init() -> State { State { a: 0, done: false } }
+    action inc_a(self) -> State { require self.a < 2; Self { ..self, a: self.a + 1 } }
+    action finish(self) -> State { require !self.done; Self { ..self, done: true } }
+    action next(self) -> State { any { self.inc_a(), self.finish() } }
+    fn ok(self) -> Bool { true }
+}
+model m { init = State::init; next = State::next; invariants = [State::ok]; deadlock = true; }
+"#;
+    let p_dead = load(deadlock_spec, "m");
+    let base_dead = check_on(&p_dead, &Options { workers: 1, ..Options::default() }, Backend::MachineCode);
+    let por_dead = check_on(&p_dead, &por_opts, Backend::MachineCode);
+    let red_dead = check_on(&p_dead, &red_opts, Backend::MachineCode);
+    assert!(matches!(base_dead.outcome, Outcome::Deadlock { .. }));
+    assert!(matches!(por_dead.outcome, Outcome::Deadlock { .. }));
+    assert!(matches!(red_dead.outcome, Outcome::Deadlock { .. }));
+    assert!(
+        por_dead.distinct < base_dead.distinct,
+        "POR must reduce deadlock search states ({} < {})",
+        por_dead.distinct,
+        base_dead.distinct
+    );
+
+    // 3. Disjoint linear trait pipelines (zero dead fields): POR collapses O(STAGES^2) -> O(STAGES),
+    //    and still catches an invariant violation (`rounds <= 1`) with genuine nested traces.
+    let dual_src = include_str!("../../../bench/traits/dual_pipeline_traits.spock");
+    let p_dual = load(dual_src, "dual_20");
+    let base_dual = check_on(&p_dual, &Options { workers: 1, ..Options::default() }, Backend::MachineCode);
+    let por_dual = check_on(&p_dual, &por_opts, Backend::MachineCode);
+    let por_dual_vm = check_on(&p_dual, &por_opts, Backend::Vm);
+    assert!(matches!(base_dual.outcome, Outcome::Ok));
+    assert!(matches!(por_dual.outcome, Outcome::Ok));
+    assert_eq!(por_dual.distinct, por_dual_vm.distinct);
+    assert_eq!(por_dual.generated, por_dual_vm.generated);
+    assert!(
+        por_dual.distinct * 10 <= base_dual.distinct,
+        "POR must reduce dual_20 by >=10x ({} vs {})",
+        por_dual.distinct,
+        base_dual.distinct
+    );
+
+    // Buggy version of dual_8 (`rounds <= 1` violated at round 2):
+    let dual_bug_src = dual_src.replace("self.rounds <= 2", "self.rounds <= 1");
+    let p_dual_bug = load(&dual_bug_src, "dual_8");
+    let por_bug = check_on(&p_dual_bug, &por_opts, Backend::MachineCode);
+    match &por_bug.outcome {
+        Outcome::InvariantViolated { name, trace } => {
+            assert_eq!(name, "State::rounds_bounded");
+            assert!(!trace.is_empty());
+            for st in trace {
+                assert_eq!(st.fields.len(), 5, "trace must have unflattened 5-field State");
+            }
+        }
+        other => panic!("POR must catch rounds_bounded violation: {other:?}"),
+    }
+}
+
+#[test]
+fn coi_and_por_match_exact_bfs_outcomes_across_corpus_and_trait_benchmarks() {
+    use std::path::PathBuf;
+    use spock_engine::{Backend, Options, check_on};
+
+    let root = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../..");
+    let cases: &[(&str, Option<&str>)] = &[
+        ("specs/tcommit.spock", None),
+        ("specs/two_phase.spock", None),
+        ("specs/lock_hs.spock", Some("two_procs")),
+        ("specs/simple.spock", None),
+        ("bench/traits/token_ring_traits.spock", Some("ring_shitty")),
+        ("bench/traits/token_ring_traits.spock", Some("ring_audited")),
+        ("bench/traits/task_app_db_net.spock", Some("app_flaky_3")),
+        ("bench/traits/two_phase_traits.spock", Some("four_rms_audited")),
+        ("bench/traits/kv_rpc_traits.spock", Some("kv_3")),
+        ("bench/traits/dual_pipeline_traits.spock", Some("dual_8")),
+    ];
+    let tag = |o: &Outcome| match o {
+        Outcome::Ok => "ok".to_owned(),
+        Outcome::InvariantViolated { name, .. } => format!("inv:{name}"),
+        Outcome::Deadlock { .. } => "deadlock".to_owned(),
+        Outcome::AssumptionViolated { name } => format!("assume:{name}"),
+        Outcome::PropertyViolated { name, .. } => format!("prop:{name}"),
+        Outcome::TemporalViolated { name, .. } => format!("temp:{name}"),
+        Outcome::Error { message, .. } => format!("err:{message}"),
+    };
+    let exact_opts = Options { workers: 2, ..Options::default() };
+    let coi_opts = Options { workers: 2, coi: true, ..Options::default() };
+    let por_opts = Options { workers: 1, por: true, ..Options::default() };
+    let red_opts = Options { workers: 1, coi: true, por: true, ..Options::default() };
+
+    for &(rel, model) in cases {
+        let path = root.join(rel);
+        let path_str = path.to_string_lossy().into_owned();
+        let src = std::fs::read_to_string(&path).expect("read spec");
+        let prog = spock_types::load(&path_str, &src, model)
+            .unwrap_or_else(|d| panic!("load {rel}: {}", d.render(&path_str, &src)));
+        let base = check_on(&prog, &exact_opts, Backend::MachineCode);
+        let base_tag = tag(&base.outcome);
+        for (mode, opts) in [("coi", &coi_opts), ("por", &por_opts), ("reduce", &red_opts)] {
+            let r = check_on(&prog, opts, Backend::MachineCode);
+            assert_eq!(
+                tag(&r.outcome),
+                base_tag,
+                "{rel} ({model:?}) under {mode}: outcome mismatch vs exact BFS"
+            );
+            assert!(
+                r.distinct <= base.distinct,
+                "{rel} ({model:?}) under {mode}: distinct {} > exact {}",
+                r.distinct,
+                base.distinct
+            );
+        }
+    }
+}

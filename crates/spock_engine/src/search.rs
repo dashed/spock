@@ -33,7 +33,7 @@ use crate::{
     Backend, branch,
     clock::Instant,
     code::{Arg, Compiled, Fields, Predicate, Src},
-    compile::compile,
+    compile::{compile, compile_with_por},
     hash, live, past,
     properties::{self, Live, Lowered},
     report::{
@@ -809,7 +809,14 @@ fn run(
     let mut fns = live.fns.clone();
     fns.extend(probability.iter().map(|&(_, _, f)| (f, 1, 0)));
     fns.extend(branch.predicates.iter().chain(&past.predicates).map(|&(f, _)| (f, 1, 0)));
-    let mut compiled = match compile(program, initial, &fns, &mut heap, backend) {
+    let mut compiled = match compile_with_por(
+        program,
+        initial,
+        &fns,
+        &mut heap,
+        backend,
+        options.por && !cover,
+    ) {
         Ok(compiled) => compiled,
         Err(err) => {
             let outcome =
@@ -817,6 +824,8 @@ fn run(
             return (report(0, 0, 0, outcome), false, None);
         }
     };
+    // BFS C3-BFS proviso requires deterministic single-worker SeenSet lookups.
+    let workers = if compiled.por_candidates.is_empty() { workers } else { 1 };
     if let Some(outcome) = assumptions(&compiled, &mut heap) {
         return (report(0, 0, 0, outcome), false, None);
     }
@@ -2216,6 +2225,7 @@ fn expand_level<'s>(
     let n = level.frontier.len();
     // Under a symmetry, an entry is the state and then its key, of the same width.
     let batch = &mut Batch::new(if compiled.symmetry.is_some() { 2 * vars } else { vars });
+    let mut por_succs: Vec<Vec<Word>> = Vec::new();
     loop {
         let start = level.claim.fetch_add(CLAIM, Ordering::Relaxed);
         if start >= n || start > level.cut.load(Ordering::Relaxed) {
@@ -2233,59 +2243,79 @@ fn expand_level<'s>(
             let mut look = Look { shared, level, p, cur, writer, checks, keys, found };
             let mut k = 0u64;
             let mut stop = None;
-            let result = walk.run(heap, &compiled.next, cur, &mut |heap, succ, emitted| {
-                let Ok(at) = u32::try_from(k) else {
-                    return Err(Error::new(format!(
-                        "a state produced more than {} successors",
-                        u32::MAX
-                    )));
-                };
-                k += 1;
-                if let Some(overflow) = emitted.overflow {
-                    // The successors before it come first.
-                    stop = look.flush(heap, batch);
-                    if stop.is_some() {
+            let result = if !compiled.por_candidates.is_empty()
+                && try_por_ample(shared, cur, heap, walk, &mut look, &mut por_succs)
+            {
+                for succ in &por_succs {
+                    let at = k as u32;
+                    k += 1;
+                    let entry = look.keys.entry(compiled, heap, succ);
+                    let hash = hash::words(&as_u32(entry)[shared.key_at..]);
+                    seen.prefetch(hash);
+                    batch.push(at, entry, hash);
+                    if batch.is_full() {
+                        stop = look.flush(heap, batch);
+                        if stop.is_some() {
+                            break;
+                        }
+                    }
+                }
+                Ok(true)
+            } else {
+                walk.run(heap, &compiled.next, cur, &mut |heap, succ, emitted| {
+                    let Ok(at) = u32::try_from(k) else {
+                        return Err(Error::new(format!(
+                            "a state produced more than {} successors",
+                            u32::MAX
+                        )));
+                    };
+                    k += 1;
+                    if let Some(overflow) = emitted.overflow {
+                        // The successors before it come first.
+                        stop = look.flush(heap, batch);
+                        if stop.is_some() {
+                            return Ok(false);
+                        }
+                        let checks = &mut *look.checks;
+                        // RFD0001's order still holds: the constraints, then the state's types.
+                        let in_model = checks
+                            .with_overflow(Src::Cur, overflow, |vm| {
+                                failing(vm, heap, &compiled.constraints, succ, None, Fields::ALL)
+                            })?
+                            .is_none()
+                            && checks
+                                .with_overflow(Src::Next, overflow, |vm| {
+                                    let checks = &compiled.step_constraints;
+                                    failing(vm, heap, checks, cur, Some(succ), Fields::ALL)
+                                })?
+                                .is_none();
+                        let problem = overflowing(shared, heap, succ, overflow, in_model);
+                        stop = Some(Stop { event: Some((at, problem)) });
                         return Ok(false);
                     }
-                    let checks = &mut *look.checks;
-                    // RFD0001's order still holds: the constraints, then the state's types.
-                    let in_model = checks
-                        .with_overflow(Src::Cur, overflow, |vm| {
-                            failing(vm, heap, &compiled.constraints, succ, None, Fields::ALL)
-                        })?
-                        .is_none()
-                        && checks
-                            .with_overflow(Src::Next, overflow, |vm| {
-                                let checks = &compiled.step_constraints;
-                                failing(vm, heap, checks, cur, Some(succ), Fields::ALL)
-                            })?
-                            .is_none();
-                    let problem = overflowing(shared, heap, succ, overflow, in_model);
-                    stop = Some(Stop { event: Some((at, problem)) });
-                    return Ok(false);
-                }
-                // Its slot starts loading now, and the batch looks it up after more
-                // successors are found.
-                let entry = look.keys.entry(compiled, heap, succ);
-                let hash = hash::words(&as_u32(entry)[shared.key_at..]);
-                seen.prefetch(hash);
-                batch.push(at, entry, hash);
-                if batch.is_full() {
-                    stop = look.flush(heap, batch);
-                    if stop.is_none() {
-                        // P1-T: a single state can emit > 2^20 successors; check & park between
-                        // flushed batches (all inserted entries are published and arenas never
-                        // move across table growth).
-                        if shared.needs_growth() {
-                            shared.grow.requested.store(true, Ordering::Release);
-                        }
-                        if shared.grow.requested.load(Ordering::Acquire) {
-                            shared.park();
+                    // Its slot starts loading now, and the batch looks it up after more
+                    // successors are found.
+                    let entry = look.keys.entry(compiled, heap, succ);
+                    let hash = hash::words(&as_u32(entry)[shared.key_at..]);
+                    seen.prefetch(hash);
+                    batch.push(at, entry, hash);
+                    if batch.is_full() {
+                        stop = look.flush(heap, batch);
+                        if stop.is_none() {
+                            // P1-T: a single state can emit > 2^20 successors; check & park between
+                            // flushed batches (all inserted entries are published and arenas never
+                            // move across table growth).
+                            if shared.needs_growth() {
+                                shared.grow.requested.store(true, Ordering::Release);
+                            }
+                            if shared.grow.requested.load(Ordering::Acquire) {
+                                shared.park();
+                            }
                         }
                     }
-                }
-                Ok(stop.is_none())
-            });
+                    Ok(stop.is_none())
+                })
+            };
             let stop = match (stop, result) {
                 (Some(stop), _) => Some(stop),
                 // The successors found before the error come first.
@@ -2322,8 +2352,71 @@ fn expand_level<'s>(
                 level.cut.fetch_min(p, Ordering::Relaxed);
             }
             if shared.needs_growth() {
-                shared.grow.requested.store(true, Ordering::Release);
+                shared.grow.requested.store(true, Ordering::Relaxed);
             }
         }
     }
 }
+
+/// Tries each compiled static ample-set candidate at `cur`. Returns `true` (with `out` populated)
+/// iff a candidate satisfies C0 (non-empty in-model successors), C1 (`guard_disabled` has no
+/// successors or errors), C2 (verified statically), and C3-BFS (every successor is strictly new
+/// and not already in `seen`). Otherwise returns `false`, triggering full expansion of `next`.
+fn try_por_ample<'s>(
+    shared: &Shared<'s>,
+    cur: &[Word],
+    heap: &mut Heap<'s>,
+    walk: &mut Vm<'_, 's>,
+    look: &mut Look<'_, '_, '_, 's>,
+    out: &mut Vec<Vec<Word>>,
+) -> bool {
+    const MAX_AMPLE_SUCCS: usize = 64;
+    let compiled = shared.compiled;
+    let seen = shared.seen;
+    for cand in &compiled.por_candidates {
+        // C1 dynamic guard: every dependent / enabling arm in B must be disabled at `cur`.
+        if let Some(guard) = cand.guard_disabled {
+            let mut any_enabled = false;
+            let res = walk.run(heap, &guard, cur, &mut |_heap, _succ, _emitted| {
+                any_enabled = true;
+                Ok(false)
+            });
+            if res.is_err() || any_enabled {
+                continue;
+            }
+        }
+
+        // Collect ample successors while verifying C0 + C3-BFS + no errors/overflows/constraints.
+        out.clear();
+        let mut ok = true;
+        let res = walk.run(heap, &cand.ample, cur, &mut |heap, succ, emitted| {
+            if emitted.overflow.is_some() || out.len() >= MAX_AMPLE_SUCCS || succ == cur {
+                ok = false;
+                return Ok(false);
+            }
+            if !compiled.constraints.is_empty() {
+                match failing(look.checks, heap, &compiled.constraints, succ, None, Fields::ALL) {
+                    Ok(None) => {}
+                    _ => {
+                        ok = false;
+                        return Ok(false);
+                    }
+                }
+            }
+            let entry = look.keys.entry(compiled, heap, succ);
+            let h = hash::words(&as_u32(entry)[shared.key_at..]);
+            if seen.find(as_u32(entry), h).is_some() {
+                // C3-BFS proviso: hits an existing state (potential cycle) -> fall back.
+                ok = false;
+                return Ok(false);
+            }
+            out.push(succ.to_vec());
+            Ok(true)
+        });
+        if res.is_ok() && ok && !out.is_empty() {
+            return true;
+        }
+    }
+    false
+}
+

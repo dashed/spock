@@ -249,6 +249,17 @@ pub(crate) fn compile(
     heap: &mut Heap,
     backend: Backend,
 ) -> R<Compiled> {
+    compile_with_por(program, initial, live, heap, backend, false)
+}
+
+pub(crate) fn compile_with_por(
+    program: &Program,
+    initial: &[FnId],
+    live: &[(FnId, usize, usize)],
+    heap: &mut Heap,
+    backend: Backend,
+    por: bool,
+) -> R<Compiled> {
     let model = &program.model;
     let unsupported = |what: &str| -> R<Compiled> {
         Err(Error::new(format!("the engine doesn't check {what} yet")).at(model.span))
@@ -289,6 +300,17 @@ pub(crate) fn compile(
     let init = c.action_entry(model.init, false)?;
     c.splits = false;
     let next = c.action_entry(model.next, true)?;
+    let mut por_candidates = Vec::new();
+    if por {
+        for plan in crate::por::plan(program) {
+            let ample = c.step_entry(plan.owner, &plan.ample)?;
+            let guard_disabled = match &plan.guard_disabled {
+                Some(g) => Some(c.step_entry(plan.owner, g)?),
+                None => None,
+            };
+            por_candidates.push(PorCandidate { ample, guard_disabled });
+        }
+    }
     let mut checks = |fns: &[FnId], srcs: &[Src]| -> R<Vec<Predicate>> {
         fns.iter()
             .map(|f| {
@@ -328,6 +350,11 @@ pub(crate) fn compile(
         [&assumptions, &invariants, &initial, &step_properties, &constraints, &step_constraints];
     let entries = [init, next]
         .into_iter()
+        .chain(
+            por_candidates
+                .iter()
+                .flat_map(|pc| std::iter::once(pc.ample).chain(pc.guard_disabled)),
+        )
         .chain(predicates.into_iter().flatten().map(|p| p.entry))
         .chain(terminal.iter().map(|p| p.entry))
         .chain(params.values().map(|p| p.entry))
@@ -352,6 +379,7 @@ pub(crate) fn compile(
         symmetry: None,
         deadlock: model.deadlock,
         terminal,
+        por_candidates,
     })
 }
 
@@ -557,6 +585,22 @@ impl<'p, 'h, 's> Compiler<'p, 'h, 's> {
         self.actions.push(Frame { action: id, args: Vec::new(), names: true });
         let body = self.body(id);
         self.step(&body, &mut scope, Yield::Emit)?;
+        self.actions.pop();
+        self.emit(Inst::Ret);
+        self.check_size()?;
+        Ok(Entry { at, result: 0 })
+    }
+
+    /// Compiles a standalone sub-step of `owner` (used for POR ample-set candidates).
+    fn step_entry(&mut self, owner: ActionId, body: &Step) -> R<Entry> {
+        let a = &self.p.actions[owner.index()];
+        self.span = a.span;
+        let at = self.label();
+        self.place(at);
+        let mut scope = Scope::new(a.locals.len());
+        scope.set_at(LocalId(0), Bind::State(Src::Cur), 0);
+        self.actions.push(Frame { action: owner, args: Vec::new(), names: true });
+        self.step(body, &mut scope, Yield::Emit)?;
         self.actions.pop();
         self.emit(Inst::Ret);
         self.check_size()?;
