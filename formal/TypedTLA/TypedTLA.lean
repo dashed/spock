@@ -146,6 +146,8 @@ axiom usage across every main theorem to confirm zero `sorryAx` and zero custom 
 #print axioms TypedTLA.coi_trace_replay_complete
 #print axioms TypedTLA.coi_inductive_sound_and_complete
 #print axioms TypedTLA.coi_stutter_liveness_counterexample
+#print axioms TypedTLA.coi_nonvacuous_witness
+#print axioms TypedTLA.coi_dead_guard_violation_counterexample
 -- Safety & deadlock BFS Ample-Set Partial-Order Reduction (C0/C1/C2/C3-BFS)
 #print axioms TypedTLA.disjoint_rw_implies_indep
 #print axioms TypedTLA.disjoint_writes_obs_implies_invisible
@@ -154,3 +156,6 @@ axiom usage across every main theorem to confirm zero `sorryAx` and zero custom 
 #print axioms TypedTLA.por_safety_sound_and_complete
 #print axioms TypedTLA.por_deadlock_sound_and_complete
 #print axioms TypedTLA.por_without_c3_unsound_counterexample
+#print axioms TypedTLA.por_nonvacuous_witness
+#print axioms TypedTLA.por_disabled_dependent_nonvacuous_witness
+#print axioms TypedTLA.por_bounded_depth_unsound_counterexample

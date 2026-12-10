@@ -809,13 +809,15 @@ fn run(
     let mut fns = live.fns.clone();
     fns.extend(probability.iter().map(|&(_, _, f)| (f, 1, 0)));
     fns.extend(branch.predicates.iter().chain(&past.predicates).map(|&(f, _)| (f, 1, 0)));
+    // POR preserves unbounded safety & deadlock reachability (TypedTLA/POR.lean),
+    // not bounded exploration budgets because delaying an independent action can lengthen paths.
     let mut compiled = match compile_with_por(
         program,
         initial,
         &fns,
         &mut heap,
         backend,
-        options.por && !cover,
+        options.por && !cover && options.max_distinct.is_none(),
     ) {
         Ok(compiled) => compiled,
         Err(err) => {

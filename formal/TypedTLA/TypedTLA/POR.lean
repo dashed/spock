@@ -620,4 +620,262 @@ theorem por_without_c3_unsound_counterexample :
   · refine ⟨(false, true), ?_, by decide⟩
     exact .step (.init rfl) (Or.inl ⟨false, ⟨rfl, rfl⟩⟩)
 
+/-! ### Part 6: Non-Vacuity & Adversarial Sharpness Witnesses -/
+
+/-- **Non-Vacuity Witness for `FieldMaskSystem` + `PorBfsGraph` (`por_nonvacuous_witness`):**
+Constructs a concrete 2-field, 2-arm `FieldMaskSystem` (`a: false → true`, `b: false → true`,
+`Inv := fun s => s true = false`) and inhabits `PorBfsGraph` with **strict state reduction**:
+- Full system reaches all 4 states, including `(false, true)`.
+- `PorReach` visits only 3 states (`(false, false) → (true, false) → (true, true)`),
+  strictly skipping `(false, true)` (`Reachable ∧ ¬ PorReach`).
+- Instantiates `disjoint_rw_implies_indep`, `disjoint_writes_obs_implies_invisible`,
+  `por_safety_sound_and_complete`, and `por_deadlock_sound_and_complete` non-vacuously. -/
+theorem por_nonvacuous_witness :
+    let updateF : Bool → Bool → (Bool → Bool) → (Bool → Bool) :=
+      fun idx val s f => if f = idx then val else s f
+    let sys : FieldMaskSystem Bool Bool Bool :=
+      { reads  := fun a f => f = a
+        writes := fun a f => f = a
+        step   := fun a s s' => s a = false ∧ s' = updateF a true s
+        frame  := by
+          intro a s s' f ⟨_, hst⟩ hnw
+          subst hst
+          simp [updateF, hnw]
+        read_det := by
+          intro a s₁ s₁' s₂ ⟨hs1, hst⟩ hagree
+          subst hst
+          refine ⟨updateF a true s₂, ⟨by rw [hagree a rfl]; exact hs1, rfl⟩, ?_, ?_⟩
+          · intro f hw; subst hw; simp [updateF]
+          · intro f hnw; simp [updateF, hnw] }
+    let Init : (Bool → Bool) → Prop := fun s => s false = false ∧ s true = false
+    let Inv  : (Bool → Bool) → Prop := fun s => s true = false
+    let s01  : Bool → Bool := fun f => f
+    ∃ G : PorBfsGraph Init sys.step Inv,
+      -- Strict reduction: `(false, true)` is genuinely reachable in full BFS, yet skipped by POR!
+      Reachable Init (fullNext sys.step) s01 ∧ ¬ G.PorReach s01 ∧
+      -- Non-trivial safety violation & deadlock caught by POR:
+      (∃ q, G.PorReach q ∧ ¬ Inv q) ∧
+      (∃ q, G.PorReach q ∧ IsDeadlock ⟨Init, fullNext sys.step⟩ (fun _ => False) q) := by
+  intro updateF sys Init Inv s01
+  have hDisj : DisjointRW sys false true := by
+    refine ⟨?_, ?_, ?_⟩ <;> (intro f ⟨h1, h2⟩; subst h1; cases h2)
+  have hInd : Indep sys.step false true := disjoint_rw_implies_indep sys hDisj
+  have hInv : Invisible sys.step Inv false :=
+    disjoint_writes_obs_implies_invisible sys (obs := fun f => f = true)
+      (fun s₁ s₂ h => by simp [Inv, h true rfl])
+      (fun f ⟨h1, h2⟩ => by subst h1; cases h2)
+  let s00 : Bool → Bool := fun _ => false
+  let s10 : Bool → Bool := fun f => !f
+  let s11 : Bool → Bool := fun _ => true
+  have h00_10 : sys.step false s00 s10 := ⟨rfl, by funext f; cases f <;> rfl⟩
+  have h00_01 : sys.step true s00 s01 := ⟨rfl, by funext f; cases f <;> rfl⟩
+  have h10_11 : sys.step true s10 s11 := ⟨rfl, by funext f; cases f <;> rfl⟩
+  have hReach00 : Reachable Init (fullNext sys.step) s00 := .init ⟨rfl, rfl⟩
+  have hReach10 : Reachable Init (fullNext sys.step) s10 := .step hReach00 (Or.inl ⟨false, h00_10⟩)
+  have hReach01 : Reachable Init (fullNext sys.step) s01 := .step hReach00 (Or.inl ⟨true, h00_01⟩)
+  have hReach11 : Reachable Init (fullNext sys.step) s11 := .step hReach10 (Or.inl ⟨true, h10_11⟩)
+  let G : PorBfsGraph Init sys.step Inv :=
+    { PorReach := fun s => s = s00 ∨ s = s10 ∨ s = s11
+      lvl := fun s => if s false = false then 0 else if s true = false then 1 else 2
+      maxLvl := 2
+      lvl_le := by
+        intro s _
+        split
+        · omega
+        · split <;> omega
+      init_in := by
+        intro s ⟨h0, h1⟩
+        left; funext f; cases f <;> assumption
+      subset_full := by
+        intro s hs
+        rcases hs with rfl | rfl | rfl
+        · exact hReach00
+        · exact hReach10
+        · exact hReach11
+      expand := by
+        intro s hs
+        rcases hs with rfl | rfl | rfl
+        · -- At `s00`, take ample set `{false}` (skips `true` → skips `s01`!)
+          right
+          refine ⟨fun a => a = false, ?_, ?_, ?_, ?_⟩
+          · exact ⟨false, rfl, ⟨s10, h00_10⟩⟩
+          · intro w s' b _ _ _ hbNotA a hAmpA
+            subst hAmpA
+            cases b with
+            | false => exact absurd rfl hbNotA
+            | true => exact hInd
+          · intro a hAmpA; subst hAmpA; exact hInv
+          · intro a s' hAmpA ⟨_, hst⟩
+            subst hAmpA; subst hst
+            have hEq : updateF false true s00 = s10 := by funext f; cases f <;> rfl
+            rw [hEq]
+            exact ⟨Or.inr (Or.inl rfl), by decide⟩
+        · -- At `s10`, full expansion (`false` is disabled, `true` goes to `s11`).
+          left
+          intro a s' ⟨ha, hst⟩
+          cases a with
+          | false => cases ha
+          | true =>
+            subst hst
+            have hEq : updateF true true s10 = s11 := by funext f; cases f <;> rfl
+            rw [hEq]
+            exact Or.inr (Or.inr rfl)
+        · -- At `s11`, full expansion (deadlock: no arm enabled).
+          left
+          intro a s' ⟨ha, _⟩
+          cases a <;> cases ha }
+  have hNotIn : ¬ G.PorReach s01 := by
+    intro h
+    rcases h with h1 | h2 | h3
+    · have := congrFun h1 true; cases this
+    · have := congrFun h2 false; cases this
+    · have := congrFun h3 false; cases this
+  have hDead11 : IsDeadlock ⟨Init, fullNext sys.step⟩ (fun _ => False) s11 := by
+    refine ⟨?_, id⟩
+    intro s' ⟨a, ha, _⟩
+    cases a <;> cases ha
+  exact ⟨G, hReach01, hNotIn, ⟨s11, Or.inr (Or.inr rfl), by decide⟩,
+    ⟨s11, Or.inr (Or.inr rfl), hDead11⟩⟩
+
+/-- **Non-Vacuity Witness for Disabled-Dependent Peled C1 (`por_disabled_dependent_nonvacuous_witness`):**
+Inhabits `EnableClosure` with a **NON-EMPTY** `B = {arm1}` (where `arm0` and `arm1` conflict on
+field `0`, `arm2` is disjoint on field `1`, and `arm1` is disabled at `s₀`), proving
+`disabled_dependent_implies_peled_C1` is genuinely non-vacuous when `B ≠ ∅`. -/
+theorem por_disabled_dependent_nonvacuous_witness :
+    let step : Fin 3 → (Bool × Bool) → (Bool × Bool) → Prop := fun a s s' =>
+      match a.val with
+      | 0 => s.1 = false ∧ s' = (true, s.2)    -- amp: flips field 0 false → true
+      | 1 => s.1 = true  ∧ s' = (false, s.2)   -- B: dependent on arm 0, disabled at s₀
+      | _ => s.2 = false ∧ s' = (s.1, true)    -- outside amp ∪ B: disjoint on field 1
+    let amp : Fin 3 → Prop := fun a => a = ⟨0, by decide⟩
+    let B   : Fin 3 → Prop := fun a => a = ⟨1, by decide⟩
+    let s0  : Bool × Bool := (false, false)
+    -- `B` is non-empty, forms a valid `EnableClosure`, all `B` are disabled at `s0`,
+    -- and `PeledC1` holds at `s0`!
+    (∃ j, B j) ∧ EnableClosure step amp B ∧ (∀ j, B j → ¬ ArmEnabled (step j) s0) ∧
+    PeledC1 step amp s0 := by
+  intro step amp B s0
+  have hInd02 : Indep step ⟨0, by decide⟩ ⟨2, by decide⟩ := by
+    refine ⟨?_, ?_, ?_, ?_⟩
+    · intro ⟨a, b⟩ ⟨a', b'⟩ ⟨_, hst⟩
+      cases hst
+      constructor <;> (rintro ⟨_, hb, _⟩; exact ⟨_, hb, rfl⟩)
+    · intro ⟨a, b⟩ ⟨a', b'⟩ ⟨_, hst⟩
+      cases hst
+      constructor <;> (rintro ⟨_, ha, _⟩; exact ⟨_, ha, rfl⟩)
+    · intro ⟨a, b⟩ ⟨a₁, b₁⟩ ⟨a₂, b₂⟩ ⟨ha, h1⟩ ⟨hb, h2⟩
+      cases h1; cases h2
+      exact ⟨(a, true), ⟨hb, rfl⟩, ⟨ha, rfl⟩⟩
+    · intro ⟨a, b⟩ ⟨a₁, b₁⟩ ⟨a₂, b₂⟩ ⟨hb, h1⟩ ⟨ha, h2⟩
+      cases h1; cases h2
+      exact ⟨(true, b), ⟨ha, rfl⟩, ⟨hb, rfl⟩⟩
+  have hCl : EnableClosure step amp B := by
+    refine ⟨?_, ?_⟩
+    · intro a j ha hj hni
+      subst ha
+      rcases j with ⟨jv, hjv⟩
+      match jv with
+      | 0 => exact absurd rfl hj
+      | 1 => rfl
+      | 2 => exact absurd hInd02 hni
+      | _ + 3 => omega
+    · intro k j hkNotA hkNotB hBj s s' hst hEn
+      subst hBj
+      rcases k with ⟨kv, hkv⟩
+      match kv with
+      | 0 => exact absurd rfl hkNotA
+      | 1 => exact absurd rfl hkNotB
+      | 2 =>
+        rcases hst with ⟨_, rfl⟩
+        rcases hEn with ⟨_, hs1, _⟩
+        exact ⟨(false, s.2), hs1, rfl⟩
+      | _ + 3 => omega
+  have hDis : ∀ j, B j → ¬ ArmEnabled (step j) s0 := by
+    intro j hBj hEn
+    subst hBj
+    rcases hEn with ⟨_, h1, _⟩
+    cases h1
+  exact ⟨⟨⟨1, by decide⟩, rfl⟩, hCl, hDis, disabled_dependent_implies_peled_C1 hCl hDis⟩
+
+/-- **Adversarial Sharpness Witness (`por_bounded_depth_unsound_counterexample`):**
+Shows why POR cannot be paired with bounded depth/state limits (matching `search.rs`'s
+`options.max_distinct.is_none()` guard): in the 2-arm witness above, the full system reaches
+a violation at depth `1` (`(false, true)`), while the POR-reduced BFS graph has NO violation
+at depth `≤ 1` (the violation is pushed to depth `2` at `(true, true)`). -/
+theorem por_bounded_depth_unsound_counterexample :
+    let updateF : Bool → Bool → (Bool → Bool) → (Bool → Bool) :=
+      fun idx val s f => if f = idx then val else s f
+    let step : Bool → (Bool → Bool) → (Bool → Bool) → Prop :=
+      fun a s s' => s a = false ∧ s' = updateF a true s
+    let Init : (Bool → Bool) → Prop := fun s => s false = false ∧ s true = false
+    let Inv  : (Bool → Bool) → Prop := fun s => s true = false
+    let M : TransitionSystem (Bool → Bool) := ⟨Init, fullNext step⟩
+    -- Full BFS catches a violation at depth 1:
+    (∃ s, ReachAt M 1 s ∧ ¬ Inv s) ∧
+    -- Yet the POR-reduced exploration has NO violation at depth ≤ 1:
+    (∃ G : PorBfsGraph Init step Inv, ∀ s, G.PorReach s → G.lvl s ≤ 1 → Inv s) := by
+  intro updateF step Init Inv M
+  have hInd : Indep step false true := by
+    let sys : FieldMaskSystem Bool Bool Bool :=
+      { reads := fun a f => f = a, writes := fun a f => f = a, step := step,
+        frame := by intro a s s' f ⟨_, hst⟩ hnw; subst hst; simp [updateF, hnw],
+        read_det := by
+          intro a s₁ s₁' s₂ ⟨hs1, hst⟩ hagree; subst hst
+          refine ⟨updateF a true s₂, ⟨by rw [hagree a rfl]; exact hs1, rfl⟩, ?_, ?_⟩
+          · intro f hw; subst hw; simp [updateF]
+          · intro f hnw; simp [updateF, hnw] }
+    exact disjoint_rw_implies_indep sys
+      ⟨fun f ⟨h1, h2⟩ => (by subst h1; cases h2),
+       fun f ⟨h1, h2⟩ => (by subst h1; cases h2),
+       fun f ⟨h1, h2⟩ => (by subst h1; cases h2)⟩
+  let s00 : Bool → Bool := fun _ => false
+  let s10 : Bool → Bool := fun f => !f
+  let s11 : Bool → Bool := fun _ => true
+  have h00_10 : step false s00 s10 := ⟨rfl, by funext f; cases f <;> rfl⟩
+  have h10_11 : step true s10 s11 := ⟨rfl, by funext f; cases f <;> rfl⟩
+  let G : PorBfsGraph Init step Inv :=
+    { PorReach := fun s => s = s00 ∨ s = s10 ∨ s = s11
+      lvl := fun s => if s false = false then 0 else if s true = false then 1 else 2
+      maxLvl := 2
+      lvl_le := by
+        intro s _
+        split
+        · omega
+        · split <;> omega
+      init_in := by intro s ⟨h0, h1⟩; left; funext f; cases f <;> assumption
+      subset_full := by
+        intro s hs
+        rcases hs with rfl | rfl | rfl
+        · exact .init ⟨rfl, rfl⟩
+        · exact .step (.init ⟨rfl, rfl⟩) (Or.inl ⟨false, h00_10⟩)
+        · exact .step (.step (.init ⟨rfl, rfl⟩) (Or.inl ⟨false, h00_10⟩)) (Or.inl ⟨true, h10_11⟩)
+      expand := by
+        intro s hs
+        rcases hs with rfl | rfl | rfl
+        · right
+          refine ⟨fun a => a = false, ⟨false, rfl, ⟨s10, h00_10⟩⟩, ?_, ?_, ?_⟩
+          · intro w s' b _ _ _ hbNotA a hAmpA; subst hAmpA
+            cases b with | false => exact absurd rfl hbNotA | true => exact hInd
+          · intro a hAmpA s₁ s₂ ⟨_, hst⟩; subst hAmpA; subst hst; simp [Inv, updateF]
+          · intro a s' hAmpA ⟨_, hst⟩; subst hAmpA; subst hst
+            have hEq : updateF false true s00 = s10 := by funext f; cases f <;> rfl
+            rw [hEq]; exact ⟨Or.inr (Or.inl rfl), by decide⟩
+        · left
+          intro a s' ⟨ha, hst⟩
+          cases a with
+          | false => cases ha
+          | true =>
+            subst hst
+            have hEq : updateF true true s10 = s11 := by funext f; cases f <;> rfl
+            rw [hEq]; exact Or.inr (Or.inr rfl)
+        · left; intro a s' ⟨ha, _⟩; cases a <;> cases ha }
+  refine ⟨?_, G, ?_⟩
+  · refine ⟨fun f => f,
+      .succ (s := s00) (.zero ⟨rfl, rfl⟩) ⟨true, rfl, by funext f; cases f <;> rfl⟩, by decide⟩
+  · intro s hs hle
+    rcases hs with rfl | rfl | rfl
+    · rfl
+    · rfl
+    · simp [G, s11] at hle
+
 end TypedTLA

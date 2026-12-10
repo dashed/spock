@@ -314,4 +314,102 @@ theorem coi_stutter_liveness_counterexample :
     intro heq
     cases heq
 
+/-! ### Non-Vacuity & Adversarial Sharpness Witnesses -/
+
+/-- **Non-Vacuity Witness (`coi_nonvacuous_witness`):**
+Inhabits `CoiValid` on a concrete system `M` over `Nat × Bool` with strict state collapse
+(two distinct reachable concrete states `(0, false)` and `(0, true)` project to the same live
+state `0`), proving that `coi_safety_sound_and_complete`, `coi_shortest_violation_depth`,
+and `coi_deadlock_sound_and_complete` are all non-vacuous. -/
+theorem coi_nonvacuous_witness :
+    let M : TransitionSystem (Nat × Bool) :=
+      { init := fun s => s = (0, false)
+        next := fun s s' => s.1 < 2 ∧ (s' = (s.1 + 1, !s.2) ∨ s' = (s.1, !s.2)) }
+    let M_L : TransitionSystem Nat :=
+      { init := fun l => l = 0
+        next := fun l l' => l < 2 ∧ (l' = l + 1 ∨ l' = l) }
+    let Inv_L : Nat → Prop := fun l => l < 2
+    let Inv : (Nat × Bool) → Prop := fun s => Inv_L s.1
+    let Term_L : Nat → Prop := fun _ => False
+    let Term : (Nat × Bool) → Prop := fun s => Term_L s.1
+    CoiValid M Inv Term M_L Inv_L Term_L ∧
+    -- Strict quotient collapse: two distinct reachable concrete states share live projection `0`:
+    (Reachable M.init M.next (0, false) ∧ Reachable M.init M.next (0, true)) ∧
+    -- Non-trivial violation at exact shortest depth 2 in both `M` and `M_L`:
+    (∃ l, ReachAt M_L 2 l ∧ ¬ Inv_L l) ∧
+    (∀ l, ReachAt M_L 1 l → Inv_L l) ∧
+    (∃ s, ReachAt M 2 s ∧ ¬ Inv s) ∧
+    (∀ s, ReachAt M 1 s → Inv s) ∧
+    -- Non-trivial reachable deadlock in `M`:
+    (∃ s, Reachable M.init M.next s ∧ IsDeadlock M Term s) := by
+  intro M M_L Inv_L Inv Term_L Term
+  have hValid : CoiValid M Inv Term M_L Inv_L Term_L := by
+    refine ⟨?_, ?_, ?_, ?_, fun _ => Iff.rfl, fun _ => Iff.rfl⟩
+    · intro ⟨l, d⟩ h; exact congrArg Prod.fst h
+    · intro l hl; subst hl; exact ⟨false, rfl⟩
+    · intro ⟨l, d⟩ ⟨l', d'⟩ ⟨hlt, hstep⟩
+      refine ⟨hlt, ?_⟩
+      rcases hstep with h1 | h2
+      · left; simpa using congrArg Prod.fst h1
+      · right; simpa using congrArg Prod.fst h2
+    · intro l d l' ⟨hlt, hstep⟩
+      refine ⟨!d, hlt, ?_⟩
+      rcases hstep with rfl | rfl
+      · exact Or.inl rfl
+      · exact Or.inr rfl
+  have hReach0F : Reachable M.init M.next (0, false) := .init rfl
+  have hReach0T : Reachable M.init M.next (0, true) :=
+    .step hReach0F (Or.inl ⟨by decide, Or.inr rfl⟩)
+  have hML2 : ReachAt M_L 2 2 :=
+    .succ (.succ (.zero rfl) ⟨by decide, Or.inl rfl⟩) ⟨by decide, Or.inl rfl⟩
+  have hML1_ok : ∀ l, ReachAt M_L 1 l → Inv_L l := by
+    intro l h1
+    cases h1 with
+    | succ h0 hst =>
+      cases h0 with
+      | zero hinit =>
+        subst hinit
+        rcases hst with ⟨_, rfl | rfl⟩ <;> decide
+  have hM2 : ∃ s, ReachAt M 2 s ∧ ¬ Inv s :=
+    (coi_shortest_violation_depth hValid 2).mpr ⟨2, hML2, by decide⟩
+  have hM1_ok : ∀ s, ReachAt M 1 s → Inv s := by
+    intro s hs
+    have hl : ReachAt M_L 1 s.1 := (coi_k_step_reach_iff hValid 1 s.1).mp ⟨s.2, hs⟩
+    exact hML1_ok s.1 hl
+  have hDeadL : ∃ l, Reachable M_L.init M_L.next l ∧ IsDeadlock M_L Term_L l := by
+    refine ⟨2, ?_, ?_, id⟩
+    · exact .step (.step (.init rfl) (Or.inl ⟨by decide, Or.inl rfl⟩))
+        (Or.inl ⟨by decide, Or.inl rfl⟩)
+    · intro l' ⟨hlt, _⟩
+      exact absurd hlt (by decide)
+  have hDeadM : ∃ s, Reachable M.init M.next s ∧ IsDeadlock M Term s :=
+    (coi_deadlock_sound_and_complete hValid).mpr hDeadL
+  exact ⟨hValid, ⟨hReach0F, hReach0T⟩, ⟨2, hML2, by decide⟩, hML1_ok, hM2, hM1_ok, hDeadM⟩
+
+/-- **Adversarial Sharpness Witness (`coi_dead_guard_violation_counterexample`):**
+If a dead field `d` guards a transition (violating `CoiValid.step_lift`), projecting `d` out
+can create a FALSE POSITIVE violation, proving that `CoiValid.step_lift` is essential. -/
+theorem coi_dead_guard_violation_counterexample :
+    let M : TransitionSystem (Bool × Bool) :=
+      { init := fun s => s = (false, false)
+        next := fun s s' => s.2 = true ∧ s' = (true, true) }
+    let M_L : TransitionSystem Bool :=
+      { init := fun l => l = false
+        next := fun _ l' => l' = true }
+    let Inv : Bool → Prop := fun l => l = false
+    (∀ s, Reachable M.init M.next s → Inv s.1) ∧
+    (∃ l, Reachable M_L.init M_L.next l ∧ ¬ Inv l) := by
+  intro M M_L Inv
+  have heq : ∀ x, Reachable M.init M.next x → x = (false, false) := by
+    intro x hx
+    induction hx with
+    | init hi => exact hi
+    | step _ hs2 ih2 =>
+      rcases hs2 with ⟨hd, _⟩ | rfl
+      · rw [ih2] at hd; cases hd
+      · exact ih2
+  constructor
+  · intro s hr; rw [heq s hr]
+  · exact ⟨true, .step (.init rfl) (Or.inl rfl), by decide⟩
+
 end TypedTLA
