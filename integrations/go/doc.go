@@ -1,5 +1,18 @@
-// Package warehouse checks one observed run of a Go stock ledger by shelling
-// out to the spock trace CLI. It is not a checker, a trace parser, or a proof.
-// A match is one finite run: it does not show that every run conforms, and it
-// does not prove liveness.
-package warehouse
+// Package spocktrace records execution traces from Go programs and validates
+// them against Spock specifications using `spock trace --json`.
+//
+// Typical usage inside a Go test:
+//
+//	func TestWarehouseConforms(t *testing.T) {
+//		tr := spocktrace.NewTrace()
+//		_ = tr.Init(map[string]any{"free": 2, "held": 0})
+//		_ = tr.Step("reserve", map[string]any{"free": 1, "held": 1})
+//		_ = tr.Step("cancel", map[string]any{"free": 2, "held": 0})
+//
+//		spocktrace.AssertConforms(t, tr, "specs/stock_ledger.spock", spocktrace.Options{
+//			Model:             "conserved",
+//			RequireAllActions: true,
+//			RequireAllFields:  true,
+//		})
+//	}
+package spocktrace

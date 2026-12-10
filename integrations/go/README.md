@@ -1,22 +1,37 @@
-# Go trace integration
+# spocktrace (Go)
 
-A warehouse ledger and `go test` checks. Each test reads the ledger after the step and asks `spock trace` whether that observation matches `spec/stock_ledger.spock`. The module does not check the model itself, and it does not publish a package.
+Go module bridging `go test` and [`spock trace`](https://github.com/leostera/spock).
 
-A match is one finite run. It is not proof that every run conforms, and it is not a liveness proof.
+## Install
 
-`spock trace` does not accept `--no-cache` and does not use the suite cache. The tests run:
-
-```text
-spock trace SPEC - --model NAME --json
+```sh
+go get github.com/leostera/spock/integrations/go@v0.15.0
 ```
 
-## Run
+Requires the `spock` CLI on `PATH` or configured via `SPOCK_BIN` / `Options.SpockBin`.
 
-From this directory, pointing `SPOCK_BIN` at a `spock` binary from the same checkout:
+## Usage
 
-```text
-CGO_ENABLED=0 GOPROXY=off GOSUMDB=off GOFLAGS=-mod=readonly \
-  SPOCK_BIN=/absolute/path/to/spock go test -count=1 -timeout 60s ./...
+```go
+package mypkg_test
+
+import (
+	"testing"
+
+	spocktrace "github.com/leostera/spock/integrations/go"
+)
+
+func TestWarehouseConforms(t *testing.T) {
+	tr := spocktrace.NewTrace()
+	_ = tr.Init(map[string]any{"free": 2, "held": 0})
+	_ = tr.Step("reserve", map[string]any{"free": 1, "held": 1})
+	_ = tr.Step("cancel", map[string]any{"free": 2, "held": 0})
+
+	spocktrace.AssertConforms(t, tr, "specs/stock_ledger.spock", spocktrace.Options{
+		Model:             "conserved",
+		RequireAllActions: true,
+		RequireAllFields:  true,
+		MaxStutters:       spocktrace.IntPtr(0),
+	})
+}
 ```
-
-There is no cgo.
