@@ -194,7 +194,24 @@ pub fn prove_with_progress(
     options: &ProveOptions,
     observer: &dyn ProveObserver,
 ) -> ProveReport {
-    crate::stack::on_big_stack(|| prove_here(program, options, &ProveProgress::new(observer)))
+    crate::stack::on_big_stack(|| {
+        let flat = spock_ir::sroa::flatten_opaque_fields(program);
+        let active = flat.as_ref().map_or(program, |f| &f.program);
+        let mut report = prove_here(active, options, &ProveProgress::new(observer));
+        if let Some(f) = &flat
+            && let ProveOutcome::Failed { failures } = &mut report.outcome
+        {
+            for failure in failures {
+                if let Some(pre) = &mut failure.cti.pre {
+                    pre.fields = f.unflatten.unflatten_fields(&pre.fields);
+                }
+                if let Some(post) = &mut failure.cti.post {
+                    post.fields = f.unflatten.unflatten_fields(&post.fields);
+                }
+            }
+        }
+        report
+    })
 }
 
 /// [`prove_with_progress`], on this thread's stack.

@@ -237,9 +237,41 @@ fn wrapper_impl_composes_over_inner_concrete_impl() {
     assert_eq!(mem.outcome, Outcome::Ok);
 
     let flaky = check_both(&load(src, "app[Db=Flaky]"));
-    assert!(
-        matches!(flaky.outcome, Outcome::InvariantViolated { ref name, .. } if name == "App::no_zombies"),
-        "expected App::no_zombies violation on Flaky wrapper, got {:?}",
-        flaky.outcome
-    );
+    match &flaky.outcome {
+        Outcome::InvariantViolated { name, trace } => {
+            assert_eq!(name, "App::no_zombies");
+            assert!(!trace.is_empty());
+            // Verify SROA unflattening restored the nested `Flaky { inner: Mem { rows }, calls }` struct!
+            for st in trace {
+                assert_eq!(st.fields.len(), 3, "App has 3 top-level fields");
+                assert!(
+                    matches!(st.fields[2], spock_ir::Value::Struct(_, ref inner) if inner.len() == 2),
+                    "db field must decode as nested Flaky struct, got {:?}",
+                    st.fields[2]
+                );
+            }
+        }
+        other => panic!("expected App::no_zombies violation on Flaky wrapper, got {other:?}"),
+    }
+}
+
+#[test]
+fn sroa_flattens_opaque_traits_and_preserves_exact_counts_and_traces() {
+    let prog = load(TOKEN_RING, "strict[Net=ShittyNet]");
+    let flat = spock_ir::sroa::flatten_opaque_fields(&prog).expect("ShittyNet flattens");
+    assert_eq!(flat.program.state_fields().len(), 4, "has, net$buf, net$dropped, retries");
+    assert_eq!(flat.program.opaque_fields, vec![(1, 0), (2, 0)]);
+
+    // Unflattened report on violation preserves exact 3-field State with nested ShittyNet struct.
+    let rep = check_both(&prog);
+    match &rep.outcome {
+        Outcome::InvariantViolated { name, trace } => {
+            assert_eq!(name, "State::no_retries");
+            for st in trace {
+                assert_eq!(st.fields.len(), 3);
+                assert!(matches!(st.fields[1], spock_ir::Value::Struct(_, ref fs) if fs.len() == 2));
+            }
+        }
+        other => panic!("expected no_retries violation, got {other:?}"),
+    }
 }

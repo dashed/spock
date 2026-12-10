@@ -405,6 +405,52 @@ fn checked(
     backend: Backend,
     cover: bool,
 ) -> (Report, Option<Coverage>) {
+    let flat = spock_ir::sroa::flatten_opaque_fields(program);
+    let active = flat.as_ref().map_or(program, |f| &f.program);
+    let (mut report, mut coverage) = checked_inner(active, options, backend, cover);
+    if let Some(f) = &flat {
+        unflatten_report(&mut report, &f.unflatten);
+        if let Some(cov) = &mut coverage {
+            for (_, trace) in &mut cov.witnesses {
+                for state in trace {
+                    state.fields = f.unflatten.unflatten_fields(&state.fields);
+                }
+            }
+        }
+    }
+    (report, coverage)
+}
+
+fn unflatten_report(report: &mut Report, plan: &spock_ir::sroa::UnflattenPlan) {
+    let remap_trace = |trace: &mut [State]| {
+        for state in trace {
+            state.fields = plan.unflatten_fields(&state.fields);
+        }
+    };
+    match &mut report.outcome {
+        Outcome::Ok | Outcome::AssumptionViolated { .. } => {}
+        Outcome::InvariantViolated { name, trace } => {
+            *name = plan.remap_type_violation(name);
+            remap_trace(trace);
+        }
+        Outcome::PropertyViolated { trace, .. }
+        | Outcome::TemporalViolated { trace, .. }
+        | Outcome::Deadlock { trace }
+        | Outcome::Error { trace, .. } => {
+            remap_trace(trace);
+        }
+    }
+    for witness in &mut report.witnesses {
+        remap_trace(&mut witness.trace);
+    }
+}
+
+fn checked_inner(
+    program: &Program,
+    options: &Options,
+    backend: Backend,
+    cover: bool,
+) -> (Report, Option<Coverage>) {
     let started = Instant::now();
     // Lowering the properties recurses over the spec too, so it runs on the big stack.
     let joined = threads::on_big_stack(|| {

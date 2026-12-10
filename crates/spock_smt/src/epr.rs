@@ -572,6 +572,14 @@ fn all_map_indices_proved_total(program: &Program, proved_total_indices: &[usize
     true
 }
 
+/// True for a pure `Int`-literal constant (e.g., range bounds from an unused sibling trait impl
+/// in the same file). It can never fail evaluation or violate a range type, and if the active
+/// model ever references it, `expr_in_epr` rejects the reference's `Type::Int`.
+fn is_pure_int_literal_const(program: &Program, c: &spock_ir::Const) -> bool {
+    matches!(program.tys[c.ty.index()], Type::Int)
+        && matches!(&c.value, Some(Expr { kind: ExprKind::Int(_), .. }))
+}
+
 /// Checks whether the program's types and functions stay inside the EPR fragment.
 fn program_in_epr(program: &Program, inductive: &[(&str, FnId, &Expr)]) -> bool {
     // Reject recursive functions.
@@ -587,6 +595,9 @@ fn program_in_epr(program: &Program, inductive: &[(&str, FnId, &Expr)]) -> bool 
         return false;
     }
     for c in &program.consts {
+        if is_pure_int_literal_const(program, c) {
+            continue;
+        }
         if !ty_in_epr(program, c.ty, false, &mut FxHashSet::default()) {
             return false;
         }
@@ -970,6 +981,9 @@ fn add_ty_bounds(program: &Program, ty: Ty, bounds: &mut FxHashMap<TypeId, usize
 
 fn count_consts_bounds(program: &Program, bounds: &mut FxHashMap<TypeId, usize>) -> bool {
     for c in &program.consts {
+        if is_pure_int_literal_const(program, c) {
+            continue;
+        }
         match &c.value {
             None => {
                 if !add_ty_bounds(program, c.ty, bounds) {
@@ -1457,6 +1471,9 @@ impl<'a> EprCtx<'a> {
 
         // Initialize constants in declaration order.
         for (i, c) in p.consts.iter().enumerate() {
+            if is_pure_int_literal_const(p, c) {
+                continue;
+            }
             let cid = ConstId(i as u32);
             let val = match &c.value {
                 Some(expr) => ctx.eval(expr, &FxHashMap::default())?,
