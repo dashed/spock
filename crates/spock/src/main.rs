@@ -103,7 +103,7 @@ struct CheckArgs {
     #[arg(long, value_name = "N")]
     max_distinct: Option<u64>,
     /// Print the selected models' IR instead of checking them.
-    #[arg(long, conflicts_with_all = ["json", "quiet"])]
+    #[arg(long, conflicts_with_all = ["json", "json_out", "quiet"])]
     ir: bool,
     /// Run GPU-accelerated bit-packed exact-state model checking when eligible (RFD0010),
     /// falling back to the CPU engine otherwise.

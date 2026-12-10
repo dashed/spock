@@ -36,6 +36,9 @@ pub(crate) struct SuiteArgs {
     /// Print one machine-readable report per model, as JSON lines.
     #[arg(long, conflicts_with = "quiet")]
     pub(crate) json: bool,
+    /// Write the `--json` report (JSON lines) to FILE without changing stdout or stderr.
+    #[arg(long, value_name = "FILE")]
+    pub(crate) json_out: Option<PathBuf>,
     /// Print completion dots/E, then unexpected details and the summary. Does not change grading.
     #[arg(long)]
     pub(crate) quiet: bool,
@@ -83,8 +86,10 @@ pub(crate) fn execute(args: SuiteArgs, engine: Engine, command: CommandKind) -> 
         (_, true) => Output::Quiet,
         _ => Output::Full,
     };
-    let reporter =
-        Reporter::new(Presentation { output, grading, proof: command == CommandKind::Prove });
+    let reporter = Reporter::new(
+        Presentation { output, grading, proof: command == CommandKind::Prove },
+        args.json_out,
+    );
     let budget = match WorkerBudget::from_flag(args.workers) {
         Ok(budget) => budget,
         Err(error) => {

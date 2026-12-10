@@ -47,6 +47,9 @@ pub struct TraceArgs {
     /// Print the report as JSON (RFD0003).
     #[arg(long)]
     json: bool,
+    /// Write the `--json` report to FILE without changing stdout or stderr.
+    #[arg(long, value_name = "FILE")]
+    json_out: Option<PathBuf>,
 }
 
 pub fn run(args: TraceArgs) -> ExitCode {
@@ -55,8 +58,16 @@ pub fn run(args: TraceArgs) -> ExitCode {
     let from_stdin = args.trace == "-";
     let path = if from_stdin { "<stdin>" } else { args.trace.as_str() };
     let cannot = |message: &str, location: Option<json::Location>, text: &str| {
-        if args.json {
-            println!("{}", json::trace_error(spec, model, path, message, location));
+        if args.json || args.json_out.is_some() {
+            let report = json::trace_error(spec, model, path, message, location);
+            if args.json {
+                println!("{report}");
+            }
+            if let Some(out_path) = &args.json_out
+                && let Err(err) = std::fs::write(out_path, format!("{report}\n"))
+            {
+                eprintln!("error: couldn't write {}: {err}", out_path.display());
+            }
         }
         eprint!("{text}");
         ExitCode::from(SPEC_ERROR)
@@ -100,7 +111,7 @@ pub fn run(args: TraceArgs) -> ExitCode {
     let sources =
         Sources { spec, source: &source, program: &program, files: &spock_report::Disk, color };
     let file = TraceFile { path, text: &text, trace: &trace };
-    if args.json {
+    let json_report = (args.json || args.json_out.is_some()).then(|| {
         let location = match &report.outcome {
             Outcome::Error { span: Some(span), .. } => crate::span_location(&sources, *span),
             Outcome::Error { span: None, at: Some(at), .. } => {
@@ -109,19 +120,21 @@ pub fn run(args: TraceArgs) -> ExitCode {
             _ => None,
         };
         let lines: Vec<u32> = trace.events.iter().map(|e| e.line).collect();
-        println!(
-            "{}",
-            json::trace_report(
-                spec,
-                path,
-                &program,
-                &lines,
-                &report,
-                location,
-                coverage.as_ref(),
-                &coverage_errors,
-            )
-        );
+        json::trace_report(
+            spec,
+            path,
+            &program,
+            &lines,
+            &report,
+            location,
+            coverage.as_ref(),
+            &coverage_errors,
+        )
+    });
+    if let Some(ref json_report) = json_report
+        && args.json
+    {
+        println!("{json_report}");
     } else {
         print!("{}", spock_report::trace(&sources, &file, &report));
         if !coverage_errors.is_empty() {
@@ -130,6 +143,12 @@ pub fn run(args: TraceArgs) -> ExitCode {
                 println!("  {err}");
             }
         }
+    }
+    if let (Some(out_path), Some(json_report)) = (&args.json_out, &json_report)
+        && let Err(err) = std::fs::write(out_path, format!("{json_report}\n"))
+    {
+        eprintln!("error: couldn't write {}: {err}", out_path.display());
+        return ExitCode::from(SPEC_ERROR);
     }
     ExitCode::from(match report.outcome {
         Outcome::Matches { .. } if !coverage_errors.is_empty() => COVERAGE,

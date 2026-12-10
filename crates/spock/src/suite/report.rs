@@ -4,7 +4,10 @@
 //! JSON lines in discovery order.
 
 use std::{
+    fmt::Write as _,
+    fs,
     io::{self, Write},
+    path::PathBuf,
     sync::Mutex,
 };
 
@@ -34,6 +37,7 @@ pub(crate) struct Presentation {
 /// `finish`, not swallowed or converted into model evidence.
 pub(crate) struct Reporter {
     presentation: Presentation,
+    json_out: Option<PathBuf>,
     state: Mutex<ReportState>,
     progress: crate::proof_progress::Progress,
 }
@@ -45,9 +49,10 @@ struct ReportState {
 }
 
 impl Reporter {
-    pub(crate) fn new(presentation: Presentation) -> Self {
+    pub(crate) fn new(presentation: Presentation, json_out: Option<PathBuf>) -> Self {
         Reporter {
             presentation,
+            json_out,
             state: Mutex::new(ReportState::default()),
             progress: crate::proof_progress::Progress::new(presentation.output == Output::Full),
         }
@@ -91,6 +96,14 @@ impl Reporter {
                     write_summary(&mut out, runs, self.presentation.grading, elapsed)?;
                 }
             }
+        }
+        if let Some(path) = &self.json_out {
+            let mut buf = String::new();
+            for (case, run) in cases.iter().zip(runs) {
+                let _ = writeln!(buf, "{}", actual_json(case, run, self.presentation));
+            }
+            fs::write(path, buf)
+                .map_err(|err| io::Error::new(err.kind(), format!("{}: {err}", path.display())))?;
         }
         out.flush()
     }
