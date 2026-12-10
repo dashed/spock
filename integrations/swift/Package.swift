@@ -1,15 +1,30 @@
 // swift-tools-version: 6.0
 import PackageDescription
 
-// Local XCTest package. Not a published product and not registered in a package index.
 let package = Package(
-    name: "StockLedger",
+    name: "SpockTrace",
     platforms: [.macOS(.v13)],
+    products: [
+        .library(
+            name: "SpockTrace",
+            targets: ["SpockTrace"]
+        ),
+        .library(
+            name: "SpockTraceXCTest",
+            targets: ["SpockTraceXCTest"]
+        ),
+    ],
     targets: [
-        .target(name: "StockLedger"),
+        .target(
+            name: "SpockTrace"
+        ),
+        .target(
+            name: "SpockTraceXCTest",
+            dependencies: ["SpockTrace"]
+        ),
         .testTarget(
-            name: "StockLedgerTests",
-            dependencies: ["StockLedger"]
+            name: "SpockTraceTests",
+            dependencies: ["SpockTrace", "SpockTraceXCTest"]
         ),
     ]
 )

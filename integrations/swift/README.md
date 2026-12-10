@@ -1,41 +1,37 @@
-# Check a Swift run with Spock
+# SpockTrace (SwiftPM)
 
-A local Swift 6/XCTest example for macOS 13+. No dependencies, published package,
-second checker, or runner plugin. `Specs/stock_ledger.spock` is copied unchanged
-from `examples/stock_ledger.spock`.
+Swift Package Manager library bridging XCTest and [`spock trace`](https://github.com/leostera/spock).
 
-`Warehouse` really mutates its stock. Each test attempt creates its own warehouse
-and value recorder. The recorder copies reads of the opening and post-call state;
-it does not predict them from the model. The local subprocess helper sends NDJSON
-on stdin to `spock trace SPEC - --model conserved --json`, then checks both the
-exit status and version-1 JSON outcome. Missing binaries, malformed reports, and
-checker errors cannot satisfy the divergence assertion. Per-request temporary
-files are removed, and a timed-out child is terminated and reaped.
+## Products
 
-From the repository root, with an existing CLI (tested with 0.13.0):
+- **`SpockTrace`** — zero-dependency trace recorder, subprocess client, and `CoverageTracker` (`Sendable`).
+- **`SpockTraceXCTest`** — `XCTAssertConformsToSpec(_:spec:options:)` assertion helper with source `#filePath`/`#line` diagnostics.
 
-```sh
-export SPOCK_BIN=/absolute/path/to/spock
-/usr/bin/swift test --package-path integrations/swift --enable-xctest --disable-swift-testing
+## Usage
 
-# Intentionally RED: the ordinary positive assertion sees dropped cancel credit.
-INJECT_DROPPED_CREDIT=1 /usr/bin/swift test --package-path integrations/swift \
-  --enable-xctest --disable-swift-testing \
-  --filter StockLedgerTraceTests/testHealthyReserveCancelMatches
+```swift
+import SpockTrace
+import SpockTraceXCTest
+import XCTest
 
-# Repair: remove the injection and rerun the first command (GREEN again).
+struct State: Encodable { let free: Int; let held: Int }
+
+final class WarehouseTests: XCTestCase {
+    func testConforms() throws {
+        let trace = try Trace(initialState: State(free: 2, held: 0))
+        try trace.step("reserve", state: State(free: 1, held: 1), args: [])
+        try trace.step("cancel", state: State(free: 2, held: 0), args: [])
+
+        XCTAssertConformsToSpec(
+            trace,
+            spec: "specs/stock_ledger.spock",
+            options: Options(
+                model: "conserved",
+                requireAllActions: true,
+                requireAllFields: true,
+                maxStutters: 0
+            )
+        )
+    }
+}
 ```
-
-The normal suite asserts healthy/repair matches, dropped-credit divergence
-(`14/diverges`, line 3), interleaved attempt isolation, and infrastructure errors.
-It also checks that the copied `lost_unit` model's `expect` does **not** turn a
-trace's conservation violation (`12/invariant`) into success.
-
-CLI finding: this frozen 0.13.0 binary rejects `trace --no-cache` with exit 2 and
-no report. Putting `--no-cache` before `trace` selects the bare suite command
-instead. Trace does not use the suite cache; omit the unsupported flag. Each
-request still points `SPOCK_CACHE_DIR` into its own temporary directory.
-
-A finite match is evidence about that observed run, not an all-runs or liveness
-proof. The helper deliberately supports only this small local fixture; it is not
-RFD0013's proposed runner-neutral core.
