@@ -39,10 +39,13 @@ jobs:
           toolchain: "1.100.1"
           components: clippy,rustfmt
       - name: Install the Z3 release the prove and check tests expect
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           set -euo pipefail
           archive="$RUNNER_TEMP/z3.zip"
-          curl -q --fail --silent --show-error --location --output "$archive" \
+          curl -q --fail --silent --show-error --location --retry 5 --retry-all-errors \
+            -H "Authorization: Bearer $GH_TOKEN" --output "$archive" \
             https://github.com/Z3Prover/z3/releases/download/z3-5.4.1/z3-5.4.1-x64-glibc-2.39.zip
           echo "b548bac48ef2452b4e09ea2945cf4b011d5f43fcf39e4799df268ee7e0769d85  $archive" | sha256sum --check --strict
           unzip -q "$archive" -d "$RUNNER_TEMP/z3"
@@ -107,12 +110,14 @@ jobs:
           targets: wasm32-unknown-unknown
       - run: bun .github/scripts/release-ci.ts bootstrap-gc
       - name: Install wasm-bindgen-cli matching Cargo.lock
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           set -euo pipefail
           ver=$(grep -A1 '^name = "wasm-bindgen"$' Cargo.lock | sed -n 's/^version = "\(.*\)"$/\1/p')
           url="https://github.com/wasm-bindgen/wasm-bindgen/releases/download/${ver}/wasm-bindgen-${ver}-x86_64-unknown-linux-musl.tar.gz"
           mkdir -p "$RUNNER_TEMP/wb"
-          if curl -fsSL "$url" | tar -xz -C "$RUNNER_TEMP/wb" --strip-components=1; then
+          if curl -fsSL --retry 5 --retry-all-errors -H "Authorization: Bearer $GH_TOKEN" "$url" | tar -xz -C "$RUNNER_TEMP/wb" --strip-components=1; then
             echo "$RUNNER_TEMP/wb" >> "$GITHUB_PATH"
           else
             cargo install wasm-bindgen-cli --version "$ver" --locked
@@ -173,6 +178,9 @@ jobs:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: "1.4.4"
       - uses: actions/setup-node@v4
         with:
           node-version: "22"
@@ -187,7 +195,7 @@ jobs:
         run: |
           set -euo pipefail
           chmod +x "$SPOCK_BIN"
-          npm install --no-package-lock --ignore-scripts
+          bun install --ignore-scripts
           npm run typecheck
           npm test
 
@@ -334,10 +342,12 @@ jobs:
         env:
           SPOCK_BIN: ${{ runner.temp }}/spock-bin/spock
           LEDGER_DROP_CREDIT: "0"
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           set -euo pipefail
           mkdir -p "$RUNNER_TEMP/gleam"
-          curl -fsSL https://github.com/gleam-lang/gleam/releases/download/v1.19.2/gleam-v1.19.2-x86_64-unknown-linux-musl.tar.gz \
+          curl -fsSL --retry 5 --retry-all-errors -H "Authorization: Bearer $GH_TOKEN" \
+            https://github.com/gleam-lang/gleam/releases/download/v1.19.2/gleam-v1.19.2-x86_64-unknown-linux-musl.tar.gz \
             | tar -xz -C "$RUNNER_TEMP/gleam"
           export PATH="$RUNNER_TEMP/gleam:$PATH"
           gleam --version
@@ -363,14 +373,18 @@ jobs:
         working-directory: integrations/kotlin
         env:
           SPOCK_BIN: ${{ runner.temp }}/spock-bin/spock
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           set -euo pipefail
           chmod +x "$SPOCK_BIN"
           cache="$RUNNER_TEMP/kotlin-cache"
           mkdir -p "$cache/jars"
-          curl -fsSL https://github.com/JetBrains/kotlin/releases/download/v2.5.0/kotlin-compiler-2.5.0.zip -o "$cache/kotlin.zip"
-          curl -fsSL https://repo.maven.apache.org/maven2/org/junit/platform/junit-platform-console-standalone/1.10.1/junit-platform-console-standalone-1.10.1.jar -o "$cache/jars/junit-console.jar"
-          curl -fsSL https://repo.maven.apache.org/maven2/com/google/code/gson/gson/2.13.2/gson-2.13.2.jar -o "$cache/jars/gson.jar"
+          curl -fsSL --retry 5 --retry-all-errors -H "Authorization: Bearer $GH_TOKEN" \
+            https://github.com/JetBrains/kotlin/releases/download/v2.5.0/kotlin-compiler-2.5.0.zip -o "$cache/kotlin.zip"
+          curl -fsSL --retry 5 --retry-all-errors \
+            https://repo.maven.apache.org/maven2/org/junit/platform/junit-platform-console-standalone/1.10.1/junit-platform-console-standalone-1.10.1.jar -o "$cache/jars/junit-console.jar"
+          curl -fsSL --retry 5 --retry-all-errors \
+            https://repo.maven.apache.org/maven2/com/google/code/gson/gson/2.13.2/gson-2.13.2.jar -o "$cache/jars/gson.jar"
           printf '%s  %s\n' \
             "eed3e0c994d7588d27f74e80c5623a97118006d78ed2c5bb756af97903815a27" "$cache/kotlin.zip" \
             "b42eaa53d13576d17db5fb8b280722a6ae9e36daf95f4262bc6e96d4cb20725f" "$cache/jars/junit-console.jar" \
