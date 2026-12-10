@@ -173,3 +173,12 @@ model prove_setnet {
     inductive = [State::ind];
     deadlock = false;
 }
+
+model prove_audited {
+    type Net = AuditedNet;
+    init = State::init;
+    next = State::next;
+    invariants = [State::consistent];
+    inductive = [State::ind];
+    deadlock = false;
+}

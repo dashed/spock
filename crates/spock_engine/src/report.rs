@@ -23,12 +23,18 @@ pub struct Options {
     pub progress: bool,
     /// Stop with an error once this many distinct states are found.
     pub max_distinct: Option<u64>,
+    /// Cone-of-influence dead-field projection for safety + deadlock models.
+    /// Reduces distinct states while preserving exact safety/deadlock verdicts and replaying
+    /// genuine concrete counterexamples on violation.
+    pub coi: bool,
+    /// Safety + deadlock BFS Ample-Set Partial-Order Reduction (C0/C1/C2/C3-BFS proviso).
+    pub por: bool,
 }
 
 impl Default for Options {
     fn default() -> Self {
         let workers = std::thread::available_parallelism().map(|n| n.get()).unwrap_or(1);
-        Self { workers, progress: false, max_distinct: None }
+        Self { workers, progress: false, max_distinct: None, coi: false, por: false }
     }
 }
 

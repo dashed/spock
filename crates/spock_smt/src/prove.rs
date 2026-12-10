@@ -223,9 +223,12 @@ fn prove_here(program: &Program, options: &ProveOptions, progress: &ProveProgres
     if !options.dump_smt {
         progress.phase(ProvePhase::Epr);
     }
+    let coi_for_epr =
+        if !options.dump_smt { spock_ir::coi::project_dead_fields(program) } else { None };
+    let epr_program = coi_for_epr.as_ref().map_or(program, |c| &c.program);
     if !options.dump_smt
         && let crate::epr::EprStatus::Proved { obligations, proved_total_maps } =
-            crate::epr::try_prove(program, options.check_vacuity)
+            crate::epr::try_prove(epr_program, options.check_vacuity)
     {
         progress.epr_proved(obligations);
         return ProveReport {

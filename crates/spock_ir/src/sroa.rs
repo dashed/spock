@@ -2267,6 +2267,39 @@ impl<'a> Reducer<'a> {
                 if new_updates.is_empty() {
                     return base_expr;
                 }
+                let mut base_expr = base_expr;
+                if let ExprKind::Struct(tid, ref mut sfields) = base_expr.kind
+                    && new_updates.iter().all(|(p, _)| matches!(p.first(), Some(PathStep::Field(_))))
+                {
+                    for (path, val) in new_updates {
+                        let [PathStep::Field(fidx), rest @ ..] = path.as_slice() else {
+                            unreachable!();
+                        };
+                        let idx = *fidx as usize;
+                        if rest.is_empty() {
+                            sfields[idx] = val;
+                        } else {
+                            let old = std::mem::replace(
+                                &mut sfields[idx],
+                                Expr { kind: ExprKind::Bool(false), ty: val.ty, span },
+                            );
+                            let fty = old.ty;
+                            sfields[idx] = Expr {
+                                kind: ExprKind::Update {
+                                    base: Box::new(old),
+                                    updates: vec![(rest.to_vec(), val)],
+                                },
+                                ty: fty,
+                                span,
+                            };
+                        }
+                    }
+                    return Expr {
+                        kind: ExprKind::Struct(tid, std::mem::take(sfields)),
+                        ty,
+                        span,
+                    };
+                }
                 Expr {
                     kind: ExprKind::Update { base: Box::new(base_expr), updates: new_updates },
                     ty,

@@ -407,7 +407,12 @@ fn checked(
 ) -> (Report, Option<Coverage>) {
     let flat = spock_ir::sroa::flatten_opaque_fields(program);
     let active = flat.as_ref().map_or(program, |f| &f.program);
-    let (mut report, mut coverage) = checked_inner(active, options, backend, cover);
+    let coi = if options.coi && !cover { spock_ir::coi::project_dead_fields(active) } else { None };
+    let search_prog = coi.as_ref().map_or(active, |c| &c.program);
+    let (mut report, mut coverage) = checked_inner(search_prog, options, backend, cover);
+    if let Some(c) = &coi {
+        replay_coi_trace(active, &c.live_fields, &mut report, backend);
+    }
     if let Some(f) = &flat {
         unflatten_report(&mut report, &f.unflatten);
         if let Some(cov) = &mut coverage {
@@ -419,6 +424,97 @@ fn checked(
         }
     }
     (report, coverage)
+}
+
+/// Replays a counterexample trace found on a COI-projected program back onto `original` so that
+/// every state in the reported trace has genuine concrete values for all fields (including dead
+/// subfields eliminated during search).
+fn replay_coi_trace(
+    original: &Program,
+    live_fields: &[usize],
+    report: &mut Report,
+    backend: Backend,
+) {
+    let trace = match &mut report.outcome {
+        Outcome::Ok | Outcome::AssumptionViolated { .. } => return,
+        Outcome::InvariantViolated { trace, .. }
+        | Outcome::PropertyViolated { trace, .. }
+        | Outcome::TemporalViolated { trace, .. }
+        | Outcome::Deadlock { trace }
+        | Outcome::Error { trace, .. } => trace,
+    };
+    if trace.is_empty() {
+        return;
+    }
+    if let Some(replayed) = replay_projected_trace(original, live_fields, trace, backend) {
+        *trace = replayed;
+    }
+}
+
+fn replay_projected_trace(
+    original: &Program,
+    live_fields: &[usize],
+    projected: &[State],
+    backend: Backend,
+) -> Option<Vec<State>> {
+    threads::on_big_stack(|| {
+        let store = Store::new(FIRST_LOG2, 2);
+        let mut heap = Heap::new(store.writer(0));
+        let compiled = compile(original, &[], &[], &mut heap, backend).ok()?;
+        let mut vm = Vm::new(&compiled.code, compiled.vars);
+
+        let matches = |heap: &Heap, words: &[Word], target: &State| -> Option<State> {
+            let full =
+                crate::report::decode_state(original, &compiled.code.layout, heap.store, words);
+            if live_fields
+                .iter()
+                .zip(&target.fields)
+                .all(|(&orig_idx, val)| full.fields.get(orig_idx) == Some(val))
+            {
+                Some(full)
+            } else {
+                None
+            }
+        };
+
+        let mut cur_words: Option<Vec<Word>> = None;
+        let mut cur_state: Option<State> = None;
+        let _ = vm.run(&mut heap, &compiled.init, &[], &mut |heap, words, emit| {
+            if emit.overflow.is_some() {
+                return Ok(true);
+            }
+            if let Some(full) = matches(heap, words, &projected[0]) {
+                cur_words = Some(words.to_vec());
+                cur_state = Some(full);
+                return Ok(false);
+            }
+            Ok(true)
+        });
+        let mut cur = cur_words?;
+        let mut out = Vec::with_capacity(projected.len());
+        out.push(cur_state?);
+
+        for target in &projected[1..] {
+            let mut next_words: Option<Vec<Word>> = None;
+            let mut next_state: Option<State> = None;
+            let _ = vm.run(&mut heap, &compiled.next, &cur, &mut |heap, words, emit| {
+                if emit.overflow.is_some() {
+                    return Ok(true);
+                }
+                if let Some(full) = matches(heap, words, target) {
+                    next_words = Some(words.to_vec());
+                    next_state = Some(full);
+                    return Ok(false);
+                }
+                Ok(true)
+            });
+            cur = next_words?;
+            out.push(next_state?);
+        }
+        Some(out)
+    })
+    .ok()
+    .flatten()
 }
 
 fn unflatten_report(report: &mut Report, plan: &spock_ir::sroa::UnflattenPlan) {

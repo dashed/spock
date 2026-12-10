@@ -28,6 +28,7 @@ pub mod bitvec;
 mod branching;
 mod past;
 mod probability;
+pub mod coi;
 pub mod sroa;
 mod trace;
 mod validate;

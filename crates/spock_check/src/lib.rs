@@ -118,6 +118,8 @@ struct Key<'a> {
     build: BuildId,
     program: &'a Program,
     max_distinct: Option<u64>,
+    coi: bool,
+    por: bool,
 }
 
 /// Checks `program` as `spock_engine::check` does, answered from `cache` when it has the report
@@ -131,6 +133,8 @@ pub fn check(program: &Program, options: &Options, cache: Option<&Cache>) -> Che
         build: cache.build,
         program,
         max_distinct: options.max_distinct,
+        coi: options.coi,
+        por: options.por,
     });
     // A program that doesn't serialize can't be keyed: it is checked without the cache.
     let Some(key) = key else {

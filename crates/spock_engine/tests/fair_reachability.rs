@@ -136,7 +136,7 @@ impl Case {
         };
         for (backend, workers) in [(Backend::MachineCode, 3), (Backend::Vm, 1)] {
             let r =
-                check_on(&p, &Options { workers, progress: false, max_distinct: Some(4) }, backend);
+                check_on(&p, &Options { workers, progress: false, max_distinct: Some(4), ..Options::default() }, backend);
             assert!(r.unchecked.is_empty(), "{self:?} {r:?}");
             if !pass {
                 let Outcome::TemporalViolated { name, trace, ending: Ending::Branch } = r.outcome

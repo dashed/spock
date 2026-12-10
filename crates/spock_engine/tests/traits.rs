@@ -275,3 +275,70 @@ fn sroa_flattens_opaque_traits_and_preserves_exact_counts_and_traces() {
         other => panic!("expected no_retries violation, got {other:?}"),
     }
 }
+
+#[test]
+fn coi_projects_dead_trait_subfields_and_replays_concrete_counterexamples() {
+    use spock_engine::{Backend, Options, check_on};
+
+    // 1. `ring[Net=ShittyNet]`: BOTH `retries: 0..=2` and `net$dropped: 0..=1` are dead
+    //    (in `ring`, only `one_token` is checked, not `no_retries`). COI projects both away
+    //    and cuts distinct states dramatically while preserving `Outcome::Ok`.
+    let ring_shitty = load(TOKEN_RING, "ring[Net=ShittyNet]");
+    let flat_ring =
+        spock_ir::sroa::flatten_opaque_fields(&ring_shitty).expect("sroa flattens ShittyNet");
+    let coi_ring =
+        spock_ir::coi::project_dead_fields(&flat_ring.program).expect("coi projects dead fields");
+    assert!(
+        coi_ring.dead_fields.iter().any(|n| n == "retries")
+            && coi_ring.dead_fields.iter().any(|n| n.ends_with("dropped")),
+        "expected dead fields `retries` and `*dropped`, got {:?}",
+        coi_ring.dead_fields
+    );
+    coi_ring.program.validate().expect("COI program validates");
+
+    let base_opts = Options { workers: 1, ..Options::default() };
+    let coi_opts = Options { workers: 1, coi: true, ..Options::default() };
+    let base_ring = check_on(&ring_shitty, &base_opts, Backend::MachineCode);
+    let red_ring = check_on(&ring_shitty, &coi_opts, Backend::MachineCode);
+    assert!(matches!(base_ring.outcome, Outcome::Ok));
+    assert!(matches!(red_ring.outcome, Outcome::Ok));
+    assert!(
+        red_ring.distinct * 3 <= base_ring.distinct,
+        "COI should reduce distinct states by >=3x ({} vs {})",
+        red_ring.distinct,
+        base_ring.distinct
+    );
+
+    // 2. `strict[Net=ShittyNet]`: `net$dropped: 0..=1` is dead, `retries` is read by `no_retries`.
+    //    COI must eliminate `net$dropped`, catch `State::no_retries`, and replay a real nested trace.
+    let shitty = load(TOKEN_RING, "strict[Net=ShittyNet]");
+    let flat_shitty =
+        spock_ir::sroa::flatten_opaque_fields(&shitty).expect("sroa flattens ShittyNet");
+    let coi_shitty = spock_ir::coi::project_dead_fields(&flat_shitty.program)
+        .expect("coi projects net$dropped");
+    assert!(
+        coi_shitty.dead_fields.iter().any(|n| n.ends_with("dropped")),
+        "expected dead subfield `dropped`, got {:?}",
+        coi_shitty.dead_fields
+    );
+    let base_shitty = check_on(&shitty, &base_opts, Backend::MachineCode);
+    let red_shitty = check_on(&shitty, &coi_opts, Backend::MachineCode);
+    let (base_name, base_trace) = match &base_shitty.outcome {
+        Outcome::InvariantViolated { name, trace } => (name, trace),
+        other => panic!("expected baseline violation, got {other:?}"),
+    };
+    let (red_name, red_trace) = match &red_shitty.outcome {
+        Outcome::InvariantViolated { name, trace } => (name, trace),
+        other => panic!("expected COI violation, got {other:?}"),
+    };
+    assert_eq!(base_name, red_name);
+    assert_eq!(base_trace.len(), red_trace.len(), "COI violation must have shortest trace length");
+    for st in red_trace {
+        assert_eq!(st.fields.len(), 3, "replayed COI trace must restore full 3-field State");
+        assert!(
+            matches!(st.fields[1], spock_ir::Value::Struct(_, ref fs) if fs.len() == 2),
+            "replayed COI trace must restore nested ShittyNet struct: {:?}",
+            st.fields[1]
+        );
+    }
+}

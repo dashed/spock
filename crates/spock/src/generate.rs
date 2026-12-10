@@ -345,7 +345,7 @@ fn search_inventory(
     let mut failed = false;
     if args.search || args.test.is_some() {
         let options =
-            Options { workers: 1, progress: false, max_distinct: Some(args.max_distinct) };
+            Options { workers: 1, progress: false, max_distinct: Some(args.max_distinct), ..Options::default() };
         let (report, covered) = spock_engine::cover::cover(program, &options, families);
         model_check = model_report(&args.spec, program, &report);
         failed = covered.is_none();
