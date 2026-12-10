@@ -929,6 +929,7 @@ impl<'a> Lowerer<'a> {
                                 this.trait_ctor_actions.insert(id, span);
                             }
                             this.check_action_linearity(
+                                id,
                                 &mb.key,
                                 mb.item.self_param.map(|s| s.mode),
                                 &body,

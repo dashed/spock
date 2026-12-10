@@ -1167,9 +1167,11 @@ impl<'a> Lowerer<'a> {
         Ok(())
     }
 
-    /// Checks linear use-once and must-use discipline on `any Trait` values inside an action body.
+    /// Checks linear use-once and must-use discipline on `any Trait` values inside an action body,
+    /// and records every direct consuming opaque trait call for inter-procedural commit-rule checking.
     pub(super) fn check_action_linearity(
-        &self,
+        &mut self,
+        action_id: ActionId,
         action_name: &str,
         self_mode: Option<SelfMode>,
         body: &Body,
@@ -1186,7 +1188,228 @@ impl<'a> Lowerer<'a> {
             let is_borrowed = i == 0 && self_mode == Some(SelfMode::Borrow);
             self.register_local_linearity(id, body, is_borrowed, &mut state);
         }
-        self.check_step_lin(action_name, body, step, &mut state)
+        self.check_step_lin(action_id, action_name, body, step, &mut state)
+    }
+
+    /// Enforces the inter-procedural commit rule across all lowered actions: once a path executes
+    /// a `self`-consuming opaque trait action (directly or via a helper action), no subsequent
+    /// step on that path may fail (`require`, `require let`, `one_of(set)`, empty `any {}`, or
+    /// calling any helper/trait action that can itself fail).
+    pub(super) fn check_commit_rules(&self) -> R<()> {
+        if self.opaque_effect_binds.is_empty() {
+            return Ok(());
+        }
+        let n = self.program.actions.len();
+
+        // 1. Fixed-point: which actions perform a consuming opaque trait effect?
+        let mut performs_effect = vec![false; n];
+        for &(caller, _) in &self.opaque_effect_binds {
+            performs_effect[caller.index()] = true;
+        }
+        loop {
+            let mut changed = false;
+            for i in 0..n {
+                if performs_effect[i] {
+                    continue;
+                }
+                let mut found = false;
+                self.program.actions[i].body.visit(&mut |_| {}, &mut |callee| {
+                    if performs_effect[callee.index()] {
+                        found = true;
+                    }
+                });
+                if found {
+                    performs_effect[i] = true;
+                    changed = true;
+                }
+            }
+            if !changed {
+                break;
+            }
+        }
+
+        // 2. Fixed-point: which actions can yield zero successors (stop/block)?
+        let mut can_stop = vec![false; n];
+        for (i, action) in self.program.actions.iter().enumerate() {
+            if step_directly_can_stop(&action.body) {
+                can_stop[i] = true;
+            }
+        }
+        loop {
+            let mut changed = false;
+            for i in 0..n {
+                if can_stop[i] {
+                    continue;
+                }
+                let mut found = false;
+                self.program.actions[i].body.visit(&mut |_| {}, &mut |callee| {
+                    if can_stop[callee.index()] {
+                        found = true;
+                    }
+                });
+                if found {
+                    can_stop[i] = true;
+                    changed = true;
+                }
+            }
+            // If any active impl of a trait method can stop, treat every impl of that method as
+            // potentially stopping so callers cannot rely on one impl being total.
+            for (tr_key, def) in &self.traits {
+                for m in &def.item.items {
+                    if m.kind != FnKind::Action {
+                        continue;
+                    }
+                    let mut ids = Vec::new();
+                    let mut any_stops = false;
+                    for imp in &def.impls {
+                        if !self.units[imp.unit].active_impls.allows(&imp.item.ty.text) {
+                            continue;
+                        }
+                        let key = trait_impl_key(&imp.ty_key, tr_key, &m.name.text);
+                        if let Some(Callable::Action { id, .. }) = self.callables.get(&key) {
+                            ids.push(*id);
+                            if can_stop[id.index()] {
+                                any_stops = true;
+                            }
+                        }
+                    }
+                    if any_stops {
+                        for id in ids {
+                            if !can_stop[id.index()] {
+                                can_stop[id.index()] = true;
+                                changed = true;
+                            }
+                        }
+                    }
+                }
+            }
+            if !changed {
+                break;
+            }
+        }
+
+        // 3. Walk every action body and reject any potentially-failing step after commit.
+        for (i, action) in self.program.actions.iter().enumerate() {
+            let caller = ActionId(i as u32);
+            self.check_commit_step(
+                caller,
+                &action.body,
+                None,
+                &performs_effect,
+                &can_stop,
+            )?;
+        }
+        Ok(())
+    }
+
+    fn check_commit_step(
+        &self,
+        caller: ActionId,
+        step: &Step,
+        committed: Option<(&str, ir::Span)>,
+        performs_effect: &[bool],
+        can_stop: &[bool],
+    ) -> R<()> {
+        let fail_at = |span: ir::Span, msg: String| {
+            let file = &self.program.files[span.file as usize];
+            Err(Diagnostic::new(Span { lo: span.lo, hi: span.hi }, msg).in_file(file))
+        };
+        match step {
+            Step::Yield(_) => Ok(()),
+            Step::Stop => {
+                if let Some((op, span)) = committed {
+                    return fail_at(
+                        span,
+                        format!(
+                            "cannot guard with `require` after consuming trait action `{op}`; handle its result explicitly with `match` or `if`"
+                        ),
+                    );
+                }
+                Ok(())
+            }
+            Step::Let { then, .. } => {
+                self.check_commit_step(caller, then, committed, performs_effect, can_stop)
+            }
+            Step::OneOf { domain, then, .. } => {
+                if let ir::Domain::Set(set_expr) = domain
+                    && let Some((op, _)) = committed
+                {
+                    return fail_at(
+                        set_expr.span,
+                        format!(
+                            "cannot choose from a set (`one_of`) after consuming trait action `{op}`: an empty set would discard the effect"
+                        ),
+                    );
+                }
+                self.check_commit_step(caller, then, committed, performs_effect, can_stop)
+            }
+            Step::Random { domain, .. } => {
+                if let ir::Domain::Set(set_expr) = domain
+                    && let Some((op, _)) = committed
+                {
+                    return fail_at(
+                        set_expr.span,
+                        format!(
+                            "cannot choose from a set (`random`) after consuming trait action `{op}`: an empty set would discard the effect"
+                        ),
+                    );
+                }
+                Ok(())
+            }
+            Step::Any(branches) => {
+                if branches.is_empty()
+                    && let Some((op, span)) = committed
+                {
+                    return fail_at(
+                        span,
+                        format!(
+                            "cannot use an empty `any` after consuming trait action `{op}`: it would discard the effect"
+                        ),
+                    );
+                }
+                for branch in branches {
+                    self.check_commit_step(caller, branch, committed, performs_effect, can_stop)?;
+                }
+                Ok(())
+            }
+            Step::If { then, otherwise, .. } => {
+                self.check_commit_step(caller, then, committed, performs_effect, can_stop)?;
+                self.check_commit_step(caller, otherwise, committed, performs_effect, can_stop)
+            }
+            Step::Match { arms, .. } => {
+                for (_, arm) in arms {
+                    self.check_commit_step(caller, arm, committed, performs_effect, can_stop)?;
+                }
+                Ok(())
+            }
+            Step::Bind { action, args, then, .. } => {
+                let callee_name = self.program.actions[action.index()].name.as_str();
+                let call_span = args
+                    .first()
+                    .map(|a| a.span)
+                    .unwrap_or(self.program.actions[caller.index()].span);
+                if let Some((op, _)) = committed
+                    && can_stop[action.index()]
+                {
+                    return fail_at(
+                        call_span,
+                        format!(
+                            "cannot call `{callee_name}` after consuming trait action `{op}`: `{callee_name}` may fail (`require` or `one_of`) and discard the effect"
+                        ),
+                    );
+                }
+                let next_committed = if committed.is_some() {
+                    committed
+                } else if self.opaque_effect_binds.contains(&(caller, *action))
+                    || performs_effect[action.index()]
+                {
+                    Some((callee_name, call_span))
+                } else {
+                    None
+                };
+                self.check_commit_step(caller, then, next_committed, performs_effect, can_stop)
+            }
+        }
     }
 
     fn register_local_linearity(
@@ -1240,7 +1463,8 @@ impl<'a> Lowerer<'a> {
     }
 
     fn check_step_lin(
-        &self,
+        &mut self,
+        action_id: ActionId,
         action_name: &str,
         body: &Body,
         step: &Step,
@@ -1273,7 +1497,7 @@ impl<'a> Lowerer<'a> {
             Step::Let { local, value, then } => {
                 self.check_expr_lin(body, value, LinUse::Move, state)?;
                 self.register_local_linearity(*local, body, false, state);
-                self.check_step_lin(action_name, body, then, state)
+                self.check_step_lin(action_id, action_name, body, then, state)
             }
             Step::Bind { local, action, args, then } => {
                 let recv_mode = self
@@ -1293,16 +1517,19 @@ impl<'a> Lowerer<'a> {
                     };
                     self.check_expr_lin(body, arg, mode, state)?;
                 }
-                if commits && state.committed.is_none() {
-                    let op_name = self.program.actions[action.index()].name.clone();
-                    state.committed = Some((op_name, commit_span));
+                if commits {
+                    self.opaque_effect_binds.insert((action_id, *action));
+                    if state.committed.is_none() {
+                        let op_name = self.program.actions[action.index()].name.clone();
+                        state.committed = Some((op_name, commit_span));
+                    }
                 }
                 self.register_local_linearity(*local, body, false, state);
-                self.check_step_lin(action_name, body, then, state)
+                self.check_step_lin(action_id, action_name, body, then, state)
             }
             Step::OneOf { domain, then, .. } => {
                 self.check_domain_lin(body, domain, state)?;
-                self.check_step_lin(action_name, body, then, state)
+                self.check_step_lin(action_id, action_name, body, then, state)
             }
             Step::Random { domain, outcome, .. } => {
                 self.check_domain_lin(body, domain, state)?;
@@ -1320,21 +1547,21 @@ impl<'a> Lowerer<'a> {
             Step::If { cond, then, otherwise } => {
                 self.check_expr_lin(body, cond, LinUse::Borrow, state)?;
                 let mut then_state = state.clone();
-                self.check_step_lin(action_name, body, then, &mut then_state)?;
-                self.check_step_lin(action_name, body, otherwise, state)
+                self.check_step_lin(action_id, action_name, body, then, &mut then_state)?;
+                self.check_step_lin(action_id, action_name, body, otherwise, state)
             }
             Step::Match { scrutinee, arms } => {
                 self.check_expr_lin(body, scrutinee, LinUse::Borrow, state)?;
                 for (_, arm) in arms {
                     let mut arm_state = state.clone();
-                    self.check_step_lin(action_name, body, arm, &mut arm_state)?;
+                    self.check_step_lin(action_id, action_name, body, arm, &mut arm_state)?;
                 }
                 Ok(())
             }
             Step::Any(branches) => {
                 for branch in branches {
                     let mut br_state = state.clone();
-                    self.check_step_lin(action_name, body, branch, &mut br_state)?;
+                    self.check_step_lin(action_id, action_name, body, branch, &mut br_state)?;
                 }
                 Ok(())
             }
@@ -1647,4 +1874,36 @@ impl LinState {
             self.committed = other.committed.clone();
         }
     }
+}
+
+/// Whether `step` can directly yield zero successors without calling another action.
+fn step_directly_can_stop(root: &Step) -> bool {
+    let mut stack = vec![root];
+    while let Some(step) = stack.pop() {
+        match step {
+            Step::Stop => return true,
+            Step::OneOf { domain: ir::Domain::Set(_), .. }
+            | Step::Random { domain: ir::Domain::Set(_), .. } => return true,
+            Step::Any(branches) if branches.is_empty() => return true,
+            Step::Yield(_) | Step::Random { .. } => {}
+            Step::Let { then, .. } | Step::OneOf { then, .. } | Step::Bind { then, .. } => {
+                stack.push(then);
+            }
+            Step::If { then, otherwise, .. } => {
+                stack.push(then);
+                stack.push(otherwise);
+            }
+            Step::Match { arms, .. } => {
+                for (_, arm) in arms {
+                    stack.push(arm);
+                }
+            }
+            Step::Any(branches) => {
+                for b in branches {
+                    stack.push(b);
+                }
+            }
+        }
+    }
+    false
 }

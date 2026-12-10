@@ -449,3 +449,143 @@ fn cross_module_traits_expand_and_pin_cleanly() {
         assert_eq!(loaded.program.validate(), Ok(()));
     }
 }
+
+#[test]
+fn commit_rule_closes_interprocedural_one_of_and_partial_trait_loopholes() {
+    let base = r#"
+type Task = 0..=1;
+type Ack = | Ok | Failed
+
+trait Db {
+    action init() -> Self;
+    action put(self, t: Task) -> (Self, Ack);
+    action take_any(self) -> (Self, Task);
+}
+
+struct Mem { done: Set<Task> }
+
+impl Db for Mem {
+    action init() -> Self { Mem { done: {} } }
+    action put(self, t: Task) -> (Self, Ack) {
+        any {
+            (Mem { done: self.done | {t} }, Ack::Ok),
+            (self, Ack::Failed),
+        }
+    }
+    action take_any(self) -> (Self, Task) {
+        let t = one_of(self.done);
+        (Mem { done: self.done - {t} }, t)
+    }
+}
+
+struct App { db: any Db, seen: Set<Task> }
+"#;
+
+    // 1. Direct `require` after consuming trait op -> rejected.
+    let direct = format!(
+        "{base}
+impl App {{
+    action init() -> App {{ let db = Db::init(); App {{ db, seen: {{}} }} }}
+    action next(self) -> App {{
+        let (db, ack) = self.db.put(0);
+        require ack == Ack::Ok;
+        App {{ db, seen: self.seen | {{0}} }}
+    }}
+}}
+model m {{ init = App::init; next = App::next; }}"
+    );
+    let e = err(&direct, None);
+    assert!(e.contains("cannot guard with `require`"), "{e}");
+
+    // 2. `one_of(dynamic_set)` after consuming trait op -> rejected (empty set would drop failure).
+    let one_of_bypass = format!(
+        "{base}
+impl App {{
+    action init() -> App {{ let db = Db::init(); App {{ db, seen: {{}} }} }}
+    action next(self) -> App {{
+        let (db, ack) = self.db.put(0);
+        let x = one_of(if ack == Ack::Ok {{ {{0}} }} else {{ {{}} }});
+        App {{ db, seen: self.seen | {{x}} }}
+    }}
+}}
+model m {{ init = App::init; next = App::next; }}"
+    );
+    let e = err(&one_of_bypass, None);
+    assert!(e.contains("cannot choose from a set (`one_of`)"), "{e}");
+
+    // 3. Helper performs effect, caller `require`s afterwards -> rejected.
+    let helper_commits = format!(
+        "{base}
+impl App {{
+    action init() -> App {{ let db = Db::init(); App {{ db, seen: {{}} }} }}
+    action do_put(self, t: Task) -> (App, Ack) {{
+        let (db, ack) = self.db.put(t);
+        (App {{ ..self, db }}, ack)
+    }}
+    action next(self) -> App {{
+        let (app, ack) = self.do_put(0);
+        require ack == Ack::Ok;
+        app
+    }}
+}}
+model m {{ init = App::init; next = App::next; }}"
+    );
+    let e = err(&helper_commits, None);
+    assert!(e.contains("cannot guard with `require`"), "{e}");
+
+    // 4. Caller performs effect, then calls helper containing `require` -> rejected.
+    let helper_guards = format!(
+        "{base}
+action guard_ok(ack: Ack) -> Bool {{
+    require ack == Ack::Ok;
+    true
+}}
+impl App {{
+    action init() -> App {{ let db = Db::init(); App {{ db, seen: {{}} }} }}
+    action next(self) -> App {{
+        let (db, ack) = self.db.put(0);
+        let _ = guard_ok(ack);
+        App {{ db, seen: self.seen | {{0}} }}
+    }}
+}}
+model m {{ init = App::init; next = App::next; }}"
+    );
+    let e = err(&helper_guards, None);
+    assert!(e.contains("may fail"), "{e}");
+
+    // 5. Partial second trait op (`take_any`, uses `one_of(set)`) after `put` -> rejected.
+    let partial_second = format!(
+        "{base}
+impl App {{
+    action init() -> App {{ let db = Db::init(); App {{ db, seen: {{}} }} }}
+    action next(self) -> App {{
+        let (db, _) = self.db.put(0);
+        let (db2, t) = db.take_any();
+        App {{ db: db2, seen: self.seen | {{t}} }}
+    }}
+}}
+model m {{ init = App::init; next = App::next; }}"
+    );
+    let e = err(&partial_second, None);
+    assert!(e.contains("may fail"), "{e}");
+
+    // 6. Total second trait op (`put` followed by `put`) + explicit `match` -> ALLOWED!
+    let total_second = format!(
+        "{base}
+impl App {{
+    action init() -> App {{ let db = Db::init(); App {{ db, seen: {{}} }} }}
+    action next(self) -> App {{
+        require !(0 in self.seen);
+        let (db, ack) = self.db.put(0);
+        let (db2, _) = db.put(1);
+        match ack {{
+            Ack::Ok => App {{ db: db2, seen: self.seen | {{0}} }},
+            Ack::Failed => App {{ ..self, db: db2 }},
+        }}
+    }}
+}}
+model m {{ init = App::init; next = App::next; }}"
+    );
+    let file = spock_syntax::parse(&total_second).expect("parses");
+    spock_types::lower(&file, "test.spock", None).expect("total second op allowed");
+}

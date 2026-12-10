@@ -226,6 +226,7 @@ fn lower_prepared(
         spec_fns: HashSet::new(),
         trait_actions: HashSet::new(),
         trait_ctor_actions: HashMap::new(),
+        opaque_effect_binds: HashSet::new(),
         ty_subst: HashMap::new(),
         generic_types: HashMap::new(),
         generic_structs: HashMap::new(),
@@ -762,6 +763,8 @@ struct Lowerer<'a> {
     trait_actions: HashSet<ActionId>,
     /// Actions that call a receiver-less trait constructor (`Net::init()`), forbidden in `next`.
     trait_ctor_actions: HashMap<ActionId, ir::Span>,
+    /// Direct consuming opaque trait action calls: `(caller_action, callee_trait_action)`.
+    opaque_effect_binds: HashSet<(ActionId, ActionId)>,
     /// Active type-parameter substitutions while monomorphizing a generic item.
     ty_subst: HashMap<String, Ty>,
     /// Generic `type` items (aliases and variants), keyed by qualified name.
@@ -1041,6 +1044,7 @@ impl<'a> Lowerer<'a> {
             return Err(errors);
         }
         self.check_spec_fn_isolation().map_err(one)?;
+        self.check_commit_rules().map_err(one)?;
         if self.model.is_some() {
             self.in_unit(0, |this| this.lower_model()).map_err(one)?;
             if !self.pending_mono_bodies.is_empty() {
@@ -1049,6 +1053,7 @@ impl<'a> Lowerer<'a> {
                     return Err(more);
                 }
                 self.check_spec_fn_isolation().map_err(one)?;
+                self.check_commit_rules().map_err(one)?;
             }
         }
         self.mark_recursion().map_err(one)
@@ -2391,6 +2396,7 @@ impl<'a> Lowerer<'a> {
                     self.trait_ctor_actions.insert(id, span);
                 }
                 self.check_action_linearity(
+                    id,
                     &key,
                     f.self_param.map(|s| s.mode),
                     &body,
