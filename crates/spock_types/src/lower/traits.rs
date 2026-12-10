@@ -1838,6 +1838,75 @@ impl<'a> Lowerer<'a> {
             ir::Domain::Type(_) => Ok(()),
         }
     }
+
+    /// Populates `Program::{traits, opaque_fields, total_actions}` after lowering and recursion
+    /// checks finish so backends can exploit trait opacity, linearity, and commit-rule totality.
+    pub(super) fn populate_trait_metadata(&mut self) {
+        self.program.traits.clear();
+        self.program.opaque_fields.clear();
+
+        let mut trait_keys: Vec<String> = self
+            .traits
+            .iter()
+            .filter(|(_, def)| def.item.type_params.is_empty() && def.bound.is_some())
+            .map(|(k, _)| k.clone())
+            .collect();
+        trait_keys.sort();
+
+        let mut key_to_idx: HashMap<String, u32> = HashMap::new();
+        for key in trait_keys {
+            let def = &self.traits[&key];
+            let Some(impl_type) = def.bound else { continue };
+            let mut actions = Vec::new();
+            let mut fns = Vec::new();
+            let mut spec_fns = Vec::new();
+            let mut method_names: Vec<&String> = def.methods.keys().collect();
+            method_names.sort();
+            for mname in method_names {
+                let sig = &def.methods[mname];
+                match self.callables.get(&sig.impl_key) {
+                    Some(Callable::Action { id, .. }) => {
+                        let mode = match sig.self_mode {
+                            Some(SelfMode::Borrow) => ir::SelfMode::Borrow,
+                            Some(SelfMode::Move) | None => ir::SelfMode::Move,
+                        };
+                        actions.push((*id, mode));
+                    }
+                    Some(Callable::Fn { id, .. }) => {
+                        if sig.is_spec {
+                            spec_fns.push(*id);
+                        } else {
+                            fns.push(*id);
+                        }
+                    }
+                    Some(Callable::Formula { .. }) | None => {}
+                }
+            }
+            let idx = self.program.traits.len() as u32;
+            key_to_idx.insert(key.clone(), idx);
+            self.program.traits.push(ir::TraitMeta {
+                name: key,
+                impl_type,
+                actions,
+                fns,
+                spec_fns,
+            });
+        }
+
+        let state_id = self.program.state;
+        if state_id.index() < self.program.types.len() {
+            let state_field_count = self.program.state_fields().len();
+            for fidx in 0..state_field_count {
+                if let Some(tr_key) = self.field_opaque.get(&(state_id, fidx as u32))
+                    && let Some(&tidx) = key_to_idx.get(tr_key)
+                {
+                    self.program.opaque_fields.push((fidx as u32, tidx));
+                }
+            }
+        }
+
+        self.program.total_actions = self.program.compute_total_actions();
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

@@ -39,6 +39,34 @@ pub use trace::{Event, Seen, Trace};
 pub use validate::Invalid;
 pub use value::{Value, abstract_atom, positional};
 
+/// How a trait method takes its `self` receiver.
+#[derive(Serialize, Deserialize, Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum SelfMode {
+    /// `&self`: read-only borrow; cannot mutate the linear trait handle.
+    Borrow,
+    /// `self`: linear move; consumes the old handle and returns a new one.
+    Move,
+}
+
+/// Metadata for one concrete trait binding (`any Trait` bound to `impl_type`) in this model.
+///
+/// Populated by `spock_types` when lowering trait-using models so backends can exploit static
+/// opacity, linearity, and disjointness without altering IR expression or step semantics.
+#[derive(Serialize, Deserialize, Clone, Debug, Default, PartialEq, Eq)]
+pub struct TraitMeta {
+    pub name: String,
+    pub impl_type: TypeId,
+    /// Action methods of the trait bound to `impl_type`, with their receiver linearity mode.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub actions: Vec<(ActionId, SelfMode)>,
+    /// Action-callable pure methods (`fn`) of the trait.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub fns: Vec<FnId>,
+    /// Invariant/property-only methods (`spec fn`) of the trait.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub spec_fns: Vec<FnId>,
+}
+
 /// A model and everything it uses, closed over: no free names, no unbound constants.
 #[derive(Serialize, Deserialize, Clone, Debug, Default, PartialEq, Eq)]
 pub struct Program {
@@ -54,6 +82,15 @@ pub struct Program {
     /// The struct every state is a value of.
     pub state: TypeId,
     pub model: Model,
+    /// Concrete trait bindings active in this model.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub traits: Vec<TraitMeta>,
+    /// `(state_field_index, trait_index)` for each linear opaque `any Trait` field on `State`.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub opaque_fields: Vec<(u32, u32)>,
+    /// Actions statically proved total (cannot yield zero successors on any path).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub total_actions: Vec<ActionId>,
 }
 
 macro_rules! id {
@@ -754,6 +791,145 @@ impl Program {
         match &self.def(self.state).kind {
             TypeDefKind::Struct(fields) => fields,
             _ => &[],
+        }
+    }
+
+    /// Whether `action` is statically certified total (cannot yield zero successors).
+    pub fn is_total_action(&self, action: ActionId) -> bool {
+        self.total_actions.contains(&action)
+    }
+
+    /// Returns the index into [`Program::traits`] if `state_field` is a linear opaque `any Trait`
+    /// field on `State`.
+    pub fn opaque_field_trait(&self, state_field: u32) -> Option<usize> {
+        self.opaque_fields
+            .iter()
+            .find_map(|&(f, t)| (f == state_field).then_some(t as usize))
+    }
+
+    /// Returns `(trait_index, SelfMode)` if `action` is a concrete trait action method.
+    pub fn trait_action_info(&self, action: ActionId) -> Option<(usize, SelfMode)> {
+        for (ti, tr) in self.traits.iter().enumerate() {
+            if let Some(&(_, mode)) = tr.actions.iter().find(|&&(a, _)| a == action) {
+                return Some((ti, mode));
+            }
+        }
+        None
+    }
+
+    /// Whether `step` is guaranteed to yield at least one successor (cannot hit `Stop`, an
+    /// empty `Any`, an empty `OneOf`/`Random` domain, or a potentially-stopping action).
+    pub fn step_is_total(&self, step: &Step) -> bool {
+        match step {
+            Step::Yield(_) => true,
+            Step::Stop => false,
+            Step::Let { then, .. } => self.step_is_total(then),
+            Step::OneOf { domain, then, .. } => {
+                self.domain_always_nonempty(domain) && self.step_is_total(then)
+            }
+            Step::Random { domain, .. } => self.domain_always_nonempty(domain),
+            Step::Any(branches) => {
+                !branches.is_empty() && branches.iter().any(|b| self.step_is_total(b))
+            }
+            Step::If { then, otherwise, .. } => {
+                self.step_is_total(then) && self.step_is_total(otherwise)
+            }
+            Step::Match { arms, .. } => {
+                !arms.is_empty() && arms.iter().all(|(_, arm)| self.step_is_total(arm))
+            }
+            Step::Bind { action, then, .. } => {
+                self.is_total_action(*action) && self.step_is_total(then)
+            }
+        }
+    }
+
+    /// Whether `step` is both total and deterministic: yields exactly one expression (no `Stop`,
+    /// `OneOf`, `Random`, `Any` with != 1 arm, or `Bind`). Ideal for folding post-commit
+    /// `match`/`if` continuations into conditional writes or SMT `ite` terms.
+    pub fn step_is_det_total(&self, step: &Step) -> bool {
+        match step {
+            Step::Yield(_) => true,
+            Step::Let { then, .. } => self.step_is_det_total(then),
+            Step::If { then, otherwise, .. } => {
+                self.step_is_det_total(then) && self.step_is_det_total(otherwise)
+            }
+            Step::Match { arms, .. } => {
+                !arms.is_empty() && arms.iter().all(|(_, arm)| self.step_is_det_total(arm))
+            }
+            Step::Any(branches) if branches.len() == 1 => self.step_is_det_total(&branches[0]),
+            Step::Stop | Step::OneOf { .. } | Step::Random { .. } | Step::Any(_) | Step::Bind { .. } => {
+                false
+            }
+        }
+    }
+
+    /// Conservative check that `domain` is guaranteed non-empty for every valuation.
+    pub fn domain_always_nonempty(&self, domain: &Domain) -> bool {
+        match domain {
+            Domain::Set(_) => false,
+            Domain::Type(ty) => match self.ty(*ty) {
+                Type::Bool => true,
+                Type::Def(id) => match &self.def(*id).kind {
+                    TypeDefKind::Atoms(atoms) => !atoms.is_empty(),
+                    TypeDefKind::Variant(ctors) => {
+                        ctors.iter().any(|c| c.fields.is_empty())
+                    }
+                    _ => false,
+                },
+                _ => false,
+            },
+        }
+    }
+
+    /// Computes all actions in `self` that are guaranteed to yield at least one successor
+    /// (conservative bottom-up fixpoint over `actions`).
+    pub fn compute_total_actions(&self) -> Vec<ActionId> {
+        let n = self.actions.len();
+        let mut total = vec![false; n];
+        loop {
+            let mut changed = false;
+            for i in 0..n {
+                if total[i] {
+                    continue;
+                }
+                if self.step_is_total_with(&self.actions[i].body, &total) {
+                    total[i] = true;
+                    changed = true;
+                }
+            }
+            if !changed {
+                break;
+            }
+        }
+        total
+            .into_iter()
+            .enumerate()
+            .filter_map(|(i, ok)| ok.then_some(ActionId(i as u32)))
+            .collect()
+    }
+
+    fn step_is_total_with(&self, step: &Step, total: &[bool]) -> bool {
+        match step {
+            Step::Yield(_) => true,
+            Step::Stop => false,
+            Step::Let { then, .. } => self.step_is_total_with(then, total),
+            Step::OneOf { domain, then, .. } => {
+                self.domain_always_nonempty(domain) && self.step_is_total_with(then, total)
+            }
+            Step::Random { domain, .. } => self.domain_always_nonempty(domain),
+            Step::Any(branches) => {
+                !branches.is_empty() && branches.iter().any(|b| self.step_is_total_with(b, total))
+            }
+            Step::If { then, otherwise, .. } => {
+                self.step_is_total_with(then, total) && self.step_is_total_with(otherwise, total)
+            }
+            Step::Match { arms, .. } => {
+                !arms.is_empty() && arms.iter().all(|(_, arm)| self.step_is_total_with(arm, total))
+            }
+            Step::Bind { action, then, .. } => {
+                total.get(action.index()).copied().unwrap_or(false)
+                    && self.step_is_total_with(then, total)
+            }
         }
     }
 

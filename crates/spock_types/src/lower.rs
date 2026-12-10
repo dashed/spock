@@ -1056,7 +1056,9 @@ impl<'a> Lowerer<'a> {
                 self.check_commit_rules().map_err(one)?;
             }
         }
-        self.mark_recursion().map_err(one)
+        self.mark_recursion().map_err(one)?;
+        self.populate_trait_metadata();
+        Ok(())
     }
 
     /// Marks the recursive functions, and rejects recursive actions.

@@ -587,5 +587,14 @@ impl App {{
 model m {{ init = App::init; next = App::next; }}"
     );
     let file = spock_syntax::parse(&total_second).expect("parses");
-    spock_types::lower(&file, "test.spock", None).expect("total second op allowed");
+    let prog = spock_types::lower(&file, "test.spock", None).expect("total second op allowed");
+    prog.validate().expect("validates with trait metadata");
+    assert_eq!(prog.traits.len(), 1);
+    assert_eq!(prog.traits[0].name, "Db");
+    assert_eq!(prog.opaque_fields, vec![(0, 0)]);
+    // `put` is total, `take_any` uses `one_of(self.rows)` so it is NOT total.
+    let put_id = prog.actions.iter().position(|a| a.name.ends_with("::put")).unwrap() as u32;
+    let take_id = prog.actions.iter().position(|a| a.name.ends_with("::take_any")).unwrap() as u32;
+    assert!(prog.is_total_action(spock_ir::ActionId(put_id)));
+    assert!(!prog.is_total_action(spock_ir::ActionId(take_id)));
 }
