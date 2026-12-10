@@ -468,7 +468,13 @@ impl Parser {
 
         if imports != UseImports::Path {
             let end = self.expect(Punct::Semi)?;
-            return Ok(UseItem { module, alias: None, imports, givens: Vec::new(), span: start.to(end) });
+            return Ok(UseItem {
+                module,
+                alias: None,
+                imports,
+                givens: Vec::new(),
+                span: start.to(end),
+            });
         }
 
         let alias = if self.eat_kw(Keyword::As) { Some(self.ident("a name")?) } else { None };
@@ -1490,10 +1496,7 @@ impl Parser {
                 self.expect(Punct::RBrace)
                     .map_err(|_| self.unexpected("`,` or `}` after `..base`"))?;
                 let span = path.span.to(self.prev_span());
-                return Ok(Expr {
-                    kind: ExprKind::Struct { path, type_args, fields, base },
-                    span,
-                });
+                return Ok(Expr { kind: ExprKind::Struct { path, type_args, fields, base }, span });
             }
         }
         while !self.eat(Punct::RBrace) {

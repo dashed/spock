@@ -128,15 +128,24 @@ struct CheckArgs {
     #[arg(long)]
     dump_smt: bool,
     /// Project provably dead State fields (including dead trait subfields) out of explicit-state
-    /// BFS for safety + deadlock models, replaying genuine concrete traces on violation.
-    #[arg(long, conflicts_with = "symbolic")]
+    /// BFS for safety + deadlock models (enabled by default).
+    #[arg(long, conflicts_with_all = ["symbolic", "no_coi", "exact"])]
     coi: bool,
-    /// Enable safety + deadlock BFS Ample-Set Partial-Order Reduction (C0/C1/C2/C3-BFS proviso).
-    #[arg(long, conflicts_with = "symbolic")]
+    /// Disable Cone-of-Influence dead-field projection.
+    #[arg(long, conflicts_with_all = ["symbolic", "coi", "reduce"])]
+    no_coi: bool,
+    /// Enable safety + deadlock BFS Ample-Set Partial-Order Reduction (enabled by default).
+    #[arg(long, conflicts_with_all = ["symbolic", "no_por", "exact"])]
     por: bool,
-    /// Shorthand enabling both `--coi` and `--por` state-space reductions.
-    #[arg(long, conflicts_with = "symbolic")]
+    /// Disable BFS Ample-Set Partial-Order Reduction.
+    #[arg(long, conflicts_with_all = ["symbolic", "por", "reduce"])]
+    no_por: bool,
+    /// Shorthand enabling both `--coi` and `--por` state-space reductions (enabled by default).
+    #[arg(long, conflicts_with_all = ["symbolic", "no_coi", "no_por", "exact"])]
     reduce: bool,
+    /// Disable both COI and POR reductions for exact unreduced BFS counts (1:1 with TLC).
+    #[arg(long, conflicts_with_all = ["symbolic", "coi", "por", "reduce"])]
+    exact: bool,
 }
 
 fn main() -> ExitCode {
@@ -247,8 +256,8 @@ fn check(args: CheckArgs) -> ExitCode {
         suite::run::Engine::Explicit {
             gpu: defaults.gpu(args.gpu, args.no_gpu, args.symbolic),
             max_distinct: args.max_distinct.or(defaults.max_distinct),
-            coi: args.coi || args.reduce,
-            por: args.por || args.reduce,
+            coi: !args.no_coi && !args.exact,
+            por: !args.no_por && !args.exact,
             proof: suite::run::ProofSettings::default(),
         }
     };

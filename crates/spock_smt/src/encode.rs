@@ -1730,14 +1730,7 @@ impl<'p> Encoder<'p> {
             && self.p.step_is_det_total(step)
             && let Some(folded_expr) = det_step_to_expr(step)
         {
-            return self.expand_step(
-                cur_action,
-                &Step::Yield(folded_expr),
-                env,
-                st,
-                prefix,
-                out,
-            );
+            return self.expand_step(cur_action, &Step::Yield(folded_expr), env, st, prefix, out);
         }
         match step {
             Step::Random { outcome, .. } => {

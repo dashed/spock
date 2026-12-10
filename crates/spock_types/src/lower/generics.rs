@@ -11,9 +11,8 @@ use spock_syntax::{
 };
 
 use super::{
-    Callable, Ctx, Lowerer, R,
+    Callable, Ctx, Lowerer, R, err,
     traits::{TraitDef, TraitImpl, TraitMethodSig, trait_impl_key},
-    err,
 };
 
 /// A monomorphized method body queued for lowering after its signature is registered.
@@ -225,7 +224,8 @@ impl<'a> Lowerer<'a> {
                         let trait_key = if targs.is_empty() {
                             this.qualify(path)
                         } else {
-                            let (k, _) = this.instantiate_generic_trait(path, targs, decl.ty.span)?;
+                            let (k, _) =
+                                this.instantiate_generic_trait(path, targs, decl.ty.span)?;
                             k
                         };
                         this.field_opaque.insert((id, idx as u32), trait_key.clone());
@@ -402,10 +402,16 @@ impl<'a> Lowerer<'a> {
                 })
             })?;
             let Type::Def(ty_id) = *self.program.ty(target_ty) else {
-                return err(imp.ty.span, format!("only structs can implement a trait, not {}", imp.ty.text));
+                return err(
+                    imp.ty.span,
+                    format!("only structs can implement a trait, not {}", imp.ty.text),
+                );
             };
             if !matches!(self.program.def(ty_id).kind, TypeDefKind::Struct(_)) {
-                return err(imp.ty.span, format!("only structs can implement a trait, not {}", imp.ty.text));
+                return err(
+                    imp.ty.span,
+                    format!("only structs can implement a trait, not {}", imp.ty.text),
+                );
             }
             let ty_key = self.program.def(ty_id).name.clone();
             let short_key = format!("{}{}", self.units[imp_unit].prefix, imp.ty.text);
@@ -431,9 +437,8 @@ impl<'a> Lowerer<'a> {
                 if ty_args.is_empty() {
                     pinned_target = Some((target, *span));
                 } else if ty_args.len() == arg_tys.len() {
-                    let pin_tys: Vec<Ty> = self.in_unit(0, |this| {
-                        ty_args.iter().map(|a| this.ty(a)).collect()
-                    })?;
+                    let pin_tys: Vec<Ty> =
+                        self.in_unit(0, |this| ty_args.iter().map(|a| this.ty(a)).collect())?;
                     if pin_tys == arg_tys {
                         pinned_target = Some((target, *span));
                         break;
@@ -468,7 +473,10 @@ impl<'a> Lowerer<'a> {
                 let Type::Def(tid) = *self.program.ty(target_ty) else {
                     return err(
                         pin_span,
-                        format!("{} must be a struct implementing {inst_key}", self.show(target_ty)),
+                        format!(
+                            "{} must be a struct implementing {inst_key}",
+                            self.show(target_ty)
+                        ),
                     );
                 };
                 matched.iter().find(|(imp, _, _)| imp.ty_id == tid).map(|(i, _, _)| i.clone())
@@ -573,13 +581,7 @@ impl<'a> Lowerer<'a> {
             })?;
 
             // Conformance check against `trait_item` under `trait_subst` + `Self = impl_ty`.
-            self.check_single_trait_impl(
-                &inst_key,
-                trait_unit,
-                trait_item,
-                &trait_subst,
-                imp,
-            )?;
+            self.check_single_trait_impl(&inst_key, trait_unit, trait_item, &trait_subst, imp)?;
         }
 
         // 5. Populate `methods` dispatch table for the bound impl.

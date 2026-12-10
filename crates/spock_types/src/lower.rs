@@ -446,7 +446,10 @@ pub(super) fn units<'a>(
                         units[child].active_impls.activate_all();
                     }
                 }
-                (ast::UseImports::Path, crate::files::ResolvedUse::Item { module_name, item, .. }) => {
+                (
+                    ast::UseImports::Path,
+                    crate::files::ResolvedUse::Item { module_name, item, .. },
+                ) => {
                     if !exports.contains(item) {
                         return Err(Diagnostic::new(
                             u.module.file.span,
@@ -481,10 +484,7 @@ pub(super) fn units<'a>(
                         if units[parent].imported_items.contains_key(&local.text) {
                             return Err(Diagnostic::new(
                                 local.span,
-                                format!(
-                                    "`{}` is imported twice; rename one with `as`",
-                                    local.text
-                                ),
+                                format!("`{}` is imported twice; rename one with `as`", local.text),
                             )
                             .in_file(&parent_path));
                         }
@@ -2397,13 +2397,7 @@ impl<'a> Lowerer<'a> {
                 if let Some(span) = body.trait_ctor_span {
                     self.trait_ctor_actions.insert(id, span);
                 }
-                self.check_action_linearity(
-                    id,
-                    &key,
-                    f.self_param.map(|s| s.mode),
-                    &body,
-                    &step,
-                )?;
+                self.check_action_linearity(id, &key, f.self_param.map(|s| s.mode), &body, &step)?;
                 let action = &mut self.program.actions[id.index()];
                 action.body = step;
                 action.locals = body.locals;
@@ -2942,9 +2936,7 @@ impl<'a> Lowerer<'a> {
                 if name == "None" || name == "Some" {
                     return err(
                         span,
-                        format!(
-                            "{name} needs a type here, such as a field's or a parameter's"
-                        ),
+                        format!("{name} needs a type here, such as a field's or a parameter's"),
                     );
                 }
                 match self.ctors.get(&format!("{prefix}{name}")).map(Vec::as_slice) {
@@ -2975,9 +2967,7 @@ impl<'a> Lowerer<'a> {
                 {
                     return match ctors.iter().position(|c| c.name == *name) {
                         Some(i) => Ok(Some((id, i as u32))),
-                        None => {
-                            err(name_span, format!("{ty} has no constructor {name}"))
-                        }
+                        None => err(name_span, format!("{ty} has no constructor {name}")),
                     };
                 }
                 let ty_ident = ast::Ident { text: ty.clone(), span: path.span };
@@ -3075,10 +3065,7 @@ impl<'a> Lowerer<'a> {
                             );
                         }
                     } else if !type_args.is_empty() {
-                        return err(
-                            path.span,
-                            format!("{} takes no type arguments", name.text),
-                        );
+                        return err(path.span, format!("{} takes no type arguments", name.text));
                     } else {
                         match self.types.get(&key).copied() {
                             Some(TypeName::Def(id)) => Some((id, name)),
@@ -3243,13 +3230,9 @@ impl<'a> Lowerer<'a> {
                 return Ok(self.mk(K::Ctor(id, index as u32, lowered), ty, span));
             }
             if self.generic_traits.contains_key(&base_key) {
-                let (inst_key, _) =
-                    self.instantiate_generic_trait(path, type_args, callee.span)?;
-                let Some(sig) = self
-                    .traits
-                    .get(&inst_key)
-                    .and_then(|tr| tr.methods.get(&member.text))
-                    .cloned()
+                let (inst_key, _) = self.instantiate_generic_trait(path, type_args, callee.span)?;
+                let Some(sig) =
+                    self.traits.get(&inst_key).and_then(|tr| tr.methods.get(&member.text)).cloned()
                 else {
                     return err(
                         member.span,
@@ -3398,11 +3381,8 @@ impl<'a> Lowerer<'a> {
             let (unit, rest) = self.resolve_path(path);
             if rest.len() == 2 {
                 let trait_key = format!("{}{}", self.units[unit].prefix, rest[0]);
-                if let Some(sig) = self
-                    .traits
-                    .get(&trait_key)
-                    .and_then(|tr| tr.methods.get(&rest[1]))
-                    .cloned()
+                if let Some(sig) =
+                    self.traits.get(&trait_key).and_then(|tr| tr.methods.get(&rest[1])).cloned()
                 {
                     if sig.self_mode.is_some() {
                         return err(
@@ -3495,23 +3475,20 @@ impl<'a> Lowerer<'a> {
             let Some(sig) =
                 self.traits.get(&trait_key).and_then(|tr| tr.methods.get(name)).cloned()
             else {
-                return err(
-                    method.span,
-                    format!("`any {trait_key}` has no method `{name}`"),
-                );
+                return err(method.span, format!("`any {trait_key}` has no method `{name}`"));
             };
             if sig.self_mode.is_none() {
                 return err(
                     method.span,
-                    format!("`{trait_key}::{name}` doesn't take `self`; call it as `{trait_key}::{name}(..)`"),
+                    format!(
+                        "`{trait_key}::{name}` doesn't take `self`; call it as `{trait_key}::{name}(..)`"
+                    ),
                 );
             }
             if sig.kind == FnKind::Action {
                 return err(
                     span,
-                    format!(
-                        "`{trait_key}::{name}` is an action: it takes a step, in an action"
-                    ),
+                    format!("`{trait_key}::{name}` is an action: it takes a step, in an action"),
                 );
             }
             if sig.is_spec && b.ctx == Ctx::Action {
@@ -4799,7 +4776,9 @@ impl<'a> Lowerer<'a> {
                     },
                     None => None,
                 };
-                if let Some(call) = self.action_call_with_hint(b, value, want_trait_key.as_deref())? {
+                if let Some(call) =
+                    self.action_call_with_hint(b, value, want_trait_key.as_deref())?
+                {
                     if let Some(want) = want {
                         self.expect_ty(call.state, want, value.span)?;
                     }
@@ -5115,7 +5094,9 @@ impl<'a> Lowerer<'a> {
                         let key = format!("{def_name}::{}", member.text);
                         let callable = match self.callables.get(&key).cloned() {
                             Some(c) => Some(c),
-                            None => self.concrete_trait_callable(&def_name, &member.text, e.span)?,
+                            None => {
+                                self.concrete_trait_callable(&def_name, &member.text, e.span)?
+                            }
                         };
                         let Some(Callable::Action { id, params, ret }) = callable else {
                             return Ok(None);
@@ -5171,7 +5152,8 @@ impl<'a> Lowerer<'a> {
                                 if b.trait_ctor_span.is_none() && sig.ret_opaque.is_opaque() {
                                     b.trait_ctor_span = Some(self.sp(e.span));
                                 }
-                                let args = self.call_args(b, args, &params, &path.text(), e.span)?;
+                                let args =
+                                    self.call_args(b, args, &params, &path.text(), e.span)?;
                                 return Ok(Some(ActionCall {
                                     action: id,
                                     args,
@@ -5201,13 +5183,7 @@ impl<'a> Lowerer<'a> {
                     return Ok(None);
                 };
                 let args = self.call_args(b, args, &params, &key, e.span)?;
-                Ok(Some(ActionCall {
-                    action: id,
-                    args,
-                    params,
-                    state: ret,
-                    opaque: Opaque::None,
-                }))
+                Ok(Some(ActionCall { action: id, args, params, state: ret, opaque: Opaque::None }))
             }
             _ => Ok(None),
         }
@@ -5318,7 +5294,13 @@ impl<'a> Lowerer<'a> {
 
     /// The actions `next` reaches that a system doesn't log (RFD0008): each an action of the
     /// state, once, that `next` takes steps of, directly or through other actions.
-    fn hidden(&mut self, value: &Expr, init: ActionId, next: ActionId, state: Ty) -> R<Vec<ActionId>> {
+    fn hidden(
+        &mut self,
+        value: &Expr,
+        init: ActionId,
+        next: ActionId,
+        state: Ty,
+    ) -> R<Vec<ActionId>> {
         let actions = &self.program.actions;
         let mut reached = vec![false; actions.len()];
         let mut todo = vec![next];

@@ -71,7 +71,7 @@ def main():
     failures = []
 
     for spec, model in cases:
-        base = run_one(spock, spec, model, [], args.timeout)
+        base = run_one(spock, spec, model, ["--exact"], args.timeout)
         if base is None:
             skipped += 1
             continue
@@ -83,7 +83,11 @@ def main():
         bd = base.get("distinct", 0)
         btrace = base.get("trace", [])
 
-        for mode, flag in [("coi", ["--coi"]), ("por", ["--por"]), ("reduce", ["--reduce"])]:
+        for mode, flag in [
+            ("coi", ["--coi", "--no-por"]),
+            ("por", ["--no-coi", "--por"]),
+            ("default", []),
+        ]:
             res = run_one(spock, spec, model, flag, args.timeout)
             if res is None:
                 # POR forces 1 worker so a huge model near the 10s boundary may exceed timeout.

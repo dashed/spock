@@ -48,8 +48,11 @@ fn natural_counter_proves_for_every_start_and_has_no_machine_upper_bound() {
     let report = check_symbolic(&p, &SymbolicOptions { depth: 2, ..SymbolicOptions::default() });
     assert_eq!(report.outcome, SymbolicOutcome::Ok, "{report:#?}");
     for backend in [Backend::Vm, Backend::MachineCode] {
-        let native =
-            check_on(&p, &Options { workers: 1, progress: false, max_distinct: None, ..Options::default() }, backend);
+        let native = check_on(
+            &p,
+            &Options { workers: 1, progress: false, max_distinct: None, ..Options::default() },
+            backend,
+        );
         assert!(
             matches!(native.outcome, Outcome::Error { ref message, .. }
             if message.contains("integer overflow")),

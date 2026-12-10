@@ -496,20 +496,40 @@ fn replay_projected_trace(
 
         for target in &projected[1..] {
             let mut next_words: Option<Vec<Word>> = None;
-            let mut next_state: Option<State> = None;
+            let mut next_fields: Option<Vec<Value>> = None;
+            let mut site: Option<u32> = None;
             let _ = vm.run(&mut heap, &compiled.next, &cur, &mut |heap, words, emit| {
                 if emit.overflow.is_some() {
                     return Ok(true);
                 }
                 if let Some(full) = matches(heap, words, target) {
                     next_words = Some(words.to_vec());
-                    next_state = Some(full);
+                    next_fields = Some(full.fields);
+                    site = Some(emit.site);
                     return Ok(false);
                 }
                 Ok(true)
             });
+            let fields = next_fields?;
+            let state = if let Some(site_idx) = site {
+                let s = &compiled.code.sites[site_idx as usize];
+                let action = &original.actions[s.action as usize];
+                let skip = usize::from(action.locals.first().is_some_and(|l| l.name == "self"));
+                let params = &action.locals[skip..action.params as usize];
+                let layout = &compiled.code.layout;
+                let parent =
+                    Value::Struct(original.state, decode_fields(original, layout, &store, &cur));
+                let args = s.args.iter().zip(params).map(|(arg, param)| match arg {
+                    Arg::Reg(reg) => decode(original, &store, vm.regs[*reg as usize], param.ty),
+                    Arg::Cur => parent.clone(),
+                    Arg::Next => Value::Struct(original.state, fields.clone()),
+                });
+                State { action: Some(ActionId(s.action)), args: args.collect(), fields }
+            } else {
+                State { action: None, args: Vec::new(), fields }
+            };
             cur = next_words?;
-            out.push(next_state?);
+            out.push(state);
         }
         Some(out)
     })
@@ -2421,4 +2441,3 @@ fn try_por_ample<'s>(
     }
     false
 }
-

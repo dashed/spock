@@ -156,20 +156,17 @@ pub fn check_with_options(
     if let Err(why) = lower::branching_eligibility(program) {
         return Ok(GpuCheckResult::Ineligible(why));
     }
-    if options.por {
-        return Ok(GpuCheckResult::Ineligible(Ineligible::new(
-            "partial-order reduction runs on the CPU engine",
-        )));
-    }
     // SROA-flatten linear opaque `any Trait` structs before seeding & GPU layout so maps
     // inside trait impls become TotalMaps and >32-bit nested trait structs stay GPU-eligible.
     // When COI is enabled, project provably dead fields before GPU bit-packing as well.
-    // On violation/error, replay runs on the original `program` for exact decoded traces.
+    // GPU runs parallel whole-frontier BFS (without single-worker POR); on violation/error,
+    // replay runs on the original `program` for exact decoded traces.
     let flat = spock_ir::sroa::flatten_opaque_fields(program);
     let active = flat.as_ref().map_or(program, |f| &f.program);
     let coi = if options.coi { spock_ir::coi::project_dead_fields(active) } else { None };
     let gpu_program = coi.as_ref().map_or(active, |c| &c.program);
-    let seed = spock_engine::seed(gpu_program, options);
+    let seed_opts = Options { por: false, ..*options };
+    let seed = spock_engine::seed(gpu_program, &seed_opts);
     let (consts, init_states, init_generated) = match seed {
         Seed::Done(_) => {
             return Ok(GpuCheckResult::Ineligible(Ineligible::new(
@@ -485,8 +482,10 @@ pub fn check_with_options(
             | PackedOutcome::StepPropertyViolated { .. }
             | PackedOutcome::Deadlock { .. }
             | PackedOutcome::EvalError => {
-                // Violation or runtime eval error: replay via Cranelift CPU for exact trace.
-                let report = spock_engine::check(program, options);
+                // Violation or runtime eval error: replay via Cranelift CPU (with POR disabled
+                // so replay matches GPU BFS's exact shortest counterexample depth).
+                let replay_opts = Options { por: false, ..*options };
+                let report = spock_engine::check(program, &replay_opts);
                 return Ok(GpuCheckResult::Checked {
                     report,
                     stats,

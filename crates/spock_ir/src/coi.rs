@@ -435,8 +435,13 @@ impl<'p> CoiAnalyzer<'p> {
                         haz = true;
                         self.mark_all_live();
                     } else {
-                        haz |=
-                            self.seed_step_hazards(act, then, state_locals, local_defs, seen_actions);
+                        haz |= self.seed_step_hazards(
+                            act,
+                            then,
+                            state_locals,
+                            local_defs,
+                            seen_actions,
+                        );
                     }
                 }
                 haz
@@ -472,7 +477,8 @@ impl<'p> CoiAnalyzer<'p> {
                 haz
             }
             ExprKind::Update { base, updates } if base.ty == self.state_ty => {
-                let mut haz = if matches!(base.kind, ExprKind::Local(l) if state_locals.contains(&l)) {
+                let mut haz = if matches!(base.kind, ExprKind::Local(l) if state_locals.contains(&l))
+                {
                     false
                 } else {
                     self.check_yield_expr_hazards(base, state_locals, local_defs)
@@ -551,13 +557,15 @@ impl<'p> CoiAnalyzer<'p> {
         };
         match self.p.ty(fty) {
             Type::Bool | Type::Int => true,
-            Type::Def(tid) => matches!(
-                self.p.types[tid.index()].kind,
-                TypeDefKind::Atoms(_) | TypeDefKind::Abstract
-            ) || matches!(
-                &self.p.types[tid.index()].kind,
-                TypeDefKind::Variant(ctors) if ctors.iter().all(|c| c.fields.is_empty())
-            ),
+            Type::Def(tid) => {
+                matches!(
+                    self.p.types[tid.index()].kind,
+                    TypeDefKind::Atoms(_) | TypeDefKind::Abstract
+                ) || matches!(
+                    &self.p.types[tid.index()].kind,
+                    TypeDefKind::Variant(ctors) if ctors.iter().all(|c| c.fields.is_empty())
+                )
+            }
             Type::Range { .. } => {
                 let Some((lo, hi)) = range_bounds(self.p, fty) else {
                     return false;
@@ -700,7 +708,8 @@ impl<'p> CoiAnalyzer<'p> {
                 writes_live
             }
             ExprKind::Update { base, updates } if base.ty == self.state_ty => {
-                let mut writes_live = if matches!(base.kind, ExprKind::Local(l) if state_locals.contains(&l)) {
+                let mut writes_live = if matches!(base.kind, ExprKind::Local(l) if state_locals.contains(&l))
+                {
                     false
                 } else {
                     self.propagate_yield_expr(base, state_locals, let_deps)
@@ -811,7 +820,13 @@ impl<'p> CoiAnalyzer<'p> {
                 }
                 if !callee_state.is_empty() && seen_fns.insert(*fid) {
                     let empty = HashMap::new();
-                    self.collect_expr_deps_inner(&callee.body, &callee_state, &empty, seen_fns, out);
+                    self.collect_expr_deps_inner(
+                        &callee.body,
+                        &callee_state,
+                        &empty,
+                        seen_fns,
+                        out,
+                    );
                 }
             }
             ExprKind::Enabled(..) => {
@@ -1054,7 +1069,9 @@ fn expr_can_fail_inner(p: &Program, expr: &Expr, seen_fns: &mut HashSet<FnId>) -
 fn expr_is_small_int(p: &Program, e: &Expr) -> bool {
     match &e.kind {
         ExprKind::Int(v) => v.abs() <= 1_000_000,
-        _ => matches!(range_bounds(p, e.ty), Some((lo, hi)) if lo.abs() <= 1_000_000 && hi.abs() <= 1_000_000),
+        _ => {
+            matches!(range_bounds(p, e.ty), Some((lo, hi)) if lo.abs() <= 1_000_000 && hi.abs() <= 1_000_000)
+        }
     }
 }
 
@@ -1089,10 +1106,28 @@ fn expr_in_range(
         }
         ExprKind::If { cond, then, otherwise } => {
             let then_ok = expr_in_range_under_cond(
-                p, cond, true, then, lo, hi, state_ty, state_locals, field_ranges, local_defs,
+                p,
+                cond,
+                true,
+                then,
+                lo,
+                hi,
+                state_ty,
+                state_locals,
+                field_ranges,
+                local_defs,
             );
             let else_ok = expr_in_range_under_cond(
-                p, cond, false, otherwise, lo, hi, state_ty, state_locals, field_ranges, local_defs,
+                p,
+                cond,
+                false,
+                otherwise,
+                lo,
+                hi,
+                state_ty,
+                state_locals,
+                field_ranges,
+                local_defs,
             );
             then_ok && else_ok
         }

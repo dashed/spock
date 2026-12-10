@@ -126,14 +126,27 @@ model strict {
 #[test]
 fn trait_implementations_check_independently_on_both_backends() {
     // Safety (`one_token`) holds for BOTH GoodNet and ShittyNet.
-    let good = check_both(&load(TOKEN_RING, "ring[Net=GoodNet]"));
+    let p_good = load(TOKEN_RING, "ring[Net=GoodNet]");
+    let p_shitty = load(TOKEN_RING, "ring[Net=ShittyNet]");
+    let good = check_both(&p_good);
     assert_eq!(good.outcome, Outcome::Ok);
     assert_eq!(good.distinct, 6);
 
-    let shitty = check_both(&load(TOKEN_RING, "ring[Net=ShittyNet]"));
+    let shitty = check_both(&p_shitty);
     assert_eq!(shitty.outcome, Outcome::Ok);
-    // ShittyNet explores retries 0, 1, 2 + dropped flag => strictly more distinct states.
-    assert!(shitty.distinct > good.distinct, "shitty={} good={}", shitty.distinct, good.distinct);
+    // With default COI, dead `retries` + `dropped` collapse ShittyNet to the same 6 live states.
+    assert_eq!(shitty.distinct, good.distinct);
+    // Exact unreduced BFS explores retries 0, 1, 2 + dropped flag => strictly more distinct states.
+    let exact_shitty = spock_engine::check(
+        &p_shitty,
+        &spock_engine::Options { workers: 1, ..spock_engine::Options::exact() },
+    );
+    assert!(
+        exact_shitty.distinct > good.distinct,
+        "exact_shitty={} good={}",
+        exact_shitty.distinct,
+        good.distinct
+    );
 
     // `no_retries` passes on GoodNet, and FAILS on ShittyNet!
     let strict_good = check_both(&load(TOKEN_RING, "strict[Net=GoodNet]"));
@@ -269,7 +282,9 @@ fn sroa_flattens_opaque_traits_and_preserves_exact_counts_and_traces() {
             assert_eq!(name, "State::no_retries");
             for st in trace {
                 assert_eq!(st.fields.len(), 3);
-                assert!(matches!(st.fields[1], spock_ir::Value::Struct(_, ref fs) if fs.len() == 2));
+                assert!(
+                    matches!(st.fields[1], spock_ir::Value::Struct(_, ref fs) if fs.len() == 2)
+                );
             }
         }
         other => panic!("expected no_retries violation, got {other:?}"),
@@ -296,8 +311,8 @@ fn coi_projects_dead_trait_subfields_and_replays_concrete_counterexamples() {
     );
     coi_ring.program.validate().expect("COI program validates");
 
-    let base_opts = Options { workers: 1, ..Options::default() };
-    let coi_opts = Options { workers: 1, coi: true, ..Options::default() };
+    let base_opts = Options { workers: 1, ..Options::exact() };
+    let coi_opts = Options { workers: 1, coi: true, por: false, ..Options::exact() };
     let base_ring = check_on(&ring_shitty, &base_opts, Backend::MachineCode);
     let red_ring = check_on(&ring_shitty, &coi_opts, Backend::MachineCode);
     assert!(matches!(base_ring.outcome, Outcome::Ok));
@@ -314,8 +329,8 @@ fn coi_projects_dead_trait_subfields_and_replays_concrete_counterexamples() {
     let shitty = load(TOKEN_RING, "strict[Net=ShittyNet]");
     let flat_shitty =
         spock_ir::sroa::flatten_opaque_fields(&shitty).expect("sroa flattens ShittyNet");
-    let coi_shitty = spock_ir::coi::project_dead_fields(&flat_shitty.program)
-        .expect("coi projects net$dropped");
+    let coi_shitty =
+        spock_ir::coi::project_dead_fields(&flat_shitty.program).expect("coi projects net$dropped");
     assert!(
         coi_shitty.dead_fields.iter().any(|n| n.ends_with("dropped")),
         "expected dead subfield `dropped`, got {:?}",
@@ -361,8 +376,8 @@ impl State {
 model m { init = State::init; next = State::next; invariants = [State::inv]; deadlock = false; }
 "#;
     let p_cycle = load(cycle_bug, "m");
-    let por_opts = Options { workers: 1, por: true, ..Options::default() };
-    let red_opts = Options { workers: 1, coi: true, por: true, ..Options::default() };
+    let por_opts = Options { workers: 1, coi: false, por: true, ..Options::exact() };
+    let red_opts = Options { workers: 1, coi: true, por: true, ..Options::exact() };
     for (label, opts) in [("por", &por_opts), ("reduce", &red_opts)] {
         for backend in [Backend::MachineCode, Backend::Vm] {
             let rep = check_on(&p_cycle, opts, backend);
@@ -388,7 +403,8 @@ impl State {
 model m { init = State::init; next = State::next; invariants = [State::ok]; deadlock = true; }
 "#;
     let p_dead = load(deadlock_spec, "m");
-    let base_dead = check_on(&p_dead, &Options { workers: 1, ..Options::default() }, Backend::MachineCode);
+    let base_dead =
+        check_on(&p_dead, &Options { workers: 1, ..Options::exact() }, Backend::MachineCode);
     let por_dead = check_on(&p_dead, &por_opts, Backend::MachineCode);
     let red_dead = check_on(&p_dead, &red_opts, Backend::MachineCode);
     assert!(matches!(base_dead.outcome, Outcome::Deadlock { .. }));
@@ -405,7 +421,8 @@ model m { init = State::init; next = State::next; invariants = [State::ok]; dead
     //    and still catches an invariant violation (`rounds <= 1`) with genuine nested traces.
     let dual_src = include_str!("../../../bench/traits/dual_pipeline_traits.spock");
     let p_dual = load(dual_src, "dual_20");
-    let base_dual = check_on(&p_dual, &Options { workers: 1, ..Options::default() }, Backend::MachineCode);
+    let base_dual =
+        check_on(&p_dual, &Options { workers: 1, ..Options::exact() }, Backend::MachineCode);
     let por_dual = check_on(&p_dual, &por_opts, Backend::MachineCode);
     let por_dual_vm = check_on(&p_dual, &por_opts, Backend::Vm);
     assert!(matches!(base_dual.outcome, Outcome::Ok));
@@ -437,8 +454,8 @@ model m { init = State::init; next = State::next; invariants = [State::ok]; dead
 
 #[test]
 fn coi_and_por_match_exact_bfs_outcomes_across_corpus_and_trait_benchmarks() {
-    use std::path::PathBuf;
     use spock_engine::{Backend, Options, check_on};
+    use std::path::PathBuf;
 
     let root = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../..");
     let cases: &[(&str, Option<&str>)] = &[
@@ -462,10 +479,10 @@ fn coi_and_por_match_exact_bfs_outcomes_across_corpus_and_trait_benchmarks() {
         Outcome::TemporalViolated { name, .. } => format!("temp:{name}"),
         Outcome::Error { message, .. } => format!("err:{message}"),
     };
-    let exact_opts = Options { workers: 2, ..Options::default() };
-    let coi_opts = Options { workers: 2, coi: true, ..Options::default() };
-    let por_opts = Options { workers: 1, por: true, ..Options::default() };
-    let red_opts = Options { workers: 1, coi: true, por: true, ..Options::default() };
+    let exact_opts = Options { workers: 2, ..Options::exact() };
+    let coi_opts = Options { workers: 2, coi: true, por: false, ..Options::exact() };
+    let por_opts = Options { workers: 1, coi: false, por: true, ..Options::exact() };
+    let red_opts = Options { workers: 1, coi: true, por: true, ..Options::exact() };
 
     for &(rel, model) in cases {
         let path = root.join(rel);
@@ -496,9 +513,9 @@ fn coi_and_por_match_exact_bfs_outcomes_across_corpus_and_trait_benchmarks() {
 fn coi_and_por_adversarial_edge_cases() {
     use spock_engine::{Backend, Options, check_on};
 
-    let exact_opts = Options { workers: 1, ..Options::default() };
-    let coi_opts = Options { workers: 1, coi: true, ..Options::default() };
-    let por_opts = Options { workers: 1, por: true, ..Options::default() };
+    let exact_opts = Options { workers: 1, ..Options::exact() };
+    let coi_opts = Options { workers: 1, coi: true, por: false, ..Options::exact() };
+    let por_opts = Options { workers: 1, coi: false, por: true, ..Options::exact() };
 
     // 1. Fallible `let` whose binding is only written to a dead `Int` field (or unused):
     //    COI MUST NOT delete the fallible `let` and hide the division-by-zero runtime error!
@@ -518,7 +535,11 @@ model m { init = State::init; next = State::next; invariants = [State::inv]; dea
     let b1 = check_on(&p1, &exact_opts, Backend::MachineCode);
     let c1 = check_on(&p1, &coi_opts, Backend::MachineCode);
     assert!(matches!(b1.outcome, Outcome::Error { .. }), "exact must fail: {:?}", b1.outcome);
-    assert!(matches!(c1.outcome, Outcome::Error { .. }), "COI must preserve div/0: {:?}", c1.outcome);
+    assert!(
+        matches!(c1.outcome, Outcome::Error { .. }),
+        "COI must preserve div/0: {:?}",
+        c1.outcome
+    );
 
     // 2. Dead field guarding a branch that raises a runtime error (`1 / 0`):
     //    COI MUST mark `dead` live because it controls reachability of the error!
@@ -602,7 +623,9 @@ model m { init = State::init; next = State::next; invariants = [State::inv]; dea
     );
     // Unbounded POR still catches it AND reduces states when safe.
     let r4_unbounded = check_on(&p4, &por_opts, Backend::MachineCode);
-    assert!(matches!(&r4_unbounded.outcome, Outcome::InvariantViolated { name, .. } if name == "State::inv"));
+    assert!(
+        matches!(&r4_unbounded.outcome, Outcome::InvariantViolated { name, .. } if name == "State::inv")
+    );
 
     // 5. `inductive` invariant referencing an auxiliary field NOT in `invariants`:
     //    COI MUST keep `aux` live and only drop genuinely dead `noise`.
@@ -631,5 +654,9 @@ model m {
     let p5 = load(ind_aux, "m");
     let coi5 = spock_ir::coi::project_dead_fields(&p5).expect("expected `noise` to be dead");
     assert_eq!(coi5.dead_fields, vec!["noise"]);
-    assert_eq!(coi5.live_fields, vec![0, 1], "`live` and `aux` must both stay live for `inductive`");
+    assert_eq!(
+        coi5.live_fields,
+        vec![0, 1],
+        "`live` and `aux` must both stay live for `inductive`"
+    );
 }

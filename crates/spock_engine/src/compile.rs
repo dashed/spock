@@ -351,9 +351,7 @@ pub(crate) fn compile_with_por(
     let entries = [init, next]
         .into_iter()
         .chain(
-            por_candidates
-                .iter()
-                .flat_map(|pc| std::iter::once(pc.ample).chain(pc.guard_disabled)),
+            por_candidates.iter().flat_map(|pc| std::iter::once(pc.ample).chain(pc.guard_disabled)),
         )
         .chain(predicates.into_iter().flatten().map(|p| p.entry))
         .chain(terminal.iter().map(|p| p.entry))

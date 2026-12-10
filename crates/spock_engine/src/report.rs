@@ -34,7 +34,14 @@ pub struct Options {
 impl Default for Options {
     fn default() -> Self {
         let workers = std::thread::available_parallelism().map(|n| n.get()).unwrap_or(1);
-        Self { workers, progress: false, max_distinct: None, coi: false, por: false }
+        Self { workers, progress: false, max_distinct: None, coi: true, por: true }
+    }
+}
+
+impl Options {
+    /// Exact unreduced BFS (`coi: false, por: false`), for 1:1 TLC state-count parity.
+    pub fn exact() -> Self {
+        Self { coi: false, por: false, ..Self::default() }
     }
 }
 

@@ -184,10 +184,7 @@ fn opacity_forbids_field_access_inherent_methods_concrete_literals_eq_and_spec_f
     assert!(err(&bad_method, Some("good_only")).contains("has no method `secret`"));
 
     // 3. Sneaking concrete `GoodNet` literal into `net: any Net` field
-    let bad_ctor = TOKEN_RING.replace(
-        "let net = Net::init();",
-        "let net = GoodNet { buf: {} };",
-    );
+    let bad_ctor = TOKEN_RING.replace("let net = Net::init();", "let net = GoodNet { buf: {} };");
     assert!(err(&bad_ctor, Some("good_only")).contains("expects `any Net`, found concrete"));
 
     // 4. Comparing opaque `any Net` with `==`
@@ -199,10 +196,8 @@ fn opacity_forbids_field_access_inherent_methods_concrete_literals_eq_and_spec_f
     assert!(err(&bad_spec, Some("good_only")).contains("`spec fn`"));
 
     // 6. Indirect `spec fn` call through a helper `fn` from an action
-    let bad_indirect_spec = TOKEN_RING.replace(
-        "require self.net.pending() == 0;",
-        "require self.one_token();",
-    );
+    let bad_indirect_spec =
+        TOKEN_RING.replace("require self.net.pending() == 0;", "require self.one_token();");
     assert!(err(&bad_indirect_spec, Some("good_only")).contains("uses a `spec fn`"));
 
     // 7. `any Net` inside `Set<any Net>`
@@ -220,10 +215,8 @@ fn opacity_forbids_field_access_inherent_methods_concrete_literals_eq_and_spec_f
     assert!(err(bad_container, Some("m")).contains("cannot appear inside"));
 
     // 8. `enabled(self.net.recv())` inside an action
-    let bad_enabled = TOKEN_RING.replace(
-        "require self.net.pending() == 0;",
-        "require !enabled(self.net.recv());",
-    );
+    let bad_enabled = TOKEN_RING
+        .replace("require self.net.pending() == 0;", "require !enabled(self.net.recv());");
     assert!(err(&bad_enabled, Some("good_only")).contains("`enabled(..)` cannot inspect"));
 }
 
@@ -371,10 +364,7 @@ fn commit_rule_forbids_require_after_consuming_trait_action() {
         "require res == Sent::Delivered;\n        Self { ..self, has: self.has.update(n, false), net: net2 }",
     );
     let msg = err(&bad, Some("good_only"));
-    assert!(
-        msg.contains("cannot guard with `require` after consuming trait action"),
-        "got: {msg}"
-    );
+    assert!(msg.contains("cannot guard with `require` after consuming trait action"), "got: {msg}");
 }
 
 #[test]
@@ -437,7 +427,8 @@ fn cross_module_traits_expand_and_pin_cleanly() {
 
     let files = MemFiles(HashMap::from([("mem/db.spock", db_mod)]));
     let root = spock_types::SourceRoot::infer("mem/app.spock");
-    let entry = spock_types::Entry { path: "mem/app.spock", source: app_src, root: &root, files: &files };
+    let entry =
+        spock_types::Entry { path: "mem/app.spock", source: app_src, root: &root, files: &files };
     let parsed = spock_syntax::parse(app_src).expect("parses");
 
     let expanded = spock_types::models_in_entry(&parsed, entry);

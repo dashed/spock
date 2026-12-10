@@ -80,13 +80,7 @@ pub(crate) fn plan(program: &Program) -> Vec<PorStepPlan> {
 
     // Observable reads: all fields read by invariants, inductive invariants, constraints, terminal.
     let mut obs_reads = 0u64;
-    for &fid in m
-        .invariants
-        .iter()
-        .chain(&m.inductive)
-        .chain(&m.constraints)
-        .chain(&m.terminal)
-    {
+    for &fid in m.invariants.iter().chain(&m.inductive).chain(&m.constraints).chain(&m.terminal) {
         obs_reads |= analyzer.fn_reads(fid);
     }
 

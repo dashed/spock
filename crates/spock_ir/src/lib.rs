@@ -26,9 +26,9 @@ use serde::{Deserialize, Serialize};
 
 pub mod bitvec;
 mod branching;
+pub mod coi;
 mod past;
 mod probability;
-pub mod coi;
 pub mod sroa;
 mod trace;
 mod validate;
@@ -804,9 +804,7 @@ impl Program {
     /// Returns the index into [`Program::traits`] if `state_field` is a linear opaque `any Trait`
     /// field on `State`.
     pub fn opaque_field_trait(&self, state_field: u32) -> Option<usize> {
-        self.opaque_fields
-            .iter()
-            .find_map(|&(f, t)| (f == state_field).then_some(t as usize))
+        self.opaque_fields.iter().find_map(|&(f, t)| (f == state_field).then_some(t as usize))
     }
 
     /// Returns `(trait_index, SelfMode)` if `action` is a concrete trait action method.
@@ -859,9 +857,11 @@ impl Program {
                 !arms.is_empty() && arms.iter().all(|(_, arm)| self.step_is_det_total(arm))
             }
             Step::Any(branches) if branches.len() == 1 => self.step_is_det_total(&branches[0]),
-            Step::Stop | Step::OneOf { .. } | Step::Random { .. } | Step::Any(_) | Step::Bind { .. } => {
-                false
-            }
+            Step::Stop
+            | Step::OneOf { .. }
+            | Step::Random { .. }
+            | Step::Any(_)
+            | Step::Bind { .. } => false,
         }
     }
 
@@ -873,9 +873,7 @@ impl Program {
                 Type::Bool => true,
                 Type::Def(id) => match &self.def(*id).kind {
                     TypeDefKind::Atoms(atoms) => !atoms.is_empty(),
-                    TypeDefKind::Variant(ctors) => {
-                        ctors.iter().any(|c| c.fields.is_empty())
-                    }
+                    TypeDefKind::Variant(ctors) => ctors.iter().any(|c| c.fields.is_empty()),
                     _ => false,
                 },
                 _ => false,
