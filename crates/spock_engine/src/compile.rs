@@ -664,6 +664,18 @@ impl<'p, 'h, 's> Compiler<'p, 'h, 's> {
         let mut labels = Vec::new();
         let mut s = s;
         loop {
+            // Pre-commit `enabled()` slicing: under `Yield::Flag` (enabledness / fairness /
+            // guard coverage), once we reach a step proved total (cannot stop) and error-free,
+            // it is guaranteed to yield a successor without executing its post-commit body.
+            if let Yield::Flag { reg, mark, done } = y
+                && self.p.step_is_total(s)
+                && !self.hoist.step_can_fail(s)
+            {
+                self.emit(Inst::Const { dst: reg, w: Word::TRUE });
+                self.emit(Inst::StackReset { src: mark });
+                self.emit(Inst::Jump { to: done });
+                break;
+            }
             match s {
                 Step::Let { local, value, then } => {
                     let depth = scope.depth(value);
