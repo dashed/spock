@@ -2,7 +2,7 @@ import { readFileSync, readdirSync } from "node:fs";
 import { join } from "node:path";
 
 export const REPO = "leostera/spock";
-export const NPM = ["spock-cli", "vitest-spock"] as const;
+export const NPM = ["spock-cli", "vitest-spock", "tear-spock"] as const;
 // Cargo remains responsible for dependency order, including target-specific edges.
 export const CRATES = [
   "spock_cache", "spock_ir", "spock_syntax", "spock_engine", "spock_smt",
