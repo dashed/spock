@@ -236,13 +236,13 @@ jobs:
           persist-credentials: false
       - uses: actions/setup-go@v5
         with:
-          go-version-file: integrations/go/go.mod
+          go-version-file: plugins/go/spock-trace/go.mod
       - uses: actions/download-artifact@v4
         with:
           name: spock-linux-x64
           path: ${{ runner.temp }}/spock-bin
-      - name: Run Go trace integration tests
-        working-directory: integrations/go
+      - name: Run Go spock-trace plugin tests
+        working-directory: plugins/go/spock-trace
         env:
           SPOCK_BIN: ${{ runner.temp }}/spock-bin/spock
           CGO_ENABLED: "0"
@@ -252,6 +252,7 @@ jobs:
         run: |
           set -euo pipefail
           chmod +x "$SPOCK_BIN"
+          go vet ./...
           go test -count=1 -timeout 60s ./...
 
   integration-pytest:
@@ -269,16 +270,16 @@ jobs:
         with:
           name: spock-linux-x64
           path: ${{ runner.temp }}/spock-bin
-      - name: Run pytest trace integration tests
-        working-directory: integrations/pytest
+      - name: Run pytest-spock plugin tests
+        working-directory: plugins/pypi/pytest-spock
         env:
           SPOCK_BIN: ${{ runner.temp }}/spock-bin/spock
         run: |
           set -euo pipefail
           chmod +x "$SPOCK_BIN"
           python3 -m venv .venv
-          .venv/bin/pip install -q -r requirements.txt
-          .venv/bin/pytest -v test_stock_ledger.py
+          .venv/bin/pip install -q -e .
+          .venv/bin/pytest -v
 
   integration-jest:
     needs: [rust]
@@ -295,8 +296,8 @@ jobs:
         with:
           name: spock-linux-x64
           path: ${{ runner.temp }}/spock-bin
-      - name: Run Jest trace integration tests
-        working-directory: integrations/jest
+      - name: Run jest-spock plugin tests
+        working-directory: plugins/npm/jest-spock
         env:
           SPOCK_BIN: ${{ runner.temp }}/spock-bin/spock
           SPOCK_CACHE_DIR: ${{ runner.temp }}/spock-cache
@@ -304,9 +305,10 @@ jobs:
         run: |
           set -euo pipefail
           chmod +x "$SPOCK_BIN"
-          npm ci --ignore-scripts
+          npm install --package-lock=false --no-audit --no-fund
+          npm run typecheck
           npm test
-          npm run test:show
+          npm pack --dry-run
 
   integration-ruby:
     needs: [rust]
@@ -323,13 +325,15 @@ jobs:
         with:
           name: spock-linux-x64
           path: ${{ runner.temp }}/spock-bin
-      - name: Run Ruby minitest integration verification (0 -> 1 -> 0)
+      - name: Run Ruby spock-trace gem tests and build
+        working-directory: plugins/rubygems/spock-trace
         env:
           SPOCK_BIN: ${{ runner.temp }}/spock-bin/spock
         run: |
           set -euo pipefail
           chmod +x "$SPOCK_BIN"
-          ruby integrations/ruby/verify.rb
+          ruby -Ilib test/spock_trace_test.rb
+          gem build spock-trace.gemspec
 
   integration-beam:
     needs: [rust]
@@ -346,29 +350,31 @@ jobs:
         with:
           otp-version: "27"
           elixir-version: "1.18"
+          rebar3-version: "3.24"
       - uses: actions/download-artifact@v4
         with:
           name: spock-linux-x64
           path: ${{ runner.temp }}/spock-bin
-      - name: Run Erlang EUnit integration tests
+      - name: Run Erlang spock_trace_erl EUnit tests
+        working-directory: plugins/hexpm/spock_trace_erl
         env:
           SPOCK_BIN: ${{ runner.temp }}/spock-bin/spock
         run: |
           set -euo pipefail
           chmod +x "$SPOCK_BIN"
-          ./integrations/erlang/test.sh
-      - name: Run Elixir ExUnit integration verification (0 -> 2 -> 0)
-        working-directory: integrations/elixir
+          rebar3 eunit
+      - name: Run Elixir spock_trace ExUnit tests
+        working-directory: plugins/hexpm/spock_trace
         env:
           SPOCK_BIN: ${{ runner.temp }}/spock-bin/spock
         run: |
           set -euo pipefail
-          sh scripts/verify.sh
-      - name: Install Gleam 1.19.2 and run Gleam integration tests
-        working-directory: integrations/gleam
+          mix compile --warnings-as-errors
+          mix test
+      - name: Install Gleam 1.19.2 and run Gleam spock_trace_gleam tests
+        working-directory: plugins/hexpm/spock_trace_gleam
         env:
           SPOCK_BIN: ${{ runner.temp }}/spock-bin/spock
-          LEDGER_DROP_CREDIT: "0"
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           set -euo pipefail
@@ -378,7 +384,8 @@ jobs:
             | tar -xz -C "$RUNNER_TEMP/gleam"
           export PATH="$RUNNER_TEMP/gleam:$PATH"
           gleam --version
-          gleam test
+          gleam test --target javascript
+          gleam test --target erlang
 
   integration-kotlin:
     needs: [rust]
@@ -392,36 +399,21 @@ jobs:
         with:
           distribution: temurin
           java-version: "21"
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: "8.13"
       - uses: actions/download-artifact@v4
         with:
           name: spock-linux-x64
           path: ${{ runner.temp }}/spock-bin
-      - name: Install pinned Kotlin/JUnit/Gson and run Kotlin integration tests
-        working-directory: integrations/kotlin
+      - name: Build and test Kotlin spock-trace Maven library
+        working-directory: plugins/maven/spock-trace
         env:
           SPOCK_BIN: ${{ runner.temp }}/spock-bin/spock
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           set -euo pipefail
           chmod +x "$SPOCK_BIN"
-          cache="$RUNNER_TEMP/kotlin-cache"
-          mkdir -p "$cache/jars"
-          curl -fsSL --retry 5 --retry-all-errors -H "Authorization: Bearer $GH_TOKEN" \
-            https://github.com/JetBrains/kotlin/releases/download/v2.5.0/kotlin-compiler-2.5.0.zip -o "$cache/kotlin.zip"
-          curl -fsSL --retry 5 --retry-all-errors \
-            https://repo.maven.apache.org/maven2/org/junit/platform/junit-platform-console-standalone/1.10.1/junit-platform-console-standalone-1.10.1.jar -o "$cache/jars/junit-console.jar"
-          curl -fsSL --retry 5 --retry-all-errors \
-            https://repo.maven.apache.org/maven2/com/google/code/gson/gson/2.13.2/gson-2.13.2.jar -o "$cache/jars/gson.jar"
-          printf '%s  %s\n' \
-            "eed3e0c994d7588d27f74e80c5623a97118006d78ed2c5bb756af97903815a27" "$cache/kotlin.zip" \
-            "b42eaa53d13576d17db5fb8b280722a6ae9e36daf95f4262bc6e96d4cb20725f" "$cache/jars/junit-console.jar" \
-            "dd0ce1b55a3ed2080cb70f9c655850cda86c206862310009dcb5e5c95265a5e0" "$cache/jars/gson.jar" \
-            | sha256sum --check --strict
-          unzip -q "$cache/kotlin.zip" -d "$cache"
-          KOTLIN_HOME="$cache/kotlinc" \
-            JUNIT_CONSOLE_JAR="$cache/jars/junit-console.jar" \
-            GSON_JAR="$cache/jars/gson.jar" \
-            ./run-tests.sh
+          gradle test
 
   integration-csharp:
     needs: [rust]
@@ -435,8 +427,8 @@ jobs:
         with:
           name: spock-linux-x64
           path: ${{ runner.temp }}/spock-bin
-      - name: Install .NET 11.0.100 SDK and run C# xUnit integration tests
-        working-directory: integrations/csharp
+      - name: Install .NET 8 SDK and run Spock.Trace NuGet tests & pack
+        working-directory: plugins/nuget/Spock.Trace
         env:
           SPOCK_BIN: ${{ runner.temp }}/spock-bin/spock
           DOTNET_SKIP_FIRST_TIME_EXPERIENCE: "1"
@@ -446,11 +438,12 @@ jobs:
           set -euo pipefail
           chmod +x "$SPOCK_BIN"
           curl -fsSL https://dot.net/v1/dotnet-install.sh -o "$RUNNER_TEMP/dotnet-install.sh"
-          bash "$RUNNER_TEMP/dotnet-install.sh" --version 11.0.100 --install-dir "$RUNNER_TEMP/dotnet" --architecture x64 --no-path
+          bash "$RUNNER_TEMP/dotnet-install.sh" --channel 8.0 --install-dir "$RUNNER_TEMP/dotnet" --architecture x64 --no-path
           export DOTNET_ROOT="$RUNNER_TEMP/dotnet"
           export PATH="$DOTNET_ROOT:$PATH"
           dotnet --version
-          dotnet test Spock.Trace.csproj --disable-build-servers
+          dotnet test tests/Spock.Trace.Tests/Spock.Trace.Tests.csproj --disable-build-servers
+          dotnet pack src/Spock.Trace/Spock.Trace.csproj -c Release --disable-build-servers
 
   integration-swift:
     runs-on: macos-15
@@ -462,9 +455,9 @@ jobs:
       - uses: dtolnay/rust-toolchain@df2a88e9fe4098bad09cb42c3dec7187f15861fc # master
         with:
           toolchain: "1.100.1"
-      - name: Build spock for macOS and run Swift XCTest integration tests
+      - name: Build spock for macOS and run Swift SpockTrace XCTest tests
         run: |
           set -euo pipefail
           cargo build --release -p spock-cli --locked
           SPOCK_BIN="$PWD/target/release/spock" \
-            swift test --package-path integrations/swift --enable-xctest --disable-swift-testing
+            swift test --package-path plugins/swiftpm/SpockTrace --enable-xctest --disable-swift-testing

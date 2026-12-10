@@ -457,7 +457,7 @@ checks or proves models. Neovim one-line install:
 `return { { "leostera/spock", lazy = false } }`. Highlighting works without the binary;
 the repository's VS Code integration is not a published Marketplace package.
 
-The [ten integration demos](../../integrations/README.md) cover Go, pytest, Jest, Ruby,
+The [ecosystem plugins](../../plugins/README.md) cover Jest, Go, pytest, Ruby,
 Elixir, Erlang, Gleam, Kotlin, C# and Swift. They are unpublished examples, not integration
 packages. Replay model-selected inputs and record independently observed implementation
 post-state; never use model predictions as observations.

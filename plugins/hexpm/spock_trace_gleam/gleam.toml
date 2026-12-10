@@ -1,0 +1,12 @@
+name = "spock_trace_gleam"
+version = "0.15.0"
+description = "Trace recorder and gleeunit bridge for spock trace conformance (Erlang & JavaScript)"
+licences = ["MIT"]
+repository = { type = "github", user = "leostera", repo = "spock", path = "plugins/hexpm/spock_trace_gleam" }
+gleam = ">= 1.19.2"
+
+[dependencies]
+gleam_stdlib = ">= 1.0.0 and < 2.0.0"
+
+[dev_dependencies]
+gleeunit = ">= 1.0.0 and < 2.0.0"

@@ -173,9 +173,9 @@ See [moving from 0.13.0 to 0.14.0](docs/migration.md) before upgrading syntax or
 - [Test generation](docs/rfds/RFD0016-test-generation.md): `spock generate FILE --model NAME --json`
   lists action, guard and write opportunities without searching; `--search` or `--test ID`
   searches within a budget. Replay only inputs and observe the implementation independently.
-- [Ten test-runner demos](integrations/README.md) show trace conformance in Go, pytest,
-  Jest, Ruby, Elixir, Erlang, Gleam, Kotlin, C# and Swift. These are unpublished examples,
-  not new integration packages.
+- [Ecosystem plugins](plugins/README.md) provide publishable trace-conformance packages
+  under `./plugins/<pkg-registry>/<pkg-name>/` for Jest, Go, pytest, Ruby, Elixir,
+  Erlang, Gleam, Kotlin, C# and Swift.
 - [Editor support](editors/README.md) includes one-line Neovim installation, a
   [Tree-sitter grammar](editors/tree-sitter-spock/README.md) with highlighting/fold/indent
   queries for the editor ecosystem, and VS Code. Both start `spock lsp`
