@@ -7,7 +7,7 @@ export const NPM = ["spock-cli", "vitest-spock", "tear-spock"] as const;
 export const CRATES = [
   "spock_cache", "spock_ir", "spock_syntax", "spock_engine", "spock_smt",
   "spock_types", "spock_check", "spock_gpu", "spock_lsp", "spock_report",
-  "spock-cli", "spock_trace",
+  "spock-cli", "spock_trace", "tear_spock",
 ] as const;
 export const TARGETS = {
   "aarch64-apple-darwin": "darwin-arm64",
