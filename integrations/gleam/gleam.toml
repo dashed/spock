@@ -1,10 +1,12 @@
-name = "stock_ledger"
-version = "0.1.0"
-target = "javascript"
+name = "spock_trace_gleam"
+version = "0.15.0"
+description = "Trace recorder and gleeunit bridge for spock trace conformance (Erlang & JavaScript)"
+licences = ["MIT"]
+repository = { type = "github", user = "leostera", repo = "spock", path = "integrations/gleam" }
 gleam = ">= 1.19.2"
 
 [dependencies]
-gleam_stdlib = "== 1.3.1"
+gleam_stdlib = ">= 1.0.0 and < 2.0.0"
 
 [dev_dependencies]
-gleeunit = "== 1.11.0"
+gleeunit = ">= 1.0.0 and < 2.0.0"
