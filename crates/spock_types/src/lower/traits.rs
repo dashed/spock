@@ -14,7 +14,7 @@ use spock_syntax::{
     ast::{self, FnKind, Item, SelfMode, TypeExpr, TypeExprKind},
 };
 
-use super::{Body, Callable, Lowerer, R, TypeName, Unit, err};
+use super::{ActiveImpls, Body, Callable, Lowerer, R, TypeName, Unit, err};
 
 /// Abstract opacity shape of a lowered expression or local.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -126,6 +126,8 @@ pub(crate) fn expand_models(file: &ast::File) -> Vec<String> {
         prefix: String::new(),
         used: None,
         uses: HashMap::new(),
+        imported_items: HashMap::new(),
+        active_impls: ActiveImpls::All,
     };
     expand_models_units(&[single])
 }
@@ -138,6 +140,14 @@ fn qualify_in_units(units: &[Unit<'_>], start: usize, path: &ast::Path) -> Strin
     {
         unit = child;
         rest = &rest[1..];
+    }
+    if let Some((first, tail)) = rest.split_first()
+        && let Some((target, orig)) = units[unit].imported_items.get(&first.text)
+    {
+        let mut segs = Vec::with_capacity(1 + tail.len());
+        segs.push(orig.as_str());
+        segs.extend(tail.iter().map(|s| s.text.as_str()));
+        return format!("{}{}", units[*target].prefix, segs.join("::"));
     }
     let text: Vec<&str> = rest.iter().map(|s| s.text.as_str()).collect();
     format!("{}{}", units[unit].prefix, text.join("::"))
@@ -211,12 +221,14 @@ fn expand_models_units(units: &[Unit<'_>]) -> Vec<String> {
                 }
                 Item::Impl(i) => {
                     if let Some(tr) = &i.trait_path {
-                        let tr_key = qualify_in_units(units, u_idx, tr);
-                        impls_by_trait.entry(tr_key).or_default().push((
-                            u_idx,
-                            i,
-                            q(&i.ty.text),
-                        ));
+                        if unit.active_impls.allows(&i.ty.text) {
+                            let tr_key = qualify_in_units(units, u_idx, tr);
+                            impls_by_trait.entry(tr_key).or_default().push((
+                                u_idx,
+                                i,
+                                q(&i.ty.text),
+                            ));
+                        }
                     } else {
                         for f in &i.items {
                             fn_rets.insert(
@@ -630,17 +642,22 @@ impl<'a> Lowerer<'a> {
                 def.bound = Some(found.ty_id);
                 def.bound_key = Some(found.ty_key.clone());
             } else {
-                let def = self.traits.get(&key).expect("trait");
-                if def.impls.len() == 1 {
-                    let only = def.impls[0].clone();
+                let active: Vec<TraitImpl<'a>> = self.traits[&key]
+                    .impls
+                    .iter()
+                    .filter(|i| self.units[i.unit].active_impls.allows(&i.item.ty.text))
+                    .cloned()
+                    .collect();
+                if active.len() == 1 {
+                    let only = active[0].clone();
                     let def = self.traits.get_mut(&key).expect("trait");
                     def.bound = Some(only.ty_id);
                     def.bound_key = Some(only.ty_key);
-                } else if self.allow_abstract && def.impls.is_empty() {
+                } else if self.allow_abstract && active.is_empty() {
                     // Authoring without a model: synthesize an abstract placeholder so trait
                     // callers typecheck cleanly even before any `impl` is written.
+                    let span = self.traits[&key].item.span;
                     let id = TypeId(self.program.types.len() as u32);
-                    let span = def.item.span;
                     self.program.types.push(ir::TypeDef {
                         name: format!("any {key}"),
                         kind: TypeDefKind::Abstract,
@@ -648,8 +665,8 @@ impl<'a> Lowerer<'a> {
                     });
                     let def = self.traits.get_mut(&key).expect("trait");
                     def.bound = Some(id);
-                } else if self.allow_abstract && !def.impls.is_empty() {
-                    let first = def.impls[0].clone();
+                } else if self.allow_abstract && !active.is_empty() {
+                    let first = active[0].clone();
                     let def = self.traits.get_mut(&key).expect("trait");
                     def.bound = Some(first.ty_id);
                     def.bound_key = Some(first.ty_key);
@@ -677,11 +694,16 @@ impl<'a> Lowerer<'a> {
         if let Some(id) = def.bound {
             return Ok(self.intern(Type::Def(id)));
         }
-        if def.impls.is_empty() {
+        let active: Vec<&TraitImpl<'a>> = def
+            .impls
+            .iter()
+            .filter(|i| self.units[i.unit].active_impls.allows(&i.item.ty.text))
+            .collect();
+        if active.is_empty() {
             return err(span, format!("trait {} has no implementations in scope", path.text()));
         }
         let choices: Vec<String> =
-            def.impls.iter().map(|i| format!("{key}={}", i.ty_key)).collect();
+            active.iter().map(|i| format!("{key}={}", i.ty_key)).collect();
         let model_name = self.model.as_ref().map(|m| m.name.text.as_str()).unwrap_or("model");
         err(
             span,

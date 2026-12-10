@@ -62,46 +62,89 @@ impl Item {
 }
 
 /// `use consensus { type Value = Value; }` or `use lib/paxos as small { const N = 1; }`: the
-/// items of another file under the source root (RFD0020), named `consensus::X`, with the types
-/// and constants it leaves to a model given in terms of this file's.
+/// What items a `use` brings into scope.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum UseImports {
+    /// `use base::net;` or `use base::net::Rpc;` (resolved at load time to either a module
+    /// `base/net.spock` or an item `Rpc` from `base/net.spock`).
+    Path,
+    /// `use base::net::*;` — imports every top-level item from `base/net.spock`.
+    Glob,
+    /// `use base::net::{Rpc, GoodRpc as G};` — imports only the named items.
+    List(Vec<UseSelect>),
+}
+
+/// One item in a selective import list: `Rpc` or `GoodRpc as G`.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct UseSelect {
+    pub name: Ident,
+    pub alias: Option<Ident>,
+    pub span: Span,
+}
+
+impl UseSelect {
+    pub fn local_name(&self) -> &Ident {
+        self.alias.as_ref().unwrap_or(&self.name)
+    }
+}
+
+/// `use base::net;`, `use base::net::Rpc;`, `use base::net::{Rpc, GoodRpc};`, `use base::net::*;`,
+/// or `use voting { type Value = Value; }`: brings another file or selected items under the source
+/// root into scope (RFD0020).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct UseItem {
-    /// The used module's path from the root, without `.spock`.
+    /// The `::`-separated path from the root, without `.spock`.
     pub module: ModulePath,
-    /// `as small`, if written.
+    /// `as small`, if written on a single-path `use`.
     pub alias: Option<Ident>,
+    /// What items this `use` brings into scope.
+    pub imports: UseImports,
     pub givens: Vec<Given>,
     pub span: Span,
 }
 
 impl UseItem {
-    /// The name the module's items are qualified with: the alias, or the module's file name
-    /// (`a` for `use lib/a;`).
+    /// The local name bound by a single-path `use`: the alias, or the last segment
+    /// (`a` for `use lib::a;`, `Rpc` for `use base::net::Rpc;`).
     pub fn name(&self) -> &Ident {
         self.alias.as_ref().unwrap_or(&self.module.file)
     }
 }
 
-/// `consensus` or `lib/paxos`: identifiers separated by `/`, naming `lib/paxos.spock` under
-/// the source root. The grammar has no way to write `..` or a leading `/`, so a module path
-/// never leaves the root lexically (RFD0020).
+/// `consensus` or `lib::paxos`: identifiers separated by `::`, naming `lib/paxos.spock` under
+/// the source root (or an item inside its parent module). The grammar has no way to write `..`
+/// or a leading `/` or `::`, so a module path never leaves the root lexically (RFD0020).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ModulePath {
-    /// The directories under the root, outermost first: `lib` of `lib/paxos`.
+    /// The leading segments, outermost first: `lib` of `lib::paxos`.
     pub dirs: Vec<Ident>,
-    /// The file's name, without `.spock`: `paxos` of `lib/paxos`.
+    /// The last segment: `paxos` of `lib::paxos`.
     pub file: Ident,
     pub span: Span,
 }
 
 impl ModulePath {
-    /// The segments, outermost first, the file's name last.
+    /// The segments, outermost first, the last segment last.
     pub fn segments(&self) -> impl Iterator<Item = &Ident> {
         self.dirs.iter().chain(std::iter::once(&self.file))
     }
 
-    /// The path as written: `lib/paxos`.
+    /// The path without its last segment (`base::net` for `base::net::Rpc`), if it has at least
+    /// two segments.
+    pub fn parent(&self) -> Option<ModulePath> {
+        let mut dirs = self.dirs.clone();
+        let file = dirs.pop()?;
+        let span = dirs.first().map_or(file.span, |first| first.span.to(file.span));
+        Some(ModulePath { dirs, file, span })
+    }
+
+    /// The path as written: `lib::paxos`.
     pub fn text(&self) -> String {
+        self.segments().map(|s| s.text.as_str()).collect::<Vec<_>>().join("::")
+    }
+
+    /// The relative filesystem stem: `lib/paxos`.
+    pub fn file_stem(&self) -> String {
         self.segments().map(|s| s.text.as_str()).collect::<Vec<_>>().join("/")
     }
 }

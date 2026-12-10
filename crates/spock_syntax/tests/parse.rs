@@ -563,3 +563,27 @@ model pinned {
     assert!(formatted.contains("Bag::<Node, Msg> { flight: {} }"), "{formatted}");
     assert_eq!(spock_syntax::format(&formatted).expect("idempotent"), formatted);
 }
+
+#[test]
+fn rust_style_use_imports_parse_and_format() {
+    let source = "\
+use base::net;
+use base::net::Rpc;
+use base::net::Rpc as MyRpc;
+use base::net::{Rpc, GoodRpc as G};
+use base::net::*;
+use base::voting {
+    type Value = Int;
+    const N = 3;
+}
+";
+    let file = parse(source).expect("parses");
+    assert_eq!(file.items.len(), 6);
+    let formatted = spock_syntax::format(source).expect("formats");
+    assert!(formatted.contains("use base::net;"), "{formatted}");
+    assert!(formatted.contains("use base::net::Rpc;"), "{formatted}");
+    assert!(formatted.contains("use base::net::Rpc as MyRpc;"), "{formatted}");
+    assert!(formatted.contains("use base::net::{Rpc, GoodRpc as G};"), "{formatted}");
+    assert!(formatted.contains("use base::net::*;"), "{formatted}");
+    assert_eq!(spock_syntax::format(&formatted).expect("idempotent"), formatted);
+}

@@ -495,20 +495,27 @@ impl<'a> Lowerer<'a> {
             };
             bound_id = Some(found.ty_id);
             bound_key = Some(found.ty_key);
-        } else if matched.len() == 1 {
-            bound_id = Some(matched[0].0.ty_id);
-            bound_key = Some(matched[0].0.ty_key.clone());
-        } else if self.allow_abstract && matched.is_empty() {
-            let id = TypeId(self.program.types.len() as u32);
-            self.program.types.push(ir::TypeDef {
-                name: format!("any {inst_key}"),
-                kind: TypeDefKind::Abstract,
-                span: self.sp(trait_item.span),
-            });
-            bound_id = Some(id);
-        } else if self.allow_abstract && !matched.is_empty() {
-            bound_id = Some(matched[0].0.ty_id);
-            bound_key = Some(matched[0].0.ty_key.clone());
+        } else {
+            let active: Vec<&TraitImpl<'a>> = matched
+                .iter()
+                .map(|(imp, _, _)| imp)
+                .filter(|imp| self.units[imp.unit].active_impls.allows(&imp.item.ty.text))
+                .collect();
+            if active.len() == 1 {
+                bound_id = Some(active[0].ty_id);
+                bound_key = Some(active[0].ty_key.clone());
+            } else if self.allow_abstract && active.is_empty() {
+                let id = TypeId(self.program.types.len() as u32);
+                self.program.types.push(ir::TypeDef {
+                    name: format!("any {inst_key}"),
+                    kind: TypeDefKind::Abstract,
+                    span: self.sp(trait_item.span),
+                });
+                bound_id = Some(id);
+            } else if self.allow_abstract && !active.is_empty() {
+                bound_id = Some(active[0].ty_id);
+                bound_key = Some(active[0].ty_key.clone());
+            }
         }
 
         let trait_subst: HashMap<String, Ty> = trait_item
@@ -628,11 +635,16 @@ impl<'a> Lowerer<'a> {
         if let Some(id) = def.bound {
             return Ok(self.intern(Type::Def(id)));
         }
-        if def.impls.is_empty() {
+        let active: Vec<&TraitImpl<'a>> = def
+            .impls
+            .iter()
+            .filter(|i| self.units[i.unit].active_impls.allows(&i.item.ty.text))
+            .collect();
+        if active.is_empty() {
             return err(span, format!("trait {inst_key} has no implementations in scope"));
         }
         let choices: Vec<String> =
-            def.impls.iter().map(|i| format!("{inst_key}={}", i.ty_key)).collect();
+            active.iter().map(|i| format!("{inst_key}={}", i.ty_key)).collect();
         let model_name = self.model.as_ref().map(|m| m.name.text.as_str()).unwrap_or("model");
         err(
             span,

@@ -312,14 +312,31 @@ impl<'a> Annotator<'a> {
     fn item(&mut self, item: &'a Item) -> Result<(), Diagnostic> {
         match item {
             Item::Use(u) => {
-                // A module path is one name: `lib/a`, never `lib / a`.
+                // Keep `lib::a`, `lib::a::*`, and `lib::a::{..}` tightly glued.
                 let glued: Vec<usize> =
                     self.in_span(u.module.span).skip(1).map(|t| t.index).collect();
                 for i in glued {
                     self.layout.tokens[i].glue_left = true;
                 }
-                if self.find_punct(u.span, Punct::LBrace).is_some() {
-                    self.brace(u.span, Group::Block)?;
+                match &u.imports {
+                    crate::ast::UseImports::Glob => {
+                        let tail = Span { lo: u.module.span.hi, hi: u.span.hi };
+                        if let Some(star) = self.find_punct(tail, Punct::Star) {
+                            self.layout.tokens[star].glue_left = true;
+                        }
+                    }
+                    crate::ast::UseImports::List(_) => {
+                        let tail = Span { lo: u.module.span.hi, hi: u.span.hi };
+                        if let Some(open) = self.find_punct(tail, Punct::LBrace) {
+                            self.layout.tokens[open].glue_left = true;
+                        }
+                        self.brace(u.span, Group::Tight)?;
+                    }
+                    crate::ast::UseImports::Path => {
+                        if self.find_punct(u.span, Punct::LBrace).is_some() {
+                            self.brace(u.span, Group::Block)?;
+                        }
+                    }
                 }
                 for given in &u.givens {
                     match given {

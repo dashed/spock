@@ -423,12 +423,59 @@ impl Parser {
 
     fn use_item(&mut self) -> Result<UseItem> {
         let start = self.expect_kw(Keyword::Use)?;
-        let module = self.module_path()?;
+        const WHAT: &str = "a module's path from the root, as `lib::a`";
+        let mut segments = vec![self.module_segment(WHAT)?];
+        let mut imports = UseImports::Path;
+        while self.eat(Punct::ColonColon) {
+            if self.eat(Punct::Star) {
+                imports = UseImports::Glob;
+                break;
+            }
+            if self.eat(Punct::LBrace) {
+                let selected = self.list(Punct::Comma, Punct::RBrace, |p| {
+                    let name = p.ident("an item name")?;
+                    let alias =
+                        if p.eat_kw(Keyword::As) { Some(p.ident("an alias")?) } else { None };
+                    let span = alias.as_ref().map_or(name.span, |a| name.span.to(a.span));
+                    Ok(UseSelect { name, alias, span })
+                })?;
+                if selected.is_empty() {
+                    return Err(Diagnostic::new(
+                        self.prev_span(),
+                        "expected at least one item in `use ..::{..}`",
+                    ));
+                }
+                imports = UseImports::List(selected);
+                break;
+            }
+            segments.push(self.module_segment("a name after `::`")?);
+        }
+        if self.at(Punct::Slash) {
+            return Err(Diagnostic::new(
+                self.span(),
+                "a module path separates its names with `::`, not `/`: write `use lib::a;`",
+            ));
+        }
+        if self.at(Punct::Dot) {
+            return Err(Diagnostic::new(
+                self.span(),
+                "a module path separates its names with `::` and leaves out `.spock`: write `use lib::a;`",
+            ));
+        }
+        let path_span = segments[0].span.to(segments.last().expect("segment").span);
+        let file = segments.pop().ok_or_else(|| self.unexpected(WHAT))?;
+        let module = ModulePath { dirs: segments, file, span: path_span };
+
+        if imports != UseImports::Path {
+            let end = self.expect(Punct::Semi)?;
+            return Ok(UseItem { module, alias: None, imports, givens: Vec::new(), span: start.to(end) });
+        }
+
         let alias = if self.eat_kw(Keyword::As) { Some(self.ident("a name")?) } else { None };
         let mut givens = Vec::new();
         if !self.at(Punct::LBrace) {
             let end = self.expect(Punct::Semi).map_err(|_| self.unexpected("`{` or `;`"))?;
-            return Ok(UseItem { module, alias, givens, span: start.to(end) });
+            return Ok(UseItem { module, alias, imports, givens, span: start.to(end) });
         }
         self.bump();
         {
@@ -451,34 +498,20 @@ impl Parser {
                 }
             }
         }
-        Ok(UseItem { module, alias, givens, span: start.to(self.prev_span()) })
+        Ok(UseItem { module, alias, imports, givens, span: start.to(self.prev_span()) })
     }
 
-    /// `consensus` or `lib/paxos`: a module's path from the source root (RFD0020).
-    fn module_path(&mut self) -> Result<ModulePath> {
-        const WHAT: &str = "a module's path from the root, as `lib/a`";
-        let mut segments = vec![self.module_segment(WHAT)?];
-        while self.eat(Punct::Slash) {
-            segments.push(self.module_segment("a directory or file name after `/`")?);
-        }
-        if self.at(Punct::Dot) {
-            return Err(Diagnostic::new(
-                self.span(),
-                "a module path separates its names with `/` and leaves out `.spock`: write `use lib/a;`",
-            ));
-        }
-        let span = segments[0].span.to(self.prev_span());
-        let file = segments.pop().ok_or_else(|| self.unexpected(WHAT))?;
-        Ok(ModulePath { dirs: segments, file, span })
-    }
-
-    /// One name of a module path. `..`, `.` and a leading `/` would leave the root, which a
-    /// module path never does.
+    /// One name of a module path. `..`, `.`, `/` and a leading `::` would leave the root, which
+    /// a module path never does.
     fn module_segment(&mut self, what: &str) -> Result<Ident> {
-        if self.at(Punct::Slash) || self.at(Punct::Dot) || self.at(Punct::DotDot) {
+        if self.at(Punct::Slash)
+            || self.at(Punct::Dot)
+            || self.at(Punct::DotDot)
+            || self.at(Punct::ColonColon)
+        {
             return Err(Diagnostic::new(
                 self.span(),
-                "a module path names a file under the root, without `/` first, `.` or `..`: write `use lib/a;`",
+                "a module path names a file under the root, without `::` or `/` first, `.` or `..`: write `use lib::a;`",
             ));
         }
         self.ident(what)

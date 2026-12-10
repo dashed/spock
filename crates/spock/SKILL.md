@@ -213,12 +213,15 @@ finishes: 44 distinct states, depth 7 (97 generated in 0.02 s)
 - `const N: Int;` is given by each model. `const LAST: Int = N - 1;` is derived, and may
   call functions.
 - `type Job = 0..N;` is a range, 0 to N - 1, and `0..=N` includes N.
-- `use lib/other { type T = T; const N = N; }` uses `lib/other.spock` under one fixed
+- `use lib::other { type T = T; const N = N; }` uses `lib/other.spock` under one fixed
   source root, not relative to each importer. Its names take the last segment's prefix,
-  as in `other::State`, or an alias: `use lib/other as o { .. }`. The default root is the
-  containing `spec` directory, otherwise the entry's directory; `--root DIR` overrides it.
-  Slash-separated identifiers have an implicit `.spock` suffix; absolute paths, `..`,
-  escaping symlinks and import cycles are rejected. Shared dependencies are allowed.
+  as in `other::State`, or an alias: `use lib::other as o { .. }`. You can also import items
+  directly (`use base::net::Rpc;`, `use base::net::{Rpc, GoodRpc as G};`, `use base::net::*;`);
+  selective imports activate only the named structs' trait implementations for model expansion,
+  and diamond `use`s share parameter-free modules. The default root is the containing `spec`
+  directory, otherwise the entry's directory; `--root DIR` overrides it. `::`-separated
+  identifiers have an implicit `.spock` suffix; leading `::` or `/`, `..`, escaping symlinks
+  and import cycles are rejected.
 
 Every declaration writes its type: struct fields, constants, and the parameters and result
 of every function and action. A `let` takes the type of its value. An empty `{}`, `[]` or

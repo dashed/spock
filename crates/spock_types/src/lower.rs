@@ -260,19 +260,103 @@ fn lower_prepared(
     Ok(crate::Loaded { program: lowerer.program, expect: lowerer.expect })
 }
 
-/// A file the check reads, once for each `use` of it, with the names it's used under.
+/// Which structs' `impl Trait` blocks in a unit are activated for automatic model expansion.
+#[derive(Clone, Debug)]
+pub(super) enum ActiveImpls {
+    /// Entry unit or a unit imported whole-module (`use base::net;`) or glob (`use base::net::*;`).
+    All,
+    /// Unit imported selectively (`use base::net::{Rpc, GoodRpc};`): only listed structs are active.
+    Only(HashSet<String>),
+    /// Unit only reachable transitively (not directly imported by the entry file).
+    None,
+}
+
+impl ActiveImpls {
+    pub(super) fn allows(&self, struct_name: &str) -> bool {
+        match self {
+            ActiveImpls::All => true,
+            ActiveImpls::Only(set) => set.contains(struct_name),
+            ActiveImpls::None => false,
+        }
+    }
+
+    fn activate_all(&mut self) {
+        *self = ActiveImpls::All;
+    }
+
+    fn activate_one(&mut self, name: &str) {
+        match self {
+            ActiveImpls::All => {}
+            ActiveImpls::Only(set) => {
+                set.insert(name.to_owned());
+            }
+            ActiveImpls::None => {
+                let mut set = HashSet::new();
+                set.insert(name.to_owned());
+                *self = ActiveImpls::Only(set);
+            }
+        }
+    }
+}
+
+/// A file the check reads, once for each parameterized `use` of it (and shared across diamond
+/// no-given `use`s so traits and types match across modules).
 pub(super) struct Unit<'a> {
     pub(super) file: &'a ast::File,
     pub(super) path: String,
     /// Its index in [`ir::Program::files`], for spans.
     pub(super) index: u32,
-    /// What its items' names start with: nothing for the file checked, `consensus::` for the
-    /// file `use consensus` reads, `consensus::other::` for one that file uses.
+    /// What its items' names start with: nothing for the file checked, `net::` or `base::net::`
+    /// for used modules.
     pub(super) prefix: String,
     /// The `use` that reads it, and the unit that has the `use`, where its givens are lowered.
     pub(super) used: Option<(&'a ast::UseItem, usize)>,
-    /// The names of its `use`s, and their units.
+    /// Qualified module aliases (`use base::net;` -> `"net" -> unit_idx`).
     pub(super) uses: HashMap<String, usize>,
+    /// Unqualified item imports (`use base::net::Rpc;`, `use base::net::{..};`, `use base::net::*;`):
+    /// `local_name -> (target_unit, original_name)`.
+    pub(super) imported_items: HashMap<String, (usize, String)>,
+    /// Which trait impls in this unit are active for model auto-expansion.
+    pub(super) active_impls: ActiveImpls,
+}
+
+fn file_has_unbound_params(file: &ast::File) -> bool {
+    file.items.iter().any(|item| match item {
+        Item::Type(t) => matches!(t.def, ast::TypeDef::Atoms),
+        Item::Const(c) => c.value.is_none(),
+        _ => false,
+    })
+}
+
+/// Top-level item names declared in `file` (for validating selective imports and expanding globs).
+fn file_exports(file: &ast::File) -> (HashSet<String>, Vec<String>) {
+    let mut set = HashSet::new();
+    let mut glob = Vec::new();
+    let mut add = |name: &str, in_glob: bool| {
+        set.insert(name.to_owned());
+        if in_glob {
+            glob.push(name.to_owned());
+        }
+    };
+    for item in &file.items {
+        match item {
+            Item::Type(t) => {
+                add(&t.name.text, true);
+                if let ast::TypeDef::Variant(ctors) = &t.def {
+                    for c in ctors {
+                        add(&c.name.text, true);
+                    }
+                }
+            }
+            Item::Struct(s) => add(&s.name.text, true),
+            Item::Trait(t) => add(&t.name.text, true),
+            Item::Const(c) => add(&c.name.text, true),
+            Item::Fn(f) => add(&f.name.text, true),
+            Item::Spec(s) => add(&s.name.text, true),
+            _ => {}
+        }
+    }
+    (set, glob)
 }
 
 /// The file checked, and a unit for each `use`, in its file and in the files it uses.
@@ -289,22 +373,18 @@ pub(super) fn units<'a>(
         prefix: String::new(),
         used: None,
         uses: HashMap::new(),
+        imported_items: HashMap::new(),
+        active_impls: ActiveImpls::All,
     }];
+    // Share parameter-free units across diamond `use`s (`file_index -> unit_idx`).
+    let mut shared_units: HashMap<u32, usize> = HashMap::new();
     let mut next = 0;
     while next < units.len() {
         let parent = next;
         next += 1;
         let (parent_file, parent_path) = (units[parent].file, units[parent].path.clone());
         for u in crate::files::uses(parent_file) {
-            let name = u.name();
-            if units[parent].uses.contains_key(&name.text) {
-                return Err(Diagnostic::new(
-                    name.span,
-                    format!("this file uses a file as {} twice; name one `as` another", name.text),
-                )
-                .in_file(&parent_path));
-            }
-            let Some(source) = graph.used(u) else {
+            let Some((source, resolved)) = graph.resolve(&parent_path, u) else {
                 let module = u.module.text();
                 return Err(Diagnostic::new(
                     u.module.span,
@@ -314,23 +394,116 @@ pub(super) fn units<'a>(
             };
             let used_path = source.path.clone();
             let index = match paths.iter().position(|p| *p == used_path) {
-                Some(i) => i,
+                Some(i) => i as u32,
                 None => {
                     paths.push(used_path.clone());
-                    paths.len() - 1
+                    (paths.len() - 1) as u32
                 }
             };
-            let prefix = format!("{}{}::", units[parent].prefix, name.text);
-            let child = units.len();
-            units[parent].uses.insert(name.text.clone(), child);
-            units.push(Unit {
-                file: &source.file,
-                path: used_path,
-                index: index as u32,
-                prefix,
-                used: Some((u, parent)),
-                uses: HashMap::new(),
-            });
+            let shareable = u.givens.is_empty() && !file_has_unbound_params(&source.file);
+            let child = if shareable && let Some(&existing) = shared_units.get(&index) {
+                existing
+            } else {
+                let prefix = if shareable {
+                    format!("{}::", resolved.module_name())
+                } else {
+                    format!("{}{}::", units[parent].prefix, u.name().text)
+                };
+                let id = units.len();
+                if shareable {
+                    shared_units.insert(index, id);
+                }
+                units.push(Unit {
+                    file: &source.file,
+                    path: used_path,
+                    index,
+                    prefix,
+                    used: Some((u, parent)),
+                    uses: HashMap::new(),
+                    imported_items: HashMap::new(),
+                    active_impls: ActiveImpls::None,
+                });
+                id
+            };
+
+            let (exports, glob_names) = file_exports(&source.file);
+            match (&u.imports, resolved) {
+                (ast::UseImports::Path, crate::files::ResolvedUse::Module { .. }) => {
+                    let name = u.name();
+                    if units[parent].uses.contains_key(&name.text) {
+                        return Err(Diagnostic::new(
+                            name.span,
+                            format!(
+                                "this file uses a file as {} twice; name one `as` another",
+                                name.text
+                            ),
+                        )
+                        .in_file(&parent_path));
+                    }
+                    units[parent].uses.insert(name.text.clone(), child);
+                    if parent == 0 {
+                        units[child].active_impls.activate_all();
+                    }
+                }
+                (ast::UseImports::Path, crate::files::ResolvedUse::Item { module_name, item, .. }) => {
+                    if !exports.contains(item) {
+                        return Err(Diagnostic::new(
+                            u.module.file.span,
+                            format!("module {module_name} has no item `{item}`"),
+                        )
+                        .in_file(&parent_path));
+                    }
+                    let local = u.name();
+                    if units[parent].imported_items.contains_key(&local.text) {
+                        return Err(Diagnostic::new(
+                            local.span,
+                            format!("`{}` is imported twice; rename one with `as`", local.text),
+                        )
+                        .in_file(&parent_path));
+                    }
+                    units[parent].imported_items.insert(local.text.clone(), (child, item.clone()));
+                    if parent == 0 {
+                        units[child].active_impls.activate_one(item);
+                    }
+                }
+                (ast::UseImports::List(list), _) => {
+                    let module_name = resolved.module_name();
+                    for sel in list {
+                        if !exports.contains(&sel.name.text) {
+                            return Err(Diagnostic::new(
+                                sel.name.span,
+                                format!("module {module_name} has no item `{}`", sel.name.text),
+                            )
+                            .in_file(&parent_path));
+                        }
+                        let local = sel.local_name();
+                        if units[parent].imported_items.contains_key(&local.text) {
+                            return Err(Diagnostic::new(
+                                local.span,
+                                format!(
+                                    "`{}` is imported twice; rename one with `as`",
+                                    local.text
+                                ),
+                            )
+                            .in_file(&parent_path));
+                        }
+                        units[parent]
+                            .imported_items
+                            .insert(local.text.clone(), (child, sel.name.text.clone()));
+                        if parent == 0 {
+                            units[child].active_impls.activate_one(&sel.name.text);
+                        }
+                    }
+                }
+                (ast::UseImports::Glob, _) => {
+                    for name in glob_names {
+                        units[parent].imported_items.entry(name.clone()).or_insert((child, name));
+                    }
+                    if parent == 0 {
+                        units[child].active_impls.activate_all();
+                    }
+                }
+            }
         }
     }
     Ok(units)
@@ -796,9 +969,9 @@ impl<'a> Lowerer<'a> {
         format!("{}{}", self.unit().prefix, name)
     }
 
-    /// The unit a path's leading names of `use`s lead to, from the current unit, and the rest
-    /// of the path: `consensus::State` is `State` in the unit of `use consensus`.
-    fn scoped<'p>(&self, path: &'p ast::Path) -> (usize, &'p [ast::Ident]) {
+    /// Resolves `path` from the current unit through both module `uses` (`net::Rpc`) and
+    /// selective/glob `imported_items` (`Rpc`, `MyRpc::init`).
+    fn resolve_path(&self, path: &ast::Path) -> (usize, Vec<String>) {
         let mut unit = self.cur;
         let mut rest = path.segments.as_slice();
         while rest.len() > 1
@@ -807,14 +980,21 @@ impl<'a> Lowerer<'a> {
             unit = child;
             rest = &rest[1..];
         }
-        (unit, rest)
+        if let Some((first, tail)) = rest.split_first()
+            && let Some((target, orig)) = self.units[unit].imported_items.get(&first.text)
+        {
+            let mut segs = Vec::with_capacity(1 + tail.len());
+            segs.push(orig.clone());
+            segs.extend(tail.iter().map(|s| s.text.clone()));
+            return (*target, segs);
+        }
+        (unit, rest.iter().map(|s| s.text.clone()).collect())
     }
 
     /// The qualified name a path means.
     fn qualify(&self, path: &ast::Path) -> String {
-        let (unit, rest) = self.scoped(path);
-        let text: Vec<&str> = rest.iter().map(|s| s.text.as_str()).collect();
-        format!("{}{}", self.units[unit].prefix, text.join("::"))
+        let (unit, rest) = self.resolve_path(path);
+        format!("{}{}", self.units[unit].prefix, rest.join("::"))
     }
 
     fn sp(&self, span: Span) -> ir::Span {
@@ -1073,7 +1253,7 @@ impl<'a> Lowerer<'a> {
                 return Ok((ty, parent));
             }
         }
-        let file = u.module.text();
+        let file = u.module.file_stem();
         Err(Diagnostic::new(
             u.span,
             format!(
@@ -1096,7 +1276,7 @@ impl<'a> Lowerer<'a> {
                 return Ok((value, parent));
             }
         }
-        let file = u.module.text();
+        let file = u.module.file_stem();
         Err(Diagnostic::new(
             u.span,
             format!(
@@ -1148,7 +1328,7 @@ impl<'a> Lowerer<'a> {
                     };
                     return in_parent(Diagnostic::new(
                         span,
-                        format!("{}.spock has no {what} to give", u.module.text()),
+                        format!("{}.spock has no {what} to give", u.module.file_stem()),
                     ));
                 }
             }
@@ -1359,7 +1539,7 @@ impl<'a> Lowerer<'a> {
         if !args.is_empty() {
             return None;
         }
-        let (unit, rest) = self.scoped(path);
+        let (unit, rest) = self.resolve_path(path);
         if rest.len() != 1 {
             return None;
         }
@@ -1400,11 +1580,11 @@ impl<'a> Lowerer<'a> {
                 Ok(self.intern(Type::Range { lo, hi }))
             }
             TypeExprKind::Path(path, args) => {
-                let (unit, rest) = self.scoped(path);
+                let (unit, rest) = self.resolve_path(path);
                 if rest.len() != 1 {
                     return err(path.span, format!("there's no type {}", path.text()));
                 }
-                let qkey = self.qualify(path);
+                let qkey = format!("{}{}", self.units[unit].prefix, rest[0]);
                 if unit == self.cur && args.is_empty() {
                     let name = path.last();
                     if let Some(&sub) = self.ty_subst.get(&name.text) {
@@ -2673,11 +2853,14 @@ impl<'a> Lowerer<'a> {
             let ty = b.ty(local);
             return Ok(self.mk(K::Local(local), ty, span));
         }
-        if let (unit, [name]) = self.scoped(path) {
-            let key = format!("{}{}", self.units[unit].prefix, name.text);
-            if let Some((id, _)) = self.consts.get(&key).copied() {
-                let ty = self.const_ty(&key, name.span)?;
-                return Ok(self.mk(K::Const(id), ty, span));
+        {
+            let (unit, rest) = self.resolve_path(path);
+            if rest.len() == 1 {
+                let key = format!("{}{}", self.units[unit].prefix, rest[0]);
+                if let Some((id, _)) = self.consts.get(&key).copied() {
+                    let ty = self.const_ty(&key, path.last().span)?;
+                    return Ok(self.mk(K::Const(id), ty, span));
+                }
             }
         }
         if let [name] = path.segments.as_slice()
@@ -2738,37 +2921,35 @@ impl<'a> Lowerer<'a> {
     /// The constructor `path` names, if it names one: `Read`, `Pc::Read`, `None`.
     fn resolve_ctor(&mut self, path: &ast::Path, want: Option<Ty>) -> R<Option<(TypeId, u32)>> {
         let span = path.span;
-        let (unit, rest) = self.scoped(path);
+        let (unit, rest) = self.resolve_path(path);
         let prefix = self.units[unit].prefix.clone();
-        match rest {
+        match rest.as_slice() {
             [name] => {
                 if let Some(w) = want
                     && let Some((id, ctors)) = self.variant_ctors(w)
-                    && let Some(i) = ctors.iter().position(|c| c.name == name.text)
+                    && let Some(i) = ctors.iter().position(|c| c.name == *name)
                 {
                     return Ok(Some((id, i as u32)));
                 }
-                if name.text == "None" || name.text == "Some" {
+                if name == "None" || name == "Some" {
                     return err(
                         span,
                         format!(
-                            "{} needs a type here, such as a field's or a parameter's",
-                            name.text
+                            "{name} needs a type here, such as a field's or a parameter's"
                         ),
                     );
                 }
-                match self.ctors.get(&format!("{prefix}{}", name.text)).map(Vec::as_slice) {
+                match self.ctors.get(&format!("{prefix}{name}")).map(Vec::as_slice) {
                     Some([one]) => Ok(Some(*one)),
                     Some(many) if many.len() > 1 => {
                         let types: Vec<String> = many
                             .iter()
-                            .map(|(id, _)| format!("{}::{}", self.program.def(*id).name, name.text))
+                            .map(|(id, _)| format!("{}::{name}", self.program.def(*id).name))
                             .collect();
                         err(
                             span,
                             format!(
-                                "{} is a constructor of several types; write {}",
-                                name.text,
+                                "{name} is a constructor of several types; write {}",
                                 types.join(" or ")
                             ),
                         )
@@ -2777,24 +2958,26 @@ impl<'a> Lowerer<'a> {
                 }
             }
             [ty, name] => {
-                let key = format!("{prefix}{}", ty.text);
+                let key = format!("{prefix}{ty}");
+                let name_span = path.last().span;
                 if self.generic_types.contains_key(&key)
                     && let Some(w) = want
                     && let Some((id, ctors)) = self.variant_ctors(w)
                     && self.mono_origin.get(&id).is_some_and(|(orig, _)| orig == &key)
                 {
-                    return match ctors.iter().position(|c| c.name == name.text) {
+                    return match ctors.iter().position(|c| c.name == *name) {
                         Some(i) => Ok(Some((id, i as u32))),
                         None => {
-                            err(name.span, format!("{} has no constructor {}", ty.text, name.text))
+                            err(name_span, format!("{ty} has no constructor {name}"))
                         }
                     };
                 }
+                let ty_ident = ast::Ident { text: ty.clone(), span: path.span };
                 let id = match self.types.get(&key).copied() {
                     Some(TypeName::Def(id)) => id,
                     // `Color::Black`, where `type Color = lib::Color;`.
                     Some(TypeName::Alias(..)) => {
-                        let aliased = self.type_named(&key, ty)?;
+                        let aliased = self.type_named(&key, &ty_ident)?;
                         match *self.program.ty(aliased) {
                             Type::Def(id) => id,
                             _ => return Ok(None),
@@ -2805,9 +2988,9 @@ impl<'a> Lowerer<'a> {
                 let TypeDefKind::Variant(ctors) = &self.program.def(id).kind else {
                     return Ok(None);
                 };
-                match ctors.iter().position(|c| c.name == name.text) {
+                match ctors.iter().position(|c| c.name == *name) {
                     Some(i) => Ok(Some((id, i as u32))),
-                    None => err(name.span, format!("{} has no constructor {}", ty.text, name.text)),
+                    None => err(name_span, format!("{ty} has no constructor {name}")),
                 }
             }
             _ => Ok(None),
@@ -2857,9 +3040,11 @@ impl<'a> Lowerer<'a> {
         // A struct (possibly generic via `Bag::<Node, Msg> { .. }` or expected `want`).
         let named = match this {
             Some(found) => Some(found),
-            None => match self.scoped(path) {
-                (unit, [name]) => {
-                    let key = format!("{}{}", self.units[unit].prefix, name.text);
+            None => {
+                let (unit, rest) = self.resolve_path(path);
+                if rest.len() == 1 {
+                    let name = path.last();
+                    let key = format!("{}{}", self.units[unit].prefix, rest[0]);
                     if self.generic_structs.contains_key(&key) {
                         if !type_args.is_empty() {
                             let ty = self.instantiate_generic_struct(&key, type_args, path.span)?;
@@ -2892,9 +3077,10 @@ impl<'a> Lowerer<'a> {
                             _ => None,
                         }
                     }
+                } else {
+                    None
                 }
-                _ => None,
-            },
+            }
         };
         if let Some((id, name)) = named
             && let TypeDefKind::Struct(decls) = self.program.def(id).kind.clone()
@@ -3201,13 +3387,13 @@ impl<'a> Lowerer<'a> {
         }
         // Trait associated function call: `Net::empty()` (when `fn`, not `action`).
         if path.segments.len() >= 2 {
-            let (unit, rest) = self.scoped(path);
+            let (unit, rest) = self.resolve_path(path);
             if rest.len() == 2 {
-                let trait_key = format!("{}{}", self.units[unit].prefix, rest[0].text);
+                let trait_key = format!("{}{}", self.units[unit].prefix, rest[0]);
                 if let Some(sig) = self
                     .traits
                     .get(&trait_key)
-                    .and_then(|tr| tr.methods.get(&rest[1].text))
+                    .and_then(|tr| tr.methods.get(&rest[1]))
                     .cloned()
                 {
                     if sig.self_mode.is_some() {
@@ -3215,7 +3401,7 @@ impl<'a> Lowerer<'a> {
                             span,
                             format!(
                                 "`{trait_key}::{}` takes `self`; call it as a method on `any {trait_key}`",
-                                rest[1].text
+                                rest[1]
                             ),
                         );
                     }
@@ -3230,7 +3416,7 @@ impl<'a> Lowerer<'a> {
                             span,
                             format!(
                                 "`{trait_key}::{}` is a `spec fn` and cannot be called in an action",
-                                rest[1].text
+                                rest[1]
                             ),
                         );
                     }
@@ -3260,10 +3446,10 @@ impl<'a> Lowerer<'a> {
         let callable = match self.callables.get(&key).cloned() {
             Some(c) => Some(c),
             None if path.segments.len() >= 2 => {
-                let (unit, rest) = self.scoped(path);
+                let (unit, rest) = self.resolve_path(path);
                 if rest.len() == 2 {
-                    let ty_key = format!("{}{}", self.units[unit].prefix, rest[0].text);
-                    self.concrete_trait_callable(&ty_key, &rest[1].text, span)?
+                    let ty_key = format!("{}{}", self.units[unit].prefix, rest[0]);
+                    self.concrete_trait_callable(&ty_key, &rest[1], span)?
                 } else {
                     None
                 }
@@ -4940,9 +5126,9 @@ impl<'a> Lowerer<'a> {
                 let ExprKind::Path(path) = &callee.kind else { return Ok(None) };
                 // Trait associated action call, e.g. `Net::init()`.
                 if path.segments.len() >= 2 {
-                    let (unit, rest) = self.scoped(path);
+                    let (unit, rest) = self.resolve_path(path);
                     if rest.len() == 2 {
-                        let base_key = format!("{}{}", self.units[unit].prefix, rest[0].text);
+                        let base_key = format!("{}{}", self.units[unit].prefix, rest[0]);
                         let trait_key = if self.traits.contains_key(&base_key) {
                             base_key
                         } else if self.generic_traits.contains_key(&base_key)
@@ -4956,7 +5142,7 @@ impl<'a> Lowerer<'a> {
                         if let Some(sig) = self
                             .traits
                             .get(&trait_key)
-                            .and_then(|tr| tr.methods.get(&rest[1].text))
+                            .and_then(|tr| tr.methods.get(&rest[1]))
                             .cloned()
                         {
                             if sig.kind != FnKind::Action {
@@ -4967,7 +5153,7 @@ impl<'a> Lowerer<'a> {
                                     e.span,
                                     format!(
                                         "`{trait_key}::{}` takes `self`; call it as a method on `any {trait_key}`",
-                                        rest[1].text
+                                        rest[1]
                                     ),
                                 );
                             }
@@ -4993,10 +5179,10 @@ impl<'a> Lowerer<'a> {
                 let callable = match self.callables.get(&key).cloned() {
                     Some(c) => Some(c),
                     None if path.segments.len() >= 2 => {
-                        let (unit, rest) = self.scoped(path);
+                        let (unit, rest) = self.resolve_path(path);
                         if rest.len() == 2 {
-                            let ty_key = format!("{}{}", self.units[unit].prefix, rest[0].text);
-                            self.concrete_trait_callable(&ty_key, &rest[1].text, e.span)?
+                            let ty_key = format!("{}{}", self.units[unit].prefix, rest[0]);
+                            self.concrete_trait_callable(&ty_key, &rest[1], e.span)?
                         } else {
                             None
                         }
