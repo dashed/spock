@@ -176,7 +176,7 @@ See [moving from 0.13.0 to 0.14.0](docs/migration.md) before upgrading syntax or
 - [Ten test-runner demos](integrations/README.md) show trace conformance in Go, pytest,
   Jest, Ruby, Elixir, Erlang, Gleam, Kotlin, C# and Swift. These are unpublished examples,
   not new integration packages.
-- [Editor support](editors/README.md) includes one-line Neovim installation, a
+- [Editor support](editors/README.md) includes a [Neovim plugin](editors/spock.nvim/README.md), a
   [Tree-sitter grammar](editors/tree-sitter-spock/README.md) with highlighting/fold/indent
   queries for the editor ecosystem, and VS Code. Both start `spock lsp`
   ([RFD0023](docs/rfds/RFD0023-language-server.md)) for the compiler's diagnostics, hover,

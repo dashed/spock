@@ -453,8 +453,8 @@ commands do not read this configuration, and it does not relocate `./spec` or im
 
 `spock lsp` runs a stdio authoring server: compiler diagnostics, hover, inlay types,
 formatting, document symbols and definitions, including unsaved imported buffers. It never
-checks or proves models. Neovim one-line install:
-`return { { "leostera/spock", lazy = false } }`. Highlighting works without the binary;
+checks or proves models. The Neovim plugin lives in `editors/spock.nvim` (see its README
+for the lazy.nvim `config` hook adding it to `rtp`). Highlighting works without the binary;
 the repository's VS Code integration is not a published Marketplace package.
 
 The [ten integration demos](../../integrations/README.md) cover Go, pytest, Jest, Ruby,

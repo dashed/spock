@@ -303,8 +303,8 @@ the [migration guide](${MIGRATION_GUIDE}) covers moving existing 0.13.0 specs.
   \`--config FILE\` selects one file and \`--no-config\` opts out. Unknown keys are errors.
   Other commands do not load this config, and it does not relocate \`./spec\` or imports.
 - **Authoring tools.** \`spock lsp\` supplies compiler diagnostics, hover, inlay types,
-  formatting, symbols and definitions without model checking or proving. Neovim install:
-  \`return { { "leostera/spock", lazy = false } }\`. Tree-sitter and regex highlighting
+  formatting, symbols and definitions without model checking or proving. The Neovim plugin
+  lives in [\`editors/spock.nvim\`](https://github.com/leostera/spock/tree/main/editors/spock.nvim). Tree-sitter and regex highlighting
   work without the CLI. The repository's VS Code extension is not on the Marketplace.
 - **Ten test-runner demos.** The [integration examples](https://github.com/leostera/spock/tree/v${EXAMPLES_VERSION}/integrations)
   cover Go, pytest, Jest, Ruby, Elixir, Erlang, Gleam, Kotlin, C# and Swift. They are
