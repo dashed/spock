@@ -52,6 +52,11 @@ function normalizeCoreFixture(root: string): void {
     write(root, path, JSON.stringify(pkg, null, 2) + "\n");
   }
   write(root, "CITATION.cff", read(root, "CITATION.cff").replace(/^version: "[^"]+"/m, 'version: "0.13.0"'));
+  // The live site is promoted for whatever release is current; the fixture is promoted for 0.14.0.
+  const preview = "sites/spock.leostera.dev/src/preview.ts", book = "sites/spock.leostera.dev/src/book/render.ts";
+  write(root, preview, read(root, preview).replace(/(export const EXAMPLES_VERSION = ')[^']+(';)/, "$10.14.0$2"));
+  write(root, book, read(root, book).replace(/>Spock \d+\.\d+\.0<\/a>/g, ">Spock 0.14.0</a>")
+    .replace(/\/tree\/v\d+\.\d+\.0/g, "/tree/v0.14.0"));
 }
 function replace(root: string, path: string, before: string, after: string): void {
   const text = read(root, path);

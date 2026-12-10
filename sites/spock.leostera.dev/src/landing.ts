@@ -22,7 +22,7 @@ const HOOKS = [
     summary: 'reads tracing, log and OpenTelemetry events in cargo test.',
     code: `// Cargo.toml
 // [dev-dependencies]
-// spock_trace = { version = "0.15", features = ["tracing"] }
+// spock_trace = { version = "0.14", features = ["tracing"] }
 
 // The coordinator logs each step with plain tracing events:
 tracing::info!(target: "spock", action = "prepare", arg = rm.name());
