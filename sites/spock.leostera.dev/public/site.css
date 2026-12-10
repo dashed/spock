@@ -984,6 +984,7 @@ td.us { font-weight: 700; color: var(--ink); }
   .hero-grid, .band-head, .code-split, .turn {
     grid-template-columns: minmax(0, 1fr);
   }
+  .hero-chart-mascot { display: none; }
   .code-pane + .code-pane { border-left: 0; border-top: 1px solid var(--code-border); }
 }
 
