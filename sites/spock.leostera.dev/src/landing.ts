@@ -299,7 +299,7 @@ export function landing(): string {
 <link rel="preload" href="/fonts/bricolage.woff2" as="font" type="font/woff2" crossorigin>
 <link rel="stylesheet" href="/site.css">
 <script src="/site.js" defer></script>
-<title>spock — formal verification for agents &amp; your existing toolchain</title>
+<title>spock — a fast formal verification toolkit for agents</title>
 </head>
 <body>
 <header class="topbar">
@@ -322,8 +322,8 @@ export function landing(): string {
 <section class="hero">
   <div class="container hero-grid">
     <div class="hero-copy">
-      <h1 id="title">Formal verification <span class="hero-accent">for agents</span> and your existing toolchain.</h1>
-      <p class="hero-lede">Write one typed <code>.spock</code> spec. Exhaustively check every state on CPU or GPU, prove invariants for any <em>N</em>, and hold real code to the spec in your test runner.</p>
+      <h1 id="title">Spock is a <em class="hero-accent">fast</em> formal verification toolkit for agents.</h1>
+      <p class="hero-lede">Modeling language, CPU/GPU model checker, prover, trace verifier, and DST adapters. All in one binary.</p>
       ${onboardBlock()}
     </div>
     <div class="hero-chart-col">

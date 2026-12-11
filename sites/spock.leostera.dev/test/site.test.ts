@@ -23,7 +23,7 @@ describe('spock.leostera.dev worker', () => {
     expect(res!.headers.get('content-type')).toContain('text/html');
     expect(res!.headers.get('content-security-policy')).toContain("default-src 'none'");
     const html = await res!.text();
-    expect(html).toContain('<h1 id="title">Formal verification');
+    expect(html).toContain('<h1 id="title">Spock is a <em class="hero-accent">fast</em> formal verification toolkit for agents.</h1>');
     expect(html).toContain('The fastest loop from idea to correct programs');
     expect(html).toContain('How Spock compares');
     expect(html).toContain('LemmaScript');
