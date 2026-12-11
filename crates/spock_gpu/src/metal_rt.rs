@@ -9,19 +9,28 @@
 //! - **Slab mode (`total_bits > 62`)**: stores full `STATE_WORDS` exact states in `seen_slab`
 //!   indexed by 32-bit `seen_table` slots.
 
-use std::{mem, ptr, time::Instant};
+use std::{
+    fs, mem,
+    path::{Path, PathBuf},
+    ptr,
+    sync::{
+        OnceLock,
+        atomic::{AtomicU64, Ordering},
+    },
+    time::Instant,
+};
 
 use metal::{
-    Buffer, ComputePipelineState, Device, MTLCommandBufferStatus, MTLResourceOptions,
-    MTLResourceUsage, MTLSize, ResourceRef,
+    BinaryArchiveDescriptor, Buffer, ComputePipelineDescriptor, ComputePipelineState, Device,
+    MTLCommandBufferStatus, MTLResourceOptions, MTLResourceUsage, MTLSize, ResourceRef, URL,
 };
 
 use crate::{
     eval::PackedOutcome,
     lower::PackedProgram,
     msl::{
-        emit_msl, emit_msl_inline62, emit_msl_inline62_scatter, emit_msl_quot32_scatter,
-        emit_msl_slab_partitioned,
+        emit_msl, emit_msl_dense, emit_msl_inline62, emit_msl_inline62_scatter,
+        emit_msl_quot32_scatter, emit_msl_slab_partitioned,
     },
 };
 
@@ -338,16 +347,7 @@ fn compile_library_with_deadline(
             let lib = device
                 .new_library_with_source(&msl, &opts)
                 .map_err(|e| format!("Metal MSL compile failed: {e}"))?;
-            let mut pipes = Vec::with_capacity(kernel_names.len());
-            for &name in kernel_names {
-                let f = lib
-                    .get_function(name, None)
-                    .map_err(|e| format!("missing kernel {name}: {e}"))?;
-                let p = device
-                    .new_compute_pipeline_state_with_function(&f)
-                    .map_err(|e| format!("pipeline {name}: {e}"))?;
-                pipes.push(p);
-            }
+            let pipes = compile_pipelines_cached(&device, &lib, &msl, kernel_names)?;
             Ok((lib, pipes))
         })();
         let _ = tx.send(res);
@@ -356,6 +356,150 @@ fn compile_library_with_deadline(
         Ok(res) => res,
         Err(_) => Err(format!("Metal MSL compile exceeded {COMPILE_DEADLINE_SECS}s deadline")),
     }
+}
+
+/// Cached macOS SystemVersion.plist bytes so Metal binary archives automatically invalidate
+/// across macOS / Metal driver upgrades.
+fn macos_version_bytes() -> &'static [u8] {
+    static VER: OnceLock<Vec<u8>> = OnceLock::new();
+    VER.get_or_init(|| {
+        fs::read("/System/Library/CoreServices/SystemVersion.plist").unwrap_or_default()
+    })
+}
+
+fn metal_archive_dir() -> Option<PathBuf> {
+    if std::env::var_os("SPOCK_NO_METAL_CACHE").is_some() {
+        return None;
+    }
+    let root = std::env::var_os("SPOCK_CACHE_DIR")
+        .map(PathBuf::from)
+        .or_else(|| std::env::var_os("XDG_CACHE_HOME").map(|d| PathBuf::from(d).join("spock")))
+        .or_else(|| std::env::var_os("HOME").map(|h| PathBuf::from(h).join(".cache/spock")))?;
+    Some(root.join("metal"))
+}
+
+fn archive_cache_key(device_name: &str, msl: &str, kernel_names: &[&str]) -> String {
+    // Two independent 64-bit keyed FNV-1a/splitmix lanes -> 128-bit digest.
+    let mut h1: u64 = 0xcbf2_9ce4_8422_2325;
+    let mut h2: u64 = 0x8422_2325_cbf2_9ce4;
+    let mut feed = |bytes: &[u8]| {
+        for &b in bytes {
+            h1 ^= u64::from(b);
+            h1 = h1.wrapping_mul(0x0000_0100_0000_01b3);
+            h2 = h2.wrapping_add(u64::from(b)).wrapping_mul(0x9e37_79b9_7f4a_7c15);
+            h2 ^= h2 >> 30;
+        }
+        h1 ^= 0xff;
+        h2 = h2.rotate_left(13) ^ 0x517c_c1b7_2722_0a95;
+    };
+    feed(b"spock-metal-archive-v1");
+    feed(device_name.as_bytes());
+    feed(macos_version_bytes());
+    feed(msl.as_bytes());
+    for &k in kernel_names {
+        feed(k.as_bytes());
+    }
+    format!("{h1:016x}{h2:016x}")
+}
+
+fn file_url_for_path(path: &Path) -> Option<URL> {
+    let raw = path.to_str()?;
+    let mut encoded = String::with_capacity(raw.len() + 8);
+    encoded.push_str("file://");
+    for b in raw.bytes() {
+        match b {
+            b' ' => encoded.push_str("%20"),
+            b'%' => encoded.push_str("%25"),
+            b'#' => encoded.push_str("%23"),
+            b'?' => encoded.push_str("%3F"),
+            _ => encoded.push(b as char),
+        }
+    }
+    Some(URL::new_with_string(&encoded))
+}
+
+/// Builds compute pipelines for `kernel_names`, using a persistent on-disk `MTLBinaryArchive`
+/// cache to skip Apple AGX backend codegen on repeat checks of the same spec/driver.
+fn compile_pipelines_cached(
+    device: &Device,
+    lib: &metal::Library,
+    msl: &str,
+    kernel_names: &[&str],
+) -> Result<Vec<ComputePipelineState>, String> {
+    let cache_path = metal_archive_dir().map(|dir| {
+        dir.join(format!("{}.binarchive", archive_cache_key(device.name(), msl, kernel_names)))
+    });
+
+    // Try loading an existing binary archive from disk.
+    let loaded_archive = cache_path.as_ref().and_then(|path| {
+        if !path.is_file() {
+            return None;
+        }
+        let url = file_url_for_path(path)?;
+        let desc = BinaryArchiveDescriptor::new();
+        desc.set_url(&url);
+        // `metal` 0.33 wraps autoreleased `+[NSURL URLWithString:]` in an owning `URL` whose
+        // `Drop` over-releases it; `mem::forget` avoids double-freeing the autoreleased NSURL.
+        mem::forget(url);
+        match device.new_binary_archive_with_descriptor(&desc) {
+            Ok(arch) => Some(arch),
+            Err(_) => {
+                let _ = fs::remove_file(path);
+                None
+            }
+        }
+    });
+
+    let mut pipes = Vec::with_capacity(kernel_names.len());
+    let mut descs = Vec::with_capacity(kernel_names.len());
+    for &name in kernel_names {
+        let f = lib.get_function(name, None).map_err(|e| format!("missing kernel {name}: {e}"))?;
+        let desc = ComputePipelineDescriptor::new();
+        desc.set_compute_function(Some(&f));
+        if let Some(arch) = loaded_archive.as_ref() {
+            desc.set_binary_archives(&[arch.as_ref()]);
+        }
+        let p = device
+            .new_compute_pipeline_state(&desc)
+            .map_err(|e| format!("pipeline {name}: {e}"))?;
+        pipes.push(p);
+        descs.push(desc);
+    }
+
+    // On a cache miss, persist the compiled pipelines atomically via temp file + rename.
+    if loaded_archive.is_none()
+        && let Some(path) = cache_path
+        && let Some(parent) = path.parent()
+        && fs::create_dir_all(parent).is_ok()
+    {
+        let empty = BinaryArchiveDescriptor::new();
+        if let Ok(arch) = device.new_binary_archive_with_descriptor(&empty) {
+            let mut all_ok = true;
+            for desc in &descs {
+                if arch.add_compute_pipeline_functions_with_descriptor(desc).is_err() {
+                    all_ok = false;
+                    break;
+                }
+            }
+            if all_ok {
+                static TMP_SEQ: AtomicU64 = AtomicU64::new(0);
+                let pid = std::process::id();
+                let seq = TMP_SEQ.fetch_add(1, Ordering::Relaxed);
+                let tmp = path.with_extension(format!("tmp.{pid}.{seq}.binarchive"));
+                if let Some(tmp_url) = file_url_for_path(&tmp) {
+                    let ok = arch.serialize_to_url(&tmp_url).is_ok();
+                    mem::forget(tmp_url);
+                    if ok {
+                        let _ = fs::rename(&tmp, &path);
+                    } else {
+                        let _ = fs::remove_file(&tmp);
+                    }
+                }
+            }
+        }
+    }
+
+    Ok(pipes)
 }
 
 /// The radix-partitioned modes' scatter slices and their per-bucket counts, made the first
@@ -406,6 +550,32 @@ pub fn run_metal(
     let device =
         Device::system_default().ok_or_else(|| "no Metal GPU device available".to_owned())?;
     let queue = device.new_command_queue();
+
+    let t_compile = Instant::now();
+
+    // Dense atomic visited bitmap for 1-word models with `total_bits <= 28` (<= 32 MiB bitmap):
+    // every packed state word IS its exact bit index (bijection: zero hashing, zero probing,
+    // zero rehashing, 4-byte frontiers). Falls back cleanly to QUOT32 on frontier overflow.
+    if prog.layout.total_bits <= 28 && std::env::var_os("SPOCK_GPU_NO_DENSE_BITMAP").is_none() {
+        let msl_dense = emit_msl_dense(prog)?;
+        let (lib_d, pipes_d) =
+            compile_library_with_deadline(msl_dense, &["dense_expand_and_insert"])?;
+        let [p_dense] = pipes_d.as_slice() else { unreachable!() };
+        let compile_ms = t_compile.elapsed().as_secs_f64() * 1000.0;
+        if let Some(res) = run_dense_bitmap(
+            &device,
+            &queue,
+            &lib_d,
+            prog,
+            init_packed,
+            init_generated,
+            max_distinct,
+            compile_ms,
+            p_dense,
+        )? {
+            return Ok(res);
+        }
+    }
 
     let t_compile = Instant::now();
     let msl = emit_msl(prog)?;
@@ -562,6 +732,269 @@ pub fn run_metal(
             p_rehash,
         )
     }
+}
+
+#[allow(clippy::too_many_arguments)]
+fn run_dense_bitmap(
+    device: &Device,
+    queue: &metal::CommandQueue,
+    lib: &metal::Library,
+    prog: &PackedProgram,
+    init_packed: &[Vec<u32>],
+    init_generated: u64,
+    max_distinct: Option<u64>,
+    compile_ms: f64,
+    p_step: &ComputePipelineState,
+) -> Result<Option<(PackedOutcome, GpuStats)>, String> {
+    let t_bfs = Instant::now();
+    let w = prog.layout.words;
+    let total_bits = prog.layout.total_bits;
+    debug_assert!(total_bits <= 28 && w == 1);
+    let num_bits: usize = 1usize << total_bits;
+    let bitmap_words: usize = num_bits.div_ceil(32);
+    let bitmap_bytes: usize = bitmap_words * 4;
+    let front_cap: usize = init_packed.len().saturating_mul(4).max(1 << 18).min(num_bits);
+
+    let visited = try_alloc_zeroed_gpu(device, queue, bitmap_bytes)?;
+    let mut frontier_a = try_alloc_uninit(device, front_cap * 4)?;
+    let mut frontier_b = try_alloc_uninit(device, front_cap * 4)?;
+    let status_buf = try_alloc_zeroed(device, mem::size_of::<StatusWords>())?;
+    let params_buf = try_alloc_zeroed(device, mem::size_of::<ParamsWords>())?;
+    let indirect_buf = try_alloc_zeroed(device, 16)?;
+    let batch_meta_buf = try_alloc_zeroed(device, 32)?;
+
+    // Seed initial states directly into the visited bitmap and 4-byte frontier_a.
+    let mut seen_count: usize = 0;
+    // SAFETY: `visited` holds `bitmap_words` u32s and `frontier_a` holds at least
+    // `init_packed.len()` u32s; neither buffer is accessed by the GPU yet.
+    unsafe {
+        let bits = visited.contents().cast::<u32>();
+        let fa = frontier_a.contents().cast::<u32>();
+        for st in init_packed {
+            let key = st[0] as usize;
+            if key >= num_bits {
+                return Ok(None);
+            }
+            let wi = key >> 5;
+            let mask = 1u32 << (key & 31);
+            let slot = bits.add(wi);
+            let cur = *slot;
+            if (cur & mask) == 0 {
+                *slot = cur | mask;
+                *fa.add(seen_count) = key as u32;
+                seen_count += 1;
+            }
+        }
+    }
+
+    let mut frontier_len = seen_count;
+    let mut generated = init_generated;
+    let mut depth: u32 = u32::from(frontier_len > 0);
+    let mut growth_ratio: f64 = 3.0;
+    let mut stats = GpuStats {
+        compile_ms,
+        state_words: w,
+        flat_actions: prog.actions.len(),
+        table_cap: num_bits,
+        max_tg_expand: p_step.max_total_threads_per_threadgroup() as usize,
+        ..GpuStats::default()
+    };
+
+    if let Some(max) = max_distinct
+        && seen_count as u64 > max
+    {
+        stats.bfs_ms = t_bfs.elapsed().as_secs_f64() * 1000.0;
+        return Ok(Some((
+            PackedOutcome::MaxDistinctExceeded { distinct: seen_count as u64, generated, depth },
+            stats,
+        )));
+    }
+
+    let mut p_prep_slot: Option<ComputePipelineState> = None;
+    let mut lazy_compile_ms: f64 = 0.0;
+    let mut narrow_streak: u32 = 0;
+    let num_bits_u32 = num_bits as u32;
+
+    while frontier_len > 0 {
+        stats.levels += 1;
+
+        // Proactively size frontier_b before dispatching (4 bytes/state, bounded by remaining
+        // unvisited bits so frontier_b can never exceed the reachable universe).
+        let remaining = num_bits.saturating_sub(seen_count).max(1);
+        let est_new = ((frontier_len as f64) * growth_ratio).ceil() as usize;
+        let need_b = est_new.max(frontier_len.saturating_mul(2)).min(remaining);
+        let mut b_cap = (frontier_b.length() as usize) / 4;
+        if b_cap < need_b {
+            let new_cap = need_b.next_power_of_two().min(num_bits).max(need_b);
+            frontier_b = try_alloc_uninit(device, new_cap * 4)?;
+            b_cap = new_cap;
+        }
+
+        if frontier_len <= 1024 {
+            narrow_streak = narrow_streak.saturating_add(1);
+        } else {
+            narrow_streak = 0;
+        }
+        let a_cap = (frontier_a.length() as usize) / 4;
+        if narrow_streak >= 3
+            && max_distinct.is_none()
+            && frontier_len <= 1024
+            && a_cap >= 16_384
+            && b_cap >= 16_384
+        {
+            let batch_steps = (16usize << (narrow_streak - 3).min(4)).min(256);
+            let p_prep = lazy_pipeline(
+                &mut p_prep_slot,
+                device,
+                lib,
+                "dense_prep_next",
+                &mut lazy_compile_ms,
+            )?;
+            let t1 = Instant::now();
+            let tg_size = p_step.max_total_threads_per_threadgroup().clamp(1, 256) as u32;
+            let fl_u32 = checked_u32(frontier_len, "dense batch frontier_len")?;
+            let sc_u32 = checked_u32(seen_count, "dense batch seen_count")?;
+            let cap_u32 = checked_u32(a_cap.min(b_cap), "dense batch cand_cap")?;
+            write_pod(&status_buf, StatusWords { batch_flen: fl_u32, ..StatusWords::default() });
+            write_pod(
+                &params_buf,
+                ParamsWords {
+                    frontier_len: 0,
+                    seen_count: sc_u32,
+                    table_mask: num_bits_u32,
+                    cand_cap: cap_u32,
+                    ..ParamsWords::default()
+                },
+            );
+            let init_tgs = fl_u32.div_ceil(tg_size);
+            write_pod(&indirect_buf, [init_tgs, 1u32, 1u32, 0u32]);
+            write_pod(&batch_meta_buf, [0u32, 0u32, 0u32, 0u32, fl_u32, 0u32, 0u32, tg_size]);
+
+            let cmd = queue.new_command_buffer();
+            let enc = cmd.new_compute_command_encoder();
+            let tg_mtl = MTLSize::new(u64::from(tg_size), 1, 1);
+            let one_mtl = MTLSize::new(1, 1, 1);
+            for step in 0..batch_steps {
+                let (fin, fout) = if (step & 1) == 0 {
+                    (&frontier_a, &frontier_b)
+                } else {
+                    (&frontier_b, &frontier_a)
+                };
+                enc.set_compute_pipeline_state(p_step);
+                enc.set_buffer(0, Some(fin), 0);
+                enc.set_buffer(1, Some(&visited), 0);
+                enc.set_buffer(2, Some(fout), 0);
+                enc.set_buffer(3, Some(&status_buf), 0);
+                enc.set_buffer(4, Some(&params_buf), 0);
+                enc.dispatch_thread_groups_indirect(&indirect_buf, 0, tg_mtl);
+
+                enc.set_compute_pipeline_state(p_prep);
+                enc.set_buffer(0, Some(&status_buf), 0);
+                enc.set_buffer(1, Some(&params_buf), 0);
+                enc.set_buffer(2, Some(&indirect_buf), 0);
+                enc.set_buffer(3, Some(&batch_meta_buf), 0);
+                enc.dispatch_thread_groups(one_mtl, one_mtl);
+            }
+            enc.end_encoding();
+            wait_cmd(cmd)?;
+            stats.commit_ms += t1.elapsed().as_secs_f64() * 1000.0;
+
+            let meta: [u32; 8] = read_pod(&batch_meta_buf);
+            let levels_done = meta[0];
+            let batch_gen = (u64::from(meta[2]) << 32) | u64::from(meta[1]);
+            let batch_wins = meta[3] as usize;
+            let live_len = meta[4] as usize;
+            let live_buf = meta[5];
+            let stop_reason = meta[6];
+
+            generated += batch_gen;
+            seen_count += batch_wins;
+            depth += levels_done;
+
+            if stop_reason == 1 {
+                let st: StatusWords = read_pod(&status_buf);
+                if st.fault_kind == 6 || st.fault_kind == 7 {
+                    return Ok(None);
+                }
+                if let Some(out) = decode_fault(prog, st, depth) {
+                    stats.bfs_ms = t_bfs.elapsed().as_secs_f64() * 1000.0;
+                    return Ok(Some((out, stats)));
+                }
+            }
+            if stop_reason == 3 {
+                narrow_streak = 0;
+            }
+            if live_buf == 1 {
+                mem::swap(&mut frontier_a, &mut frontier_b);
+            }
+            frontier_len = live_len;
+            continue;
+        }
+
+        let t1 = Instant::now();
+        let fl_u32 = checked_u32(frontier_len, "dense frontier_len")?;
+        let sc_u32 = checked_u32(seen_count, "dense seen_count")?;
+        let bc_u32 = checked_u32(b_cap, "dense cand_cap")?;
+        write_pod(&status_buf, StatusWords::default());
+        write_pod(
+            &params_buf,
+            ParamsWords {
+                frontier_len: fl_u32,
+                seen_count: sc_u32,
+                table_mask: num_bits_u32,
+                cand_cap: bc_u32,
+                ..ParamsWords::default()
+            },
+        );
+        let cmd = queue.new_command_buffer();
+        dispatch_1d(cmd, p_step, frontier_len, |enc| {
+            enc.set_buffer(0, Some(&frontier_a), 0);
+            enc.set_buffer(1, Some(&visited), 0);
+            enc.set_buffer(2, Some(&frontier_b), 0);
+            enc.set_buffer(3, Some(&status_buf), 0);
+            enc.set_buffer(4, Some(&params_buf), 0);
+        });
+        wait_cmd(cmd)?;
+        stats.commit_ms += t1.elapsed().as_secs_f64() * 1000.0;
+
+        let st: StatusWords = read_pod(&status_buf);
+        if st.fault_kind == 6 || st.fault_kind == 7 {
+            return Ok(None);
+        }
+        if let Some(out) = decode_fault(prog, st, depth) {
+            stats.bfs_ms = t_bfs.elapsed().as_secs_f64() * 1000.0;
+            return Ok(Some((out, stats)));
+        }
+        let level_gen = (u64::from(st.gen_hi) << 32) | u64::from(st.gen_lo);
+        let next_count = st.next_count as usize;
+        generated += level_gen;
+        if next_count == 0 {
+            break;
+        }
+        let observed = (next_count as f64) / (frontier_len.max(1) as f64);
+        growth_ratio = (observed * 1.35).clamp(1.25, 8.0);
+        seen_count += next_count;
+        depth += 1;
+        if let Some(max) = max_distinct
+            && seen_count as u64 > max
+        {
+            stats.bfs_ms = t_bfs.elapsed().as_secs_f64() * 1000.0;
+            return Ok(Some((
+                PackedOutcome::MaxDistinctExceeded {
+                    distinct: seen_count as u64,
+                    generated,
+                    depth,
+                },
+                stats,
+            )));
+        }
+        mem::swap(&mut frontier_a, &mut frontier_b);
+        frontier_len = next_count;
+    }
+
+    stats.compile_ms += lazy_compile_ms;
+    stats.bfs_ms = (t_bfs.elapsed().as_secs_f64() * 1000.0 - lazy_compile_ms).max(0.0);
+    Ok(Some((PackedOutcome::Ok { distinct: seen_count as u64, generated, depth }, stats)))
 }
 
 #[allow(clippy::too_many_arguments)]
