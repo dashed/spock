@@ -806,9 +806,10 @@ impl Reader<'_> {
             (J::Bool(b), Type::Bool) => whole(Value::Bool(*b)),
             (J::Number(n), Type::Float(ft)) => match ft {
                 spock_ir::float::FloatType::F32 => match n.to_string().parse::<f32>() {
-                    Ok(f) => whole(Value::Float(
-                        spock_ir::float::FloatVal::from_bits(*ft, f.to_bits() as u64),
-                    )),
+                    Ok(f) => whole(Value::Float(spock_ir::float::FloatVal::from_bits(
+                        *ft,
+                        f.to_bits() as u64,
+                    ))),
                     Err(_) => Err(format!("{path}: expected {ft}, found {n}")),
                 },
                 _ => match n.as_f64() {
@@ -1106,9 +1107,7 @@ fn parse_text_special_float(
     }
     match kind {
         "NaN" if !neg => Some(FloatVal::nan(ft)),
-        "Inf" if ft != FT::F8 => {
-            Some(if neg { FloatVal::neg_inf(ft) } else { FloatVal::inf(ft) })
-        }
+        "Inf" if ft != FT::F8 => Some(if neg { FloatVal::neg_inf(ft) } else { FloatVal::inf(ft) }),
         _ => None,
     }
 }

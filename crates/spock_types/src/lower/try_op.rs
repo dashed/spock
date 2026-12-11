@@ -12,8 +12,8 @@
 
 use super::{Body, Lowerer, R, err, with_lets};
 use spock_ir::{self as ir, ExprKind as K, LocalId, Ty, Type, TypeId};
-use spock_syntax::ast::{self, BinaryOp, Expr, ExprKind, Stmt};
 use spock_syntax::Span;
+use spock_syntax::ast::{self, BinaryOp, Expr, ExprKind, Stmt};
 
 #[derive(Clone, Copy)]
 pub(super) enum TryKind {
@@ -49,14 +49,18 @@ pub(super) fn expr_has_try(e: &Expr) -> bool {
         ExprKind::Tuple(xs) | ExprKind::Set(xs) | ExprKind::Seq(xs) => xs.iter().any(expr_has_try),
         ExprKind::SetOf { value, binders, filter } => {
             expr_has_try(value)
-                || binders.iter().any(|b| matches!(&b.domain, ast::Domain::In(d) if expr_has_try(d)))
+                || binders
+                    .iter()
+                    .any(|b| matches!(&b.domain, ast::Domain::In(d) if expr_has_try(d)))
                 || filter.as_deref().is_some_and(expr_has_try)
         }
         ExprKind::Map(pairs) => pairs.iter().any(|(k, v)| expr_has_try(k) || expr_has_try(v)),
         ExprKind::MapOf { key, value, binders } => {
             expr_has_try(key)
                 || expr_has_try(value)
-                || binders.iter().any(|b| matches!(&b.domain, ast::Domain::In(d) if expr_has_try(d)))
+                || binders
+                    .iter()
+                    .any(|b| matches!(&b.domain, ast::Domain::In(d) if expr_has_try(d)))
         }
         ExprKind::Struct { fields, base, .. } => {
             fields.iter().any(|(_, v)| v.as_ref().is_some_and(expr_has_try))
@@ -81,9 +85,9 @@ pub(super) fn expr_has_try(e: &Expr) -> bool {
         }
         ExprKind::Match { scrutinee, arms } => {
             expr_has_try(scrutinee)
-                || arms.iter().any(|a| {
-                    a.guard.as_ref().is_some_and(expr_has_try) || expr_has_try(&a.body)
-                })
+                || arms
+                    .iter()
+                    .any(|a| a.guard.as_ref().is_some_and(expr_has_try) || expr_has_try(&a.body))
         }
         ExprKind::Block(block) | ExprKind::Within { body: block, .. } => block_has_try(block),
         ExprKind::Random { set, outcome, .. } => expr_has_try(set) || block_has_try(outcome),
@@ -163,7 +167,11 @@ impl<'a> Lowerer<'a> {
                 let Some(&(ok_ty, got_err)) = self.result_types.get(&id) else {
                     return err(
                         span,
-                        format!("`?` expected a `Result<_, {}>`, found {}", self.show(err_ty), self.show(ty)),
+                        format!(
+                            "`?` expected a `Result<_, {}>`, found {}",
+                            self.show(err_ty),
+                            self.show(ty)
+                        ),
                     );
                 };
                 if got_err != err_ty {
@@ -189,7 +197,11 @@ impl<'a> Lowerer<'a> {
             }
             (TryKind::Result { err_ty, .. }, _) => err(
                 span,
-                format!("`?` expected a `Result<_, {}>`, found {}", self.show(err_ty), self.show(ty)),
+                format!(
+                    "`?` expected a `Result<_, {}>`, found {}",
+                    self.show(err_ty),
+                    self.show(ty)
+                ),
             ),
             (TryKind::Option { .. }, _) => {
                 err(span, format!("`?` expected an `Option<_>`, found {}", self.show(ty)))
@@ -199,6 +211,7 @@ impl<'a> Lowerer<'a> {
 
     /// Builds `match scr { Ok(ok_local) => on_ok, Err(e) => Err(e) }` (or Option equivalent),
     /// where `on_ok` produces `out_ty` (which must be a `Result<_, E>` / `Option<_>` with `out_id`).
+    #[allow(clippy::too_many_arguments)]
     fn match_try_branch(
         &mut self,
         b: &mut Body,
@@ -271,7 +284,9 @@ impl<'a> Lowerer<'a> {
                     let out_id = match kind {
                         TryKind::Result { ret_id, .. } | TryKind::Option { ret_id, .. } => ret_id,
                     };
-                    Ok(self.match_try_branch(b, cond_w, scr_id, c_local, if_ir, ret_ty, out_id, kind, e.span))
+                    Ok(self.match_try_branch(
+                        b, cond_w, scr_id, c_local, if_ir, ret_ty, out_id, kind, e.span,
+                    ))
                 } else {
                     let bool_ty = self.bool_ty();
                     let cond_ir = self.expr(b, cond, Some(bool_ty))?;
@@ -298,12 +313,19 @@ impl<'a> Lowerer<'a> {
                 let out_id = match kind {
                     TryKind::Result { ret_id, .. } | TryKind::Option { ret_id, .. } => ret_id,
                 };
-                Ok(self.match_try_branch(b, wrapped, scr_id, ok_local, ok_expr, ret_ty, out_id, kind, e.span))
+                Ok(self.match_try_branch(
+                    b, wrapped, scr_id, ok_local, ok_expr, ret_ty, out_id, kind, e.span,
+                ))
             }
         }
     }
 
-    fn lower_try_block_tail(&mut self, b: &mut Body, block: &ast::Block, kind: TryKind) -> R<ir::Expr> {
+    fn lower_try_block_tail(
+        &mut self,
+        b: &mut Body,
+        block: &ast::Block,
+        kind: TryKind,
+    ) -> R<ir::Expr> {
         b.enter();
         let res = self.lower_try_stmts_tail(b, &block.stmts, &block.tail, kind);
         b.leave();
@@ -407,28 +429,29 @@ impl<'a> Lowerer<'a> {
                     return err(span, "this `if` needs an `else`");
                 };
                 let bool_ty = self.bool_ty();
-                let lower_branches = |this: &mut Self, b: &mut Body| -> R<(ir::Expr, ir::Expr, Ty)> {
-                    b.enter();
-                    let t = this.lower_try_stmts_value(b, &then.stmts, &then.tail, want, kind);
-                    b.leave();
-                    let t = t?;
-                    let (t_ok, _) = this.unpack_try_operand(t.ty, kind, then.span)?;
-                    let e_want = want.or_else(|| Some(this.sibling_ty(t_ok)));
-                    let o = this.lower_try_value(b, otherwise, e_want, kind)?;
-                    let (o_ok, _) = this.unpack_try_operand(o.ty, kind, otherwise.span)?;
-                    let joined_ok = if let Some(w) = want {
-                        w
-                    } else if t_ok == o_ok {
-                        t_ok
-                    } else {
-                        this.expect_ty(o_ok, t_ok, otherwise.span)?;
-                        t_ok
+                let lower_branches =
+                    |this: &mut Self, b: &mut Body| -> R<(ir::Expr, ir::Expr, Ty)> {
+                        b.enter();
+                        let t = this.lower_try_stmts_value(b, &then.stmts, &then.tail, want, kind);
+                        b.leave();
+                        let t = t?;
+                        let (t_ok, _) = this.unpack_try_operand(t.ty, kind, then.span)?;
+                        let e_want = want.or_else(|| Some(this.sibling_ty(t_ok)));
+                        let o = this.lower_try_value(b, otherwise, e_want, kind)?;
+                        let (o_ok, _) = this.unpack_try_operand(o.ty, kind, otherwise.span)?;
+                        let joined_ok = if let Some(w) = want {
+                            w
+                        } else if t_ok == o_ok {
+                            t_ok
+                        } else {
+                            this.expect_ty(o_ok, t_ok, otherwise.span)?;
+                            t_ok
+                        };
+                        let t = this.coerce_try_ok(b, t, t_ok, joined_ok, kind, then.span)?;
+                        let o = this.coerce_try_ok(b, o, o_ok, joined_ok, kind, otherwise.span)?;
+                        let out_ty = t.ty;
+                        Ok((t, o, out_ty))
                     };
-                    let t = this.coerce_try_ok(b, t, t_ok, joined_ok, kind, then.span)?;
-                    let o = this.coerce_try_ok(b, o, o_ok, joined_ok, kind, otherwise.span)?;
-                    let out_ty = t.ty;
-                    Ok((t, o, out_ty))
-                };
                 if expr_has_try(cond) {
                     let cond_w = self.lower_try_value(b, cond, Some(bool_ty), kind)?;
                     let (_, scr_id) = self.unpack_try_operand(cond_w.ty, kind, cond.span)?;
@@ -462,7 +485,11 @@ impl<'a> Lowerer<'a> {
                     ))
                 }
             }
-            ExprKind::Binary { op: op @ (BinaryOp::And | BinaryOp::Or | BinaryOp::Implies), lhs, rhs } => {
+            ExprKind::Binary {
+                op: op @ (BinaryOp::And | BinaryOp::Or | BinaryOp::Implies),
+                lhs,
+                rhs,
+            } => {
                 // Preserve short-circuit evaluation when the RHS contains `?`.
                 let bool_ty = self.bool_ty();
                 let lhs_w = self.lower_try_value(b, lhs, Some(bool_ty), kind)?;
@@ -597,9 +624,8 @@ impl<'a> Lowerer<'a> {
         let on_ok = on_ok?;
         let out_ty = on_ok.ty;
         let Type::Def(out_id) = *self.program.ty(out_ty) else { unreachable!() };
-        Ok(self.match_try_branch(
-            b, wrapped, scr_id, ok_local, on_ok, out_ty, out_id, kind, sub.span,
-        ))
+        Ok(self
+            .match_try_branch(b, wrapped, scr_id, ok_local, on_ok, out_ty, out_id, kind, sub.span))
     }
 
     fn wrap_ty(&mut self, inner: Ty, kind: TryKind) -> Ty {
@@ -629,9 +655,7 @@ impl<'a> Lowerer<'a> {
         let ok_val = self.mk(K::Local(ok_local), from_ok, span);
         let coerced = self.coerce_expr(b, ok_val, to_ok);
         let on_ok = self.wrap_ok(coerced, kind, span);
-        Ok(self.match_try_branch(
-            b, expr, scr_id, ok_local, on_ok, out_ty, out_id, kind, span,
-        ))
+        Ok(self.match_try_branch(b, expr, scr_id, ok_local, on_ok, out_ty, out_id, kind, span))
     }
 }
 
@@ -679,13 +703,11 @@ fn hoist_subexprs(e: &Expr, out: &mut Vec<(ast::Ident, Expr)>) -> Expr {
         ExprKind::Field { base, field } => {
             ExprKind::Field { base: Box::new(take(base)), field: field.clone() }
         }
-        ExprKind::Component { base, index, index_span } => {
-            ExprKind::Component {
-                base: Box::new(take(base)),
-                index: *index,
-                index_span: *index_span,
-            }
-        }
+        ExprKind::Component { base, index, index_span } => ExprKind::Component {
+            base: Box::new(take(base)),
+            index: *index,
+            index_span: *index_span,
+        },
         ExprKind::Index { base, index } => {
             let base = Box::new(take(base));
             let index = Box::new(take(index));
@@ -694,19 +716,15 @@ fn hoist_subexprs(e: &Expr, out: &mut Vec<(ast::Ident, Expr)>) -> Expr {
         ExprKind::Tuple(xs) => ExprKind::Tuple(xs.iter().map(&mut take).collect()),
         ExprKind::Set(xs) => ExprKind::Set(xs.iter().map(&mut take).collect()),
         ExprKind::Seq(xs) => ExprKind::Seq(xs.iter().map(&mut take).collect()),
-        ExprKind::Map(ps) => {
-            ExprKind::Map(ps.iter().map(|(k, v)| (take(k), take(v))).collect())
-        }
+        ExprKind::Map(ps) => ExprKind::Map(ps.iter().map(|(k, v)| (take(k), take(v))).collect()),
         ExprKind::Range { lo, hi, inclusive } => {
             let lo = Box::new(take(lo));
             let hi = Box::new(take(hi));
             ExprKind::Range { lo, hi, inclusive: *inclusive }
         }
         ExprKind::Struct { path, type_args, fields, base } => {
-            let fields = fields
-                .iter()
-                .map(|(id, v)| (id.clone(), v.as_ref().map(&mut take)))
-                .collect();
+            let fields =
+                fields.iter().map(|(id, v)| (id.clone(), v.as_ref().map(&mut take))).collect();
             let base = base.as_ref().map(|b| Box::new(take(b)));
             ExprKind::Struct { path: path.clone(), type_args: type_args.clone(), fields, base }
         }

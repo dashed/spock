@@ -1603,10 +1603,7 @@ fn collect_bound_locals_expr(e: &Expr, out: &mut Vec<LocalId>) {
 fn collect_bound_locals_pat(p: &Pattern, out: &mut Vec<LocalId>) {
     match p {
         Pattern::Bind(l) => out.push(*l),
-        Pattern::Ctor(_, _, ps)
-        | Pattern::Struct(_, ps)
-        | Pattern::Tuple(ps)
-        | Pattern::Or(ps) => {
+        Pattern::Ctor(_, _, ps) | Pattern::Struct(_, ps) | Pattern::Tuple(ps) | Pattern::Or(ps) => {
             ps.iter().for_each(|q| collect_bound_locals_pat(q, out));
         }
         Pattern::Wild

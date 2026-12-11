@@ -49,8 +49,8 @@ mod make;
 mod nat;
 mod probability;
 mod refine;
-mod try_op;
 pub(crate) mod traits;
+mod try_op;
 
 use generics::MonoBody;
 use traits::{Opaque, TraitDef, parse_model_spec, trait_impl_key};
@@ -2674,12 +2674,16 @@ impl<'a> Lowerer<'a> {
                             self.forbid_any_trait_nested(a, &format!("`{}`", item.name.text))?;
                             arg_tys.push(self.ty(a)?);
                         }
-                        let (id, params, ret) = self.instantiate_generic_fn(&key, &arg_tys, span)?;
+                        let (id, params, ret) =
+                            self.instantiate_generic_fn(&key, &arg_tys, span)?;
                         return Ok(self.lower_fn_ref_expr(id, params, ret, span));
                     }
                     return err(
                         span,
-                        format!("{}::<..> must name a constructor, function, or method", path.text()),
+                        format!(
+                            "{}::<..> must name a constructor, function, or method",
+                            path.text()
+                        ),
                     );
                 };
                 if self.generic_types.contains_key(&key) {
@@ -3045,7 +3049,10 @@ impl<'a> Lowerer<'a> {
                         K::Match {
                             scrutinee: Box::new(probe),
                             arms: vec![
-                                (ir::Pattern::Ctor(opt_id, 1, vec![ir::Pattern::Bind(hit)]), hit_ref),
+                                (
+                                    ir::Pattern::Ctor(opt_id, 1, vec![ir::Pattern::Bind(hit)]),
+                                    hit_ref,
+                                ),
                                 (ir::Pattern::Ctor(opt_id, 0, vec![]), acc),
                             ],
                         },
@@ -3217,7 +3224,12 @@ impl<'a> Lowerer<'a> {
                 && let Some(idx) = self.fn_type_index(w)
             {
                 let sig = self.fn_types[idx].sig.clone();
-                return self.instantiate_generic_fn_as_value(&qkey, &sig.params, Some(sig.ret), span);
+                return self.instantiate_generic_fn_as_value(
+                    &qkey,
+                    &sig.params,
+                    Some(sig.ret),
+                    span,
+                );
             }
             return err(
                 span,
@@ -3346,23 +3358,22 @@ impl<'a> Lowerer<'a> {
         span: Span,
     ) -> R<ir::Expr> {
         use ir::ExprKind as K;
-        let value_of = |this: &mut Self,
-                        b: &mut Body,
-                        name: &ast::Ident,
-                        value: &Option<Expr>,
-                        ty: Ty| match value {
-            Some(v) => this.expr(b, v, Some(ty)),
-            None => {
-                let local_name = ast::Ident {
-                    text: name.text.strip_prefix('#').unwrap_or(&name.text).to_owned(),
-                    span: name.span,
-                };
-                let local_path = ast::Path { segments: vec![local_name], span: name.span };
-                let e = this.path_expr(b, &local_path, Some(ty))?;
-                this.expect_ty(e.ty, ty, name.span)?;
-                Ok(this.coerce_expr(b, e, ty))
-            }
-        };
+        let value_of =
+            |this: &mut Self, b: &mut Body, name: &ast::Ident, value: &Option<Expr>, ty: Ty| {
+                match value {
+                    Some(v) => this.expr(b, v, Some(ty)),
+                    None => {
+                        let local_name = ast::Ident {
+                            text: name.text.strip_prefix('#').unwrap_or(&name.text).to_owned(),
+                            span: name.span,
+                        };
+                        let local_path = ast::Path { segments: vec![local_name], span: name.span };
+                        let e = this.path_expr(b, &local_path, Some(ty))?;
+                        this.expect_ty(e.ty, ty, name.span)?;
+                        Ok(this.coerce_expr(b, e, ty))
+                    }
+                }
+            };
         // `Self`: the struct of the `impl` the body is in.
         let this = match path.segments.as_slice() {
             [name] if name.text == "Self" && type_args.is_empty() => {
@@ -4000,8 +4011,16 @@ impl<'a> Lowerer<'a> {
                         return Ok(expr);
                     }
                     if let Some(&(ok_ty, err_ty)) = self.result_types.get(&id)
-                        && let Some(expr) =
-                            self.result_method(b, recv.clone(), id, ok_ty, err_ty, method, args, span)?
+                        && let Some(expr) = self.result_method(
+                            b,
+                            recv.clone(),
+                            id,
+                            ok_ty,
+                            err_ty,
+                            method,
+                            args,
+                            span,
+                        )?
                     {
                         return Ok(expr);
                     }
@@ -4914,10 +4933,7 @@ impl<'a> Lowerer<'a> {
                 let expected_name = self.program.def(struct_id).name.clone();
                 let resolved_id = self.resolve_struct_pattern_id(path, struct_id)?;
                 if resolved_id != struct_id {
-                    return err(
-                        pattern.span,
-                        format!("{} isn't a {}", path.text(), expected_name),
-                    );
+                    return err(pattern.span, format!("{} isn't a {}", path.text(), expected_name));
                 }
                 let struct_ty = value.ty;
                 let tmp = b.bind("(struct)", struct_ty, pattern.span);
@@ -4931,24 +4947,22 @@ impl<'a> Lowerer<'a> {
                         );
                     };
                     if seen[i] {
-                        return err(
-                            field.span,
-                            format!("field {} is matched twice", field.text),
-                        );
+                        return err(field.span, format!("field {} is matched twice", field.text));
                     }
                     seen[i] = true;
                     let fty = struct_fields[i].ty;
                     let whole = self.mk(ir::ExprKind::Local(tmp), struct_ty, span);
-                    let part = self.mk(
-                        ir::ExprKind::Field(Box::new(whole), i as u32),
-                        fty,
-                        field.span,
-                    );
+                    let part =
+                        self.mk(ir::ExprKind::Field(Box::new(whole), i as u32), fty, field.span);
                     let sub_pat = match sub {
                         Some(sub) => sub.clone(),
                         None => {
                             let local_id = ast::Ident {
-                                text: field.text.strip_prefix('#').unwrap_or(&field.text).to_owned(),
+                                text: field
+                                    .text
+                                    .strip_prefix('#')
+                                    .unwrap_or(&field.text)
+                                    .to_owned(),
                                 span: field.span,
                             };
                             ast::Pattern {
@@ -5320,7 +5334,11 @@ impl<'a> Lowerer<'a> {
                             Some(sub) => self.pattern(b, sub, fty, bound)?,
                             None => {
                                 let local_id = ast::Ident {
-                                    text: field.text.strip_prefix('#').unwrap_or(&field.text).to_owned(),
+                                    text: field
+                                        .text
+                                        .strip_prefix('#')
+                                        .unwrap_or(&field.text)
+                                        .to_owned(),
                                     span: field.span,
                                 };
                                 let name = ast::Pattern {

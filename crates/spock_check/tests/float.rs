@@ -163,11 +163,14 @@ model m { init = State::init; next = State::next; }
         "a = -1.5f64, b = -0.0f64, c = Inff64, d = -Inff64, e = NaNf64\n",
         "a = - 1.5f64, b = - 0.0f64, c = Inf, d = -Inf, e = NaN\n",
     ] {
-        let trace = spock_types::trace(&program, "t.trace", text).unwrap_or_else(|e| {
-            panic!("trace parse failed: {}", e[0].render("t.trace", text))
-        });
-        let report = spock_engine::validate(&program, &trace, &spock_engine::trace::Options::default());
-        assert!(matches!(report.outcome, spock_engine::trace::Outcome::Matches { .. }), "{report:?}");
+        let trace = spock_types::trace(&program, "t.trace", text)
+            .unwrap_or_else(|e| panic!("trace parse failed: {}", e[0].render("t.trace", text)));
+        let report =
+            spock_engine::validate(&program, &trace, &spock_engine::trace::Options::default());
+        assert!(
+            matches!(report.outcome, spock_engine::trace::Outcome::Matches { .. }),
+            "{report:?}"
+        );
     }
 
     // 2. JSON trace rejects Infinity for f8 (OCP E4M3FN has no infinity).
@@ -186,7 +189,9 @@ impl State { action init() -> State { State { x: 18014400656965632.0f32 } } acti
 model m { init = State::init; next = State::next; }
 "#;
     let f32_prog = load(f32_src, "m");
-    let trace = spock_types::trace(&f32_prog, "t.json", r#"{"state": {"x": 18014401730707455}}"#).unwrap();
-    let report = spock_engine::validate(&f32_prog, &trace, &spock_engine::trace::Options::default());
+    let trace =
+        spock_types::trace(&f32_prog, "t.json", r#"{"state": {"x": 18014401730707455}}"#).unwrap();
+    let report =
+        spock_engine::validate(&f32_prog, &trace, &spock_engine::trace::Options::default());
     assert!(matches!(report.outcome, spock_engine::trace::Outcome::Matches { .. }), "{report:?}");
 }

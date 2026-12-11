@@ -1615,7 +1615,7 @@ impl Parser {
     }
 
     fn closure_param(&mut self) -> Result<ClosureParam> {
-        let pattern = self.pattern()?;
+        let pattern = self.pattern_one()?;
         if self.eat(Punct::Colon) {
             let ty = self.type_expr()?;
             let span = pattern.span.to(ty.span);

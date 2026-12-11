@@ -164,7 +164,12 @@ fn pattern_reads_ghost(p: &Program, pat: &Pattern) -> bool {
 }
 
 /// Collects locals bound inside ghost fields of a struct pattern (so they are marked tainted).
-fn collect_pattern_ghost_bindings(p: &Program, pat: &Pattern, in_ghost: bool, out: &mut HashSet<LocalId>) {
+fn collect_pattern_ghost_bindings(
+    p: &Program,
+    pat: &Pattern,
+    in_ghost: bool,
+    out: &mut HashSet<LocalId>,
+) {
     match pat {
         Pattern::Bind(lid) => {
             if in_ghost {
@@ -225,17 +230,21 @@ fn expr_is_tainted(
             expr_is_tainted(p, fn_reads_ghost, a, tainted)
                 || expr_is_tainted(p, fn_reads_ghost, b, tainted)
         }
-        K::Tuple(xs) | K::Set(xs) | K::Seq(xs) | K::Ctor(_, _, xs) | K::Builtin(_, xs) | K::Enabled(_, xs) => {
-            xs.iter().any(|x| expr_is_tainted(p, fn_reads_ghost, x, tainted))
-        }
+        K::Tuple(xs)
+        | K::Set(xs)
+        | K::Seq(xs)
+        | K::Ctor(_, _, xs)
+        | K::Builtin(_, xs)
+        | K::Enabled(_, xs) => xs.iter().any(|x| expr_is_tainted(p, fn_reads_ghost, x, tainted)),
         K::Struct(id, field_exprs) => {
             // Only non-ghost fields can taint the observable part of a struct value.
             let Some(fields) = struct_fields_of(p, *id) else {
                 return field_exprs.iter().any(|x| expr_is_tainted(p, fn_reads_ghost, x, tainted));
             };
-            fields.iter().zip(field_exprs.iter()).any(|(f, fe)| {
-                !f.is_ghost() && expr_is_tainted(p, fn_reads_ghost, fe, tainted)
-            })
+            fields
+                .iter()
+                .zip(field_exprs.iter())
+                .any(|(f, fe)| !f.is_ghost() && expr_is_tainted(p, fn_reads_ghost, fe, tainted))
         }
         K::Update { base, updates } => {
             if expr_is_tainted(p, fn_reads_ghost, base, tainted) {
@@ -424,10 +433,7 @@ fn check_return_expr(
         }
         _ => {
             if expr_is_tainted(p, fn_reads_ghost, e, tainted) {
-                return Err(ghost_err(
-                    e.span,
-                    "action result cannot depend on a ghost `#field`",
-                ));
+                return Err(ghost_err(e.span, "action result cannot depend on a ghost `#field`"));
             }
             Ok(())
         }
@@ -529,9 +535,7 @@ fn step_span(step: &Step) -> ir::Span {
         Step::Any(arms) => arms.first().map_or_else(ir::Span::default, step_span),
         Step::If { cond, .. } => cond.span,
         Step::Match { scrutinee, .. } => scrutinee.span,
-        Step::Bind { args, then, .. } => {
-            args.first().map_or_else(|| step_span(then), |a| a.span)
-        }
+        Step::Bind { args, then, .. } => args.first().map_or_else(|| step_span(then), |a| a.span),
         Step::Random { outcome, .. } => outcome.span,
     }
 }

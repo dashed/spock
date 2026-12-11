@@ -65,8 +65,11 @@ impl<'a> Lowerer<'a> {
                 let out_ty = self.option(out_inner);
                 let Type::Def(out_id) = *self.program.ty(out_ty) else { unreachable!() };
                 let v = b.fresh("__opt_v", inner, span);
-                let applied =
-                    self.lower_fn_value_call_ir(f_val, vec![self.mk(K::Local(v), inner, span)], span);
+                let applied = self.lower_fn_value_call_ir(
+                    f_val,
+                    vec![self.mk(K::Local(v), inner, span)],
+                    span,
+                );
                 let arms = vec![
                     (P::Ctor(opt_id, 0, vec![]), self.mk(K::Ctor(out_id, 0, vec![]), out_ty, span)),
                     (
@@ -85,18 +88,27 @@ impl<'a> Lowerer<'a> {
                 let Type::Def(out_id) = *self.program.ty(out_ty) else {
                     return err(
                         arg.value.span,
-                        format!("`and_then` callback must return `Option<U>`, found {}", self.show(out_ty)),
+                        format!(
+                            "`and_then` callback must return `Option<U>`, found {}",
+                            self.show(out_ty)
+                        ),
                     );
                 };
                 if !self.option_inner.contains_key(&out_id) {
                     return err(
                         arg.value.span,
-                        format!("`and_then` callback must return `Option<U>`, found {}", self.show(out_ty)),
+                        format!(
+                            "`and_then` callback must return `Option<U>`, found {}",
+                            self.show(out_ty)
+                        ),
                     );
                 }
                 let v = b.fresh("__opt_v", inner, span);
-                let applied =
-                    self.lower_fn_value_call_ir(f_val, vec![self.mk(K::Local(v), inner, span)], span);
+                let applied = self.lower_fn_value_call_ir(
+                    f_val,
+                    vec![self.mk(K::Local(v), inner, span)],
+                    span,
+                );
                 let arms = vec![
                     (P::Ctor(opt_id, 0, vec![]), self.mk(K::Ctor(out_id, 0, vec![]), out_ty, span)),
                     (P::Ctor(opt_id, 1, vec![P::Bind(v)]), applied),
@@ -106,8 +118,7 @@ impl<'a> Lowerer<'a> {
             "filter" => {
                 self.positional(args)?;
                 let [arg] = args else { return err(span, "`filter` takes one predicate argument") };
-                let (pred, _) =
-                    self.lower_callable_arg(b, &arg.value, &[inner], Some(bool_ty))?;
+                let (pred, _) = self.lower_callable_arg(b, &arg.value, &[inner], Some(bool_ty))?;
                 let opt_ty = recv.ty;
                 let v = b.fresh("__opt_v", inner, span);
                 let v_ref = self.mk(K::Local(v), inner, span);
@@ -186,8 +197,11 @@ impl<'a> Lowerer<'a> {
                 let Type::Def(out_id) = *self.program.ty(out_ty) else { unreachable!() };
                 let v = b.fresh("__res_v", ok_ty, span);
                 let e = b.fresh("__res_e", err_ty, span);
-                let applied =
-                    self.lower_fn_value_call_ir(f_val, vec![self.mk(K::Local(v), ok_ty, span)], span);
+                let applied = self.lower_fn_value_call_ir(
+                    f_val,
+                    vec![self.mk(K::Local(v), ok_ty, span)],
+                    span,
+                );
                 let arms = vec![
                     (
                         P::Ctor(res_id, 0, vec![P::Bind(v)]),
@@ -195,7 +209,11 @@ impl<'a> Lowerer<'a> {
                     ),
                     (
                         P::Ctor(res_id, 1, vec![P::Bind(e)]),
-                        self.mk(K::Ctor(out_id, 1, vec![self.mk(K::Local(e), err_ty, span)]), out_ty, span),
+                        self.mk(
+                            K::Ctor(out_id, 1, vec![self.mk(K::Local(e), err_ty, span)]),
+                            out_ty,
+                            span,
+                        ),
                     ),
                 ];
                 Ok(Some(self.mk(K::Match { scrutinee: Box::new(recv), arms }, out_ty, span)))
@@ -216,7 +234,11 @@ impl<'a> Lowerer<'a> {
                 let arms = vec![
                     (
                         P::Ctor(res_id, 0, vec![P::Bind(v)]),
-                        self.mk(K::Ctor(out_id, 0, vec![self.mk(K::Local(v), ok_ty, span)]), out_ty, span),
+                        self.mk(
+                            K::Ctor(out_id, 0, vec![self.mk(K::Local(v), ok_ty, span)]),
+                            out_ty,
+                            span,
+                        ),
                     ),
                     (
                         P::Ctor(res_id, 1, vec![P::Bind(e)]),
@@ -263,13 +285,20 @@ impl<'a> Lowerer<'a> {
                 }
                 let v = b.fresh("__res_v", ok_ty, span);
                 let e = b.fresh("__res_e", err_ty, span);
-                let applied =
-                    self.lower_fn_value_call_ir(f_val, vec![self.mk(K::Local(v), ok_ty, span)], span);
+                let applied = self.lower_fn_value_call_ir(
+                    f_val,
+                    vec![self.mk(K::Local(v), ok_ty, span)],
+                    span,
+                );
                 let arms = vec![
                     (P::Ctor(res_id, 0, vec![P::Bind(v)]), applied),
                     (
                         P::Ctor(res_id, 1, vec![P::Bind(e)]),
-                        self.mk(K::Ctor(out_id, 1, vec![self.mk(K::Local(e), err_ty, span)]), out_ty, span),
+                        self.mk(
+                            K::Ctor(out_id, 1, vec![self.mk(K::Local(e), err_ty, span)]),
+                            out_ty,
+                            span,
+                        ),
                     ),
                 ];
                 Ok(Some(self.mk(K::Match { scrutinee: Box::new(recv), arms }, out_ty, span)))
@@ -321,8 +350,7 @@ impl<'a> Lowerer<'a> {
             "filter" => {
                 self.positional(args)?;
                 let [arg] = args else { return err(span, "`filter` takes one predicate argument") };
-                let (pred, _) =
-                    self.lower_callable_arg(b, &arg.value, &[elem], Some(bool_ty))?;
+                let (pred, _) = self.lower_callable_arg(b, &arg.value, &[elem], Some(bool_ty))?;
                 let f_local = b.fresh("__set_p", pred.ty, span);
                 let x = b.fresh("__set_x", elem, span);
                 let cond = self.lower_fn_value_call_ir(
@@ -355,7 +383,10 @@ impl<'a> Lowerer<'a> {
                 let Type::Set(out_elem) = *self.program.ty(out_ty) else {
                     return err(
                         arg.value.span,
-                        format!("`flat_map` on a `Set` must return a `Set<U>`, found {}", self.show(out_ty)),
+                        format!(
+                            "`flat_map` on a `Set` must return a `Set<U>`, found {}",
+                            self.show(out_ty)
+                        ),
                     );
                 };
                 let f_local = b.fresh("__set_f", f_val.ty, span);
@@ -386,8 +417,7 @@ impl<'a> Lowerer<'a> {
                 let [arg] = args else {
                     return err(span, format!("`{}` takes one predicate argument", method.text));
                 };
-                let (pred, _) =
-                    self.lower_callable_arg(b, &arg.value, &[elem], Some(bool_ty))?;
+                let (pred, _) = self.lower_callable_arg(b, &arg.value, &[elem], Some(bool_ty))?;
                 let f_local = b.fresh("__set_p", pred.ty, span);
                 let x = b.fresh("__set_x", elem, span);
                 let cond = self.lower_fn_value_call_ir(
@@ -553,7 +583,11 @@ impl<'a> Lowerer<'a> {
                     rel_ty,
                     span,
                 );
-                Ok(Some(self.mk(K::Binary(BinOp::Union, Box::new(diag), Box::new(tc)), rel_ty, span)))
+                Ok(Some(self.mk(
+                    K::Binary(BinOp::Union, Box::new(diag), Box::new(tc)),
+                    rel_ty,
+                    span,
+                )))
             }
             "reachable" => {
                 let (a, b_ty) = self.expect_pair_elem(elem, "reachable", method.span)?;
@@ -602,7 +636,8 @@ impl<'a> Lowerer<'a> {
                 let n = self.mk(K::Builtin(B::Len, vec![xs_ref.clone()]), int_ty, span);
                 let zero = self.mk(K::Int(0), int_ty, span);
                 let empty = self.mk(K::Seq(vec![]), out_seq, span);
-                let call = self.mk(K::Call(helper, vec![xs_ref, zero, n, empty, f_val]), out_seq, span);
+                let call =
+                    self.mk(K::Call(helper, vec![xs_ref, zero, n, empty, f_val]), out_seq, span);
                 Ok(Some(self.mk(
                     K::Let { local: xs_local, value: Box::new(recv), body: Box::new(call) },
                     out_seq,
@@ -612,8 +647,7 @@ impl<'a> Lowerer<'a> {
             "filter" => {
                 self.positional(args)?;
                 let [arg] = args else { return err(span, "`filter` takes one predicate argument") };
-                let (pred, _) =
-                    self.lower_callable_arg(b, &arg.value, &[elem], Some(bool_ty))?;
+                let (pred, _) = self.lower_callable_arg(b, &arg.value, &[elem], Some(bool_ty))?;
                 let seq_ty = recv.ty;
                 let helper = self.intern_seq_filter_fn(seq_ty, elem, pred.ty, span);
                 let xs_local = b.fresh("__seq_xs", seq_ty, span);
@@ -621,7 +655,8 @@ impl<'a> Lowerer<'a> {
                 let n = self.mk(K::Builtin(B::Len, vec![xs_ref.clone()]), int_ty, span);
                 let zero = self.mk(K::Int(0), int_ty, span);
                 let empty = self.mk(K::Seq(vec![]), seq_ty, span);
-                let call = self.mk(K::Call(helper, vec![xs_ref, zero, n, empty, pred]), seq_ty, span);
+                let call =
+                    self.mk(K::Call(helper, vec![xs_ref, zero, n, empty, pred]), seq_ty, span);
                 Ok(Some(self.mk(
                     K::Let { local: xs_local, value: Box::new(recv), body: Box::new(call) },
                     seq_ty,
@@ -683,8 +718,7 @@ impl<'a> Lowerer<'a> {
             "find" => {
                 self.positional(args)?;
                 let [arg] = args else { return err(span, "`find` takes one predicate argument") };
-                let (pred, _) =
-                    self.lower_callable_arg(b, &arg.value, &[elem], Some(bool_ty))?;
+                let (pred, _) = self.lower_callable_arg(b, &arg.value, &[elem], Some(bool_ty))?;
                 let opt_ty = self.option(elem);
                 let helper = self.intern_seq_find_fn(recv.ty, elem, opt_ty, pred.ty, span);
                 let xs_local = b.fresh("__seq_xs", recv.ty, span);
@@ -703,8 +737,7 @@ impl<'a> Lowerer<'a> {
                 let [arg] = args else {
                     return err(span, format!("`{}` takes one predicate argument", method.text));
                 };
-                let (pred, _) =
-                    self.lower_callable_arg(b, &arg.value, &[elem], Some(bool_ty))?;
+                let (pred, _) = self.lower_callable_arg(b, &arg.value, &[elem], Some(bool_ty))?;
                 let xs_local = b.fresh("__seq_xs", recv.ty, span);
                 let f_local = b.fresh("__seq_p", pred.ty, span);
                 let i = b.fresh("__seq_i", int_ty, span);
@@ -927,7 +960,13 @@ impl<'a> Lowerer<'a> {
         {
             return Ok((items[0], items[1]));
         }
-        err(span, format!("`{method}` requires a relation `Set<(A, B)>`, found `Set<{}>`", self.show(elem)))
+        err(
+            span,
+            format!(
+                "`{method}` requires a relation `Set<(A, B)>`, found `Set<{}>`",
+                self.show(elem)
+            ),
+        )
     }
 
     // -------------------------------------------------------------------------
@@ -963,7 +1002,8 @@ impl<'a> Lowerer<'a> {
         let n = self.mk(K::Local(LocalId(2)), int_ty, span);
         let acc = self.mk(K::Local(LocalId(3)), out_seq, span);
         let f = self.mk(K::Local(LocalId(4)), fn_ty, span);
-        let done = self.mk(K::Binary(BinOp::Ge, Box::new(i.clone()), Box::new(n.clone())), bool_ty, span);
+        let done =
+            self.mk(K::Binary(BinOp::Ge, Box::new(i.clone()), Box::new(n.clone())), bool_ty, span);
         let elem_i = self.mk(K::Index(Box::new(xs.clone()), Box::new(i.clone())), in_elem, span);
         let mapped = self.lower_fn_value_call_ir(f.clone(), vec![elem_i], span);
         let next_acc = self.mk(K::Builtin(B::Push, vec![acc.clone(), mapped]), out_seq, span);
@@ -1014,12 +1054,17 @@ impl<'a> Lowerer<'a> {
         let acc = self.mk(K::Local(LocalId(3)), seq_ty, span);
         let p = self.mk(K::Local(LocalId(4)), pred_ty, span);
         let el = self.mk(K::Local(LocalId(5)), elem, span);
-        let done = self.mk(K::Binary(BinOp::Ge, Box::new(i.clone()), Box::new(n.clone())), bool_ty, span);
+        let done =
+            self.mk(K::Binary(BinOp::Ge, Box::new(i.clone()), Box::new(n.clone())), bool_ty, span);
         let elem_i = self.mk(K::Index(Box::new(xs.clone()), Box::new(i.clone())), elem, span);
         let keep = self.lower_fn_value_call_ir(p.clone(), vec![el.clone()], span);
         let pushed = self.mk(K::Builtin(B::Push, vec![acc.clone(), el]), seq_ty, span);
         let next_acc = self.mk(
-            K::If { cond: Box::new(keep), then: Box::new(pushed), otherwise: Box::new(acc.clone()) },
+            K::If {
+                cond: Box::new(keep),
+                then: Box::new(pushed),
+                otherwise: Box::new(acc.clone()),
+            },
             seq_ty,
             span,
         );
@@ -1080,7 +1125,8 @@ impl<'a> Lowerer<'a> {
         let n = self.mk(K::Local(LocalId(2)), int_ty, span);
         let acc = self.mk(K::Local(LocalId(3)), acc_ty, span);
         let f = self.mk(K::Local(LocalId(4)), fn_ty, span);
-        let done = self.mk(K::Binary(BinOp::Ge, Box::new(i.clone()), Box::new(n.clone())), bool_ty, span);
+        let done =
+            self.mk(K::Binary(BinOp::Ge, Box::new(i.clone()), Box::new(n.clone())), bool_ty, span);
         let elem_i = self.mk(K::Index(Box::new(xs.clone()), Box::new(i.clone())), elem, span);
         let next_acc = self.lower_fn_value_call_ir(f.clone(), vec![acc.clone(), elem_i], span);
         let next_i = self.mk(
@@ -1135,11 +1181,15 @@ impl<'a> Lowerer<'a> {
         let n = self.mk(K::Local(LocalId(2)), int_ty, span);
         let acc = self.mk(K::Local(LocalId(3)), out_seq, span);
         let f = self.mk(K::Local(LocalId(4)), fn_ty, span);
-        let done = self.mk(K::Binary(BinOp::Ge, Box::new(i.clone()), Box::new(n.clone())), bool_ty, span);
+        let done =
+            self.mk(K::Binary(BinOp::Ge, Box::new(i.clone()), Box::new(n.clone())), bool_ty, span);
         let elem_i = self.mk(K::Index(Box::new(xs.clone()), Box::new(i.clone())), in_elem, span);
         let piece = self.lower_fn_value_call_ir(f.clone(), vec![elem_i], span);
-        let next_acc =
-            self.mk(K::Binary(BinOp::Concat, Box::new(acc.clone()), Box::new(piece)), out_seq, span);
+        let next_acc = self.mk(
+            K::Binary(BinOp::Concat, Box::new(acc.clone()), Box::new(piece)),
+            out_seq,
+            span,
+        );
         let next_i = self.mk(
             K::Binary(BinOp::Add, Box::new(i), Box::new(self.mk(K::Int(1), int_ty, span))),
             int_ty,
@@ -1193,7 +1243,8 @@ impl<'a> Lowerer<'a> {
         let n = self.mk(K::Local(LocalId(2)), int_ty, span);
         let p = self.mk(K::Local(LocalId(3)), pred_ty, span);
         let el = self.mk(K::Local(LocalId(4)), elem, span);
-        let done = self.mk(K::Binary(BinOp::Ge, Box::new(i.clone()), Box::new(n.clone())), bool_ty, span);
+        let done =
+            self.mk(K::Binary(BinOp::Ge, Box::new(i.clone()), Box::new(n.clone())), bool_ty, span);
         let none_e = self.mk(K::Ctor(opt_id, 0, vec![]), opt_ty, span);
         let elem_i = self.mk(K::Index(Box::new(xs.clone()), Box::new(i.clone())), elem, span);
         let hit = self.lower_fn_value_call_ir(p.clone(), vec![el.clone()], span);
@@ -1269,8 +1320,13 @@ impl<'a> Lowerer<'a> {
             rel_ty,
             span,
         );
-        let grown = self.mk(K::Binary(BinOp::Union, Box::new(acc.clone()), Box::new(sq)), rel_ty, span);
-        let fixed = self.mk(K::Binary(BinOp::Eq, Box::new(next.clone()), Box::new(acc.clone())), bool_ty, span);
+        let grown =
+            self.mk(K::Binary(BinOp::Union, Box::new(acc.clone()), Box::new(sq)), rel_ty, span);
+        let fixed = self.mk(
+            K::Binary(BinOp::Eq, Box::new(next.clone()), Box::new(acc.clone())),
+            bool_ty,
+            span,
+        );
         let rec = self.mk(K::Call(id, vec![next]), rel_ty, span);
         let branch = self.mk(
             K::If { cond: Box::new(fixed), then: Box::new(acc), otherwise: Box::new(rec) },
@@ -1324,7 +1380,8 @@ impl<'a> Lowerer<'a> {
         let next = self.mk(K::Local(LocalId(3)), set_a, span);
         let p0 = self.mk(K::Component(Box::new(p.clone()), 0), a, span);
         let p1 = self.mk(K::Component(Box::new(p), 1), a, span);
-        let cond = self.mk(K::Binary(BinOp::In, Box::new(p0), Box::new(seen.clone())), bool_ty, span);
+        let cond =
+            self.mk(K::Binary(BinOp::In, Box::new(p0), Box::new(seen.clone())), bool_ty, span);
         let step = self.mk(
             K::SetOf {
                 value: Box::new(p1),
@@ -1334,8 +1391,13 @@ impl<'a> Lowerer<'a> {
             set_a,
             span,
         );
-        let grown = self.mk(K::Binary(BinOp::Union, Box::new(seen.clone()), Box::new(step)), set_a, span);
-        let fixed = self.mk(K::Binary(BinOp::Eq, Box::new(next.clone()), Box::new(seen.clone())), bool_ty, span);
+        let grown =
+            self.mk(K::Binary(BinOp::Union, Box::new(seen.clone()), Box::new(step)), set_a, span);
+        let fixed = self.mk(
+            K::Binary(BinOp::Eq, Box::new(next.clone()), Box::new(seen.clone())),
+            bool_ty,
+            span,
+        );
         let rec = self.mk(K::Call(id, vec![r, next]), set_a, span);
         let branch = self.mk(
             K::If { cond: Box::new(fixed), then: Box::new(seen), otherwise: Box::new(rec) },

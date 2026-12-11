@@ -1056,7 +1056,10 @@ impl<'a> Lowerer<'a> {
             }
             let (id, params, ret) = self.instantiate_generic_fn(key, &arg_tys, span)?;
             if b.ctx == Ctx::Action && self.spec_fns.contains(&id) {
-                return err(span, format!("{} is a `spec fn` and cannot be called in an action", item.name.text));
+                return err(
+                    span,
+                    format!("{} is a `spec fn` and cannot be called in an action", item.name.text),
+                );
             }
             let lowered = self.call_args(b, args, &params, &item.name.text, span)?;
             return Ok(self.mk(ir::ExprKind::Call(id, lowered), ret, span));
@@ -1067,7 +1070,12 @@ impl<'a> Lowerer<'a> {
         if args.len() != item.params.len() {
             return err(
                 span,
-                format!("{} takes {} argument(s), not {}", item.name.text, item.params.len(), args.len()),
+                format!(
+                    "{} takes {} argument(s), not {}",
+                    item.name.text,
+                    item.params.len(),
+                    args.len()
+                ),
             );
         }
 
@@ -1096,7 +1104,8 @@ impl<'a> Lowerer<'a> {
                 }
                 // Try resolving the parameter's expected type (or fn-parameter hints) from `inferred`.
                 let expr_ir = if let TypeExprKind::Fn { params: fp, ret: fr } = &param.ty.kind
-                    && let ast::ExprKind::Closure { params: cp, ret: cr, body: cb } = &arg.value.kind
+                    && let ast::ExprKind::Closure { params: cp, ret: cr, body: cb } =
+                        &arg.value.kind
                 {
                     let param_hints: Option<Vec<Ty>> = self
                         .in_unit(unit, |this| {
@@ -1193,7 +1202,10 @@ impl<'a> Lowerer<'a> {
 
         let (id, params, ret) = self.instantiate_generic_fn(key, &arg_tys, span)?;
         if b.ctx == Ctx::Action && self.spec_fns.contains(&id) {
-            return err(span, format!("{} is a `spec fn` and cannot be called in an action", item.name.text));
+            return err(
+                span,
+                format!("{} is a `spec fn` and cannot be called in an action", item.name.text),
+            );
         }
         let mut final_args = Vec::with_capacity(args.len());
         for (i, (opt_ir, &expected)) in lowered_args.into_iter().zip(&params).enumerate() {

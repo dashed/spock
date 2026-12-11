@@ -248,13 +248,15 @@ model M {
     let program = load(src, "M");
     // Trace observes ONLY `bal` (no `#total_deposited` anywhere in the trace).
     let trace_json = concat!(
-        r#"{"state": {"bal": 0}}"#, "\n",
-        r#"{"action": "deposit", "args": [5], "state": {"bal": 5}}"#, "\n",
-        r#"{"action": "withdraw", "args": [2], "state": {"bal": 3}}"#, "\n",
+        r#"{"state": {"bal": 0}}"#,
+        "\n",
+        r#"{"action": "deposit", "args": [5], "state": {"bal": 5}}"#,
+        "\n",
+        r#"{"action": "withdraw", "args": [2], "state": {"bal": 3}}"#,
+        "\n",
     );
     let trace = spock_types::trace(&program, "t.jsonl", trace_json).expect("trace parse");
-    let report =
-        spock_engine::validate(&program, &trace, &spock_engine::trace::Options::default());
+    let report = spock_engine::validate(&program, &trace, &spock_engine::trace::Options::default());
     match report.outcome {
         spock_engine::trace::Outcome::Matches { behavior } => {
             let last = behavior.last().expect("final state");

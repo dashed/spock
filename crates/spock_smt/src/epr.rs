@@ -773,9 +773,7 @@ fn pattern_in_epr(p: &Pattern) -> bool {
         Pattern::Ctor(_, _, pats)
         | Pattern::Struct(_, pats)
         | Pattern::Tuple(pats)
-        | Pattern::Or(pats) => {
-            pats.iter().all(pattern_in_epr)
-        }
+        | Pattern::Or(pats) => pats.iter().all(pattern_in_epr),
     }
 }
 

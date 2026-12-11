@@ -123,9 +123,9 @@ impl<'a> Lowerer<'a> {
                 Type::Tuple(es) => es.into_iter().any(|e| go(this, e, seen)),
                 Type::Def(id) => match this.program.types[id.index()].kind.clone() {
                     TypeDefKind::Struct(fields) => fields.into_iter().any(|f| go(this, f.ty, seen)),
-                    TypeDefKind::Variant(ctors) => {
-                        ctors.into_iter().any(|c| c.fields.into_iter().any(|f| go(this, f.ty, seen)))
-                    }
+                    TypeDefKind::Variant(ctors) => ctors
+                        .into_iter()
+                        .any(|c| c.fields.into_iter().any(|f| go(this, f.ty, seen))),
                     TypeDefKind::Atoms(_) | TypeDefKind::Abstract => false,
                 },
                 _ => false,
@@ -723,7 +723,10 @@ fn remap_pattern(p: &mut ir::Pattern, map: &[LocalId]) {
 }
 
 /// Collects all identifier names bound by an AST pattern (used to avoid capturing shadowed locals).
-pub(super) fn pattern_bound_names<'a>(p: &'a ast::Pattern, out: &mut std::collections::HashSet<&'a str>) {
+pub(super) fn pattern_bound_names<'a>(
+    p: &'a ast::Pattern,
+    out: &mut std::collections::HashSet<&'a str>,
+) {
     match &p.kind {
         ast::PatternKind::Path(path) if path.segments.len() == 1 => {
             out.insert(path.segments[0].text.as_str());

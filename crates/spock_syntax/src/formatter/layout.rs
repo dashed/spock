@@ -880,7 +880,8 @@ impl<'a> Annotator<'a> {
             Visit::Block(b) => self.block(b),
             Visit::Function(f) => {
                 if !f.type_params.is_empty() {
-                    let paren = self.punct(Span { lo: f.name.span.hi, hi: f.body.span.lo }, Punct::LParen)?;
+                    let paren =
+                        self.punct(Span { lo: f.name.span.hi, hi: f.body.span.lo }, Punct::LParen)?;
                     self.angle_group(Span { lo: f.name.span.hi, hi: self.tokens[paren].span.lo })?;
                 }
                 if let Some(sp) = f.self_param
