@@ -1,89 +1,8 @@
 import Foundation
 
-/// Missing binary, timeout, or invalid `spock trace` JSON/exit-code protocol.
-public struct SpockProtocolError: Error, LocalizedError, Sendable {
-    public let message: String
-    public let exitCode: Int32?
-    public let stderr: String
-
-    public init(_ message: String, exitCode: Int32? = nil, stderr: String = "") {
-        self.message = message
-        self.exitCode = exitCode
-        self.stderr = stderr
-    }
-
-    public var errorDescription: String? { message }
-}
-
-/// Semantic conformance failure (divergence, invariant, step property, coverage, or spec error).
-public struct SpockConformanceError: Error, LocalizedError, Sendable {
-    public let message: String
-    public let report: Report?
-
-    public init(message: String, report: Report?) {
-        self.message = message
-        self.report = report
-    }
-
-    public var errorDescription: String? { message }
-}
-
-public struct CoverageSummary: Sendable, Equatable {
-    public let actions: [String]
-    public let leafActions: [String]
-    public let missingActions: [String]
-    public let observedFields: [String]
-    public let specFields: [String]
-    public let missingFields: [String]
-    public let stutters: Int
-}
-
-public enum Outcome: Sendable, Equatable {
-    case matches
-    case diverges(line: Int)
-    case invariant(name: String, line: Int)
-    case stepProperty(name: String, line: Int)
-    case coverage(errors: [String])
-    case checkerError(message: String)
-}
-
-public struct Report: Sendable, Equatable {
-    public let version: Int
-    public let spec: String
-    public let model: String?
-    public let trace: String
-    public let outcome: Outcome
-    public let states: Int
-    public let matched: Int
-    public let most: Int
-    public let generated: UInt64
-    public let seconds: Double
-    public let coverage: CoverageSummary?
-    public let exitCode: Int32
-
-    public var matches: Bool {
-        outcome == .matches && exitCode == 0
-    }
-
-    public var summary: String {
-        let label = model.map { "\($0.isEmpty ? spec : "\(spec) (model \($0))")" } ?? spec
-        switch outcome {
-        case .matches:
-            return "trace conforms to \(label) (\(matched)/\(states) states)"
-        case .diverges(let line):
-            return "trace diverges from \(label) at line \(line) (\(matched)/\(states) states matched)"
-        case .invariant(let name, let line):
-            return "trace violates invariant \"\(name)\" in \(label) at line \(line) (\(matched)/\(states) states)"
-        case .stepProperty(let name, let line):
-            return "trace violates step property \"\(name)\" in \(label) at line \(line) (\(matched)/\(states) states)"
-        case .coverage(let errors):
-            return "trace failed coverage gates for \(label): \(errors.joined(separator: "; "))"
-        case .checkerError(let message):
-            return "spock trace error for \(label): \(message)"
-        }
-    }
-}
-
+/// Low-level options configuring a `spock trace` subprocess invocation.
+/// For test assertions with strict coverage defaults enabled automatically,
+/// prefer `ExpectOptions`, `SpockTrace.withRecorder`, or `XCTestCase.spockExpect`.
 public struct Options: Sendable {
     public var model: String?
     public var root: String?
@@ -125,6 +44,149 @@ public struct Options: Sendable {
 }
 
 public enum SpockTrace {
+    private static let maxStdoutBytes = 4 * 1024 * 1024
+    private static let maxStderrBytes = 64 * 1024
+
+    /// Task-local active recorder bound by `withRecorder`.
+    /// Safe across parallel Swift `Task`s and structured concurrency hierarchies.
+    @TaskLocal
+    public static var current: SpockRecorder?
+
+    /// Emits an initial state to the active task-local recorder, if any (no-op otherwise).
+    public static func emitInit<S: Encodable>(_ state: S) {
+        current?.recordInit(state)
+    }
+
+    /// Emits an initial state dictionary to the active task-local recorder, if any.
+    public static func emitInit(_ state: [String: JSONValue]) {
+        current?.recordInit(state)
+    }
+
+    /// Emits a step to the active task-local recorder, if any (no-op otherwise).
+    public static func emitStep<S: Encodable>(
+        _ action: String,
+        state: S,
+        args: [JSONValue]? = nil
+    ) {
+        current?.step(action, state: state, args: args)
+    }
+
+    /// Emits a step with a dictionary state to the active task-local recorder, if any.
+    public static func emitStep(
+        _ action: String,
+        state: [String: JSONValue] = [:],
+        args: [JSONValue]? = nil
+    ) {
+        current?.step(action, state: state, args: args)
+    }
+
+    /// Emits an unlabeled observation to the active task-local recorder, if any.
+    public static func emitObserve<S: Encodable>(_ state: S) {
+        current?.observe(state)
+    }
+
+    /// Runs `body` with a scoped `SpockRecorder` bound to `SpockTrace.current`,
+    /// automatically verifying conformance with strict coverage defaults when `body` returns.
+    /// Works directly with Swift Testing (`@Test`), XCTest, and standalone executables.
+    @discardableResult
+    public static func withRecorder(
+        spec: String,
+        model: String? = nil,
+        options: ExpectOptions = ExpectOptions(),
+        _ body: (SpockRecorder) throws -> Void
+    ) throws -> Report {
+        var opts = options
+        if let model { opts.model = model }
+        let recorder = SpockRecorder(spec: spec, options: opts)
+        try $current.withValue(recorder) {
+            try body(recorder)
+        }
+        return try recorder.verify()
+    }
+
+    /// Convenience overload of `withRecorder` with inline keyword parameters.
+    @discardableResult
+    public static func withRecorder(
+        spec: String,
+        model: String? = nil,
+        partial: Bool = false,
+        fields: Bool = true,
+        requireActions: [String] = [],
+        requireFields: [String] = [],
+        maxStutters: Int? = nil,
+        coverage: CoverageTracker? = nil,
+        root: String? = nil,
+        spockBin: String? = nil,
+        maxStates: Int? = nil,
+        timeoutSeconds: TimeInterval = 30,
+        _ body: (SpockRecorder) throws -> Void
+    ) throws -> Report {
+        let opts = ExpectOptions(
+            model: model,
+            root: root,
+            spockBin: spockBin,
+            maxStates: maxStates,
+            timeoutSeconds: timeoutSeconds,
+            partial: partial,
+            fields: fields,
+            requireActions: requireActions,
+            requireFields: requireFields,
+            maxStutters: maxStutters,
+            coverage: coverage
+        )
+        return try withRecorder(spec: spec, options: opts, body)
+    }
+
+    /// Async overload of `withRecorder` for Swift concurrency (`async/await`, actors, `TaskGroup`).
+    @discardableResult
+    public static func withRecorder(
+        spec: String,
+        model: String? = nil,
+        options: ExpectOptions = ExpectOptions(),
+        _ body: (SpockRecorder) async throws -> Void
+    ) async throws -> Report {
+        var opts = options
+        if let model { opts.model = model }
+        let recorder = SpockRecorder(spec: spec, options: opts)
+        try await $current.withValue(recorder) {
+            try await body(recorder)
+        }
+        return try recorder.verify()
+    }
+
+    /// Async convenience overload of `withRecorder` with inline keyword parameters.
+    @discardableResult
+    public static func withRecorder(
+        spec: String,
+        model: String? = nil,
+        partial: Bool = false,
+        fields: Bool = true,
+        requireActions: [String] = [],
+        requireFields: [String] = [],
+        maxStutters: Int? = nil,
+        coverage: CoverageTracker? = nil,
+        root: String? = nil,
+        spockBin: String? = nil,
+        maxStates: Int? = nil,
+        timeoutSeconds: TimeInterval = 30,
+        _ body: (SpockRecorder) async throws -> Void
+    ) async throws -> Report {
+        let opts = ExpectOptions(
+            model: model,
+            root: root,
+            spockBin: spockBin,
+            maxStates: maxStates,
+            timeoutSeconds: timeoutSeconds,
+            partial: partial,
+            fields: fields,
+            requireActions: requireActions,
+            requireFields: requireFields,
+            maxStutters: maxStutters,
+            coverage: coverage
+        )
+        return try await withRecorder(spec: spec, options: opts, body)
+    }
+
     public static func findBinary(explicit: String? = nil) throws -> URL {
         let candidate = explicit ?? ProcessInfo.processInfo.environment["SPOCK_BIN"]
         let fm = FileManager.default
@@ -148,6 +210,7 @@ public enum SpockTrace {
         )
     }
 
+    /// Runs `spock trace` on `trace` against `spec` with explicit `Options`.
     public static func check(
         _ trace: Trace,
         spec: String,
@@ -157,6 +220,7 @@ public enum SpockTrace {
         return try checkNDJSON(ndjson, spec: spec, options: options)
     }
 
+    /// Runs `spock trace` on raw NDJSON text against `spec` with explicit `Options`.
     public static func checkNDJSON(
         _ ndjson: String,
         spec: String,
@@ -212,17 +276,32 @@ public enum SpockTrace {
         return report
     }
 
+    /// Asserts that `trace` conforms to `spec` using explicit `Options`.
     @discardableResult
     public static func assertConforms(
         _ trace: Trace,
         spec: String,
-        options: Options = Options()
+        options: Options
     ) throws -> Report {
         let report = try check(trace, spec: spec, options: options)
         guard report.matches else {
             throw SpockConformanceError(message: report.summary, report: report)
         }
         return report
+    }
+
+    /// Asserts that `trace` conforms to `spec` using strict coverage defaults
+    /// (`requireAllActions = true`, `requireAllFields = true`, `maxStutters = 0`).
+    @discardableResult
+    public static func assertConforms(
+        _ trace: Trace,
+        spec: String,
+        model: String? = nil,
+        options: ExpectOptions = ExpectOptions()
+    ) throws -> Report {
+        var opts = options
+        if let model { opts.model = model }
+        return try assertConforms(trace, spec: spec, options: opts.resolvedOptions())
     }
 
     private static func runSubprocess(
@@ -254,20 +333,26 @@ public enum SpockTrace {
             throw SpockProtocolError("failed to spawn spock: \(error.localizedDescription)")
         }
 
-        final class DataBox: @unchecked Sendable {
+        final class ReadBox: @unchecked Sendable {
             var data = Data()
+            var exceeded = false
         }
-        let outBox = DataBox()
-        let errBox = DataBox()
+        let outBox = ReadBox()
+        let errBox = ReadBox()
         let group = DispatchGroup()
+
         group.enter()
         DispatchQueue.global(qos: .userInitiated).async {
-            outBox.data = stdoutPipe.fileHandleForReading.readDataToEndOfFile()
+            let (d, exceeded) = readBounded(stdoutPipe.fileHandleForReading, limit: maxStdoutBytes)
+            outBox.data = d
+            outBox.exceeded = exceeded
             group.leave()
         }
         group.enter()
         DispatchQueue.global(qos: .userInitiated).async {
-            errBox.data = stderrPipe.fileHandleForReading.readDataToEndOfFile()
+            let (d, exceeded) = readBounded(stderrPipe.fileHandleForReading, limit: maxStderrBytes)
+            errBox.data = d
+            errBox.exceeded = exceeded
             group.leave()
         }
 
@@ -278,20 +363,52 @@ public enum SpockTrace {
         }
         try? stdinPipe.fileHandleForWriting.close()
 
-        let waitResult = done.wait(timeout: .now() + timeout)
+        let effectiveTimeout = timeout > 0 ? timeout : 30
+        let waitResult = done.wait(timeout: .now() + effectiveTimeout)
         if waitResult == .timedOut {
             proc.terminate()
-            throw SpockProtocolError("spock trace timed out after \(timeout)s")
+            throw SpockProtocolError("spock trace timed out after \(effectiveTimeout)s")
         }
         group.wait()
 
+        if outBox.exceeded {
+            throw SpockProtocolError("spock trace stdout exceeded \(maxStdoutBytes) bytes")
+        }
         guard proc.terminationReason == .exit else {
             throw SpockProtocolError(
                 "spock trace terminated abnormally",
-                stderr: String(data: errBox.data, encoding: .utf8) ?? ""
+                stderr: clip(errBox.data)
             )
         }
         return (outBox.data, errBox.data, proc.terminationStatus)
+    }
+
+    private static func readBounded(_ handle: FileHandle, limit: Int) -> (Data, Bool) {
+        var acc = Data()
+        while true {
+            let chunk: Data
+            do {
+                guard let next = try handle.read(upToCount: 64 * 1024), !next.isEmpty else {
+                    break
+                }
+                chunk = next
+            } catch {
+                break
+            }
+            if acc.count + chunk.count > limit {
+                // Drain remaining bytes to avoid blocking the child process.
+                while (try? handle.read(upToCount: 64 * 1024))?.isEmpty == false {}
+                return (acc, true)
+            }
+            acc.append(chunk)
+        }
+        return (acc, false)
+    }
+
+    private static func clip(_ data: Data) -> String {
+        let s = (String(data: data, encoding: .utf8) ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+        guard s.count > 512 else { return s }
+        return String(s.prefix(512)) + "…"
     }
 
     private static func exitForKind(_ kind: String) -> Int32? {
@@ -312,7 +429,7 @@ public enum SpockTrace {
         exitCode: Int32,
         expectedModel: String?
     ) throws -> Report {
-        let stderrText = (String(data: stderr, encoding: .utf8) ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+        let stderrText = clip(stderr)
         let stdoutText = (String(data: stdout, encoding: .utf8) ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
         guard !stdoutText.isEmpty else {
             let suffix = stderrText.isEmpty ? "" : ": \(stderrText)"
@@ -385,6 +502,10 @@ public enum SpockTrace {
             throw SpockProtocolError("unknown outcome kind: \(kind)", exitCode: exitCode, stderr: stderrText)
         }
 
+        let behavior = parseBehavior(doc["behavior"] as? [[String: Any]] ?? [])
+        let misses = parseMisses(outcomeObj["misses"] as? [[String: Any]] ?? [])
+        let location = parseLocation(outcomeObj["location"] as? [String: Any])
+
         var coverage: CoverageSummary?
         if let covObj = doc["coverage"] as? [String: Any] {
             coverage = CoverageSummary(
@@ -409,8 +530,73 @@ public enum SpockTrace {
             most: doc["most"] as? Int ?? 0,
             generated: UInt64(doc["generated"] as? Int ?? 0),
             seconds: doc["seconds"] as? Double ?? 0,
+            behavior: behavior,
+            misses: misses,
+            location: location,
             coverage: coverage,
             exitCode: exitCode
         )
+    }
+
+    private static func parseLocation(_ raw: [String: Any]?) -> Location? {
+        guard let raw, let file = raw["file"] as? String else { return nil }
+        return Location(
+            file: file,
+            line: raw["line"] as? Int ?? 0,
+            column: raw["column"] as? Int ?? 0
+        )
+    }
+
+    private static func parseStep(_ raw: [String: Any]?) -> Step? {
+        guard let raw else { return nil }
+        let action = raw["action"] as? String
+        let args = (raw["args"] as? [Any] ?? []).compactMap { JSONValue.fromJSONObject($0) }
+        let state = raw["state"].flatMap { JSONValue.fromJSONObject($0) } ?? .object([:])
+        return Step(action: action, args: args, state: state)
+    }
+
+    private static func parseBehavior(_ rawList: [[String: Any]]) -> [MatchedStep] {
+        rawList.map { item in
+            let line = item["line"] as? Int
+            let action = item["action"] as? String
+            let args = (item["args"] as? [Any] ?? []).compactMap { JSONValue.fromJSONObject($0) }
+            let state = item["state"].flatMap { JSONValue.fromJSONObject($0) } ?? .object([:])
+            return MatchedStep(line: line, action: action, args: args, state: state)
+        }
+    }
+
+    private static func parseMisses(_ rawList: [[String: Any]]) -> [Miss] {
+        rawList.compactMap { item in
+            guard let whyObj = item["why"] as? [String: Any],
+                  let kind = whyObj["kind"] as? String else {
+                return nil
+            }
+            let from = parseStep(item["from"] as? [String: Any])
+            let why: Why
+            switch kind {
+            case "differs":
+                let step = parseStep(whyObj["step"] as? [String: Any])
+                let rawDiffs = whyObj["differences"] as? [[String: Any]] ?? []
+                let diffs = rawDiffs.map { d in
+                    Difference(
+                        path: d["path"] as? String ?? "?",
+                        seen: d["seen"].flatMap { JSONValue.fromJSONObject($0) } ?? .null,
+                        spec: d["spec"].flatMap { JSONValue.fromJSONObject($0) } ?? .null
+                    )
+                }
+                why = .differs(step: step, differences: diffs)
+            case "not_enabled":
+                why = .notEnabled
+            case "arguments":
+                let rawArgs = whyObj["arguments"] as? [[Any]] ?? []
+                let parsedArgs = rawArgs.map { list in
+                    list.compactMap { JSONValue.fromJSONObject($0) }
+                }
+                why = .arguments(parsedArgs)
+            default:
+                why = .other(kind: kind)
+            }
+            return Miss(from: from, why: why)
+        }
     }
 }
