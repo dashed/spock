@@ -67,6 +67,7 @@ function replayPanel(panel) {
       const curW = p <= 0 ? 0 : Math.max(6, targetW * p);
       rect.setAttribute('width', curW.toFixed(1));
       val.textContent = fmtTime(Math.min(secs, elapsedSecs));
+      row.classList.toggle('is-done', p >= 1);
       if (badge) {
         badge.classList.toggle('is-pending', p < 1);
       }

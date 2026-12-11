@@ -148,9 +148,9 @@ export function heroBenchChart(): string {
             : b.kind === 'spock'
               ? 'bench-fill is-spock'
               : 'bench-fill is-other';
-        const rowClass = `hero-bar-row${b.kind !== 'other' ? ' is-ours' : ''}`;
+        const rowClass = `hero-bar-row is-done${b.kind !== 'other' ? ' is-ours' : ''}`;
         return `<div class="${rowClass}" data-bench-row data-secs="${b.secs}" data-axis-max="${axisMax}" data-max-secs="${slowest}">
-            <div class="hero-bar-label"><strong>${esc(b.checker)}</strong></div>
+            <div class="hero-bar-label"><span class="hero-bar-done" aria-hidden="true">✓</span><strong>${esc(b.checker)}</strong></div>
             <div class="hero-bar-track">
               <svg class="bench-bar-svg" viewBox="0 0 1000 22" preserveAspectRatio="none" aria-hidden="true">
                 <rect class="bench-track-bg" x="0" y="0" width="1000" height="22" rx="4"/>
