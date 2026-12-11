@@ -24,10 +24,8 @@ describe('spock.leostera.dev worker', () => {
     expect(res!.headers.get('content-security-policy')).toContain("default-src 'none'");
     const html = await res!.text();
     expect(html).toContain('<h1 id="title">Formal verification');
-    expect(html).toContain('vitest-spock');
-    expect(html).toContain('tear-spock');
-    expect(html).toContain('tear_spock');
-    expect(html).toContain('spock_trace::turmoil');
+    expect(html).not.toContain('id="integrations"');
+    expect(html).not.toContain('id="walkthrough"');
     expect(html).toContain('src="/spock.svg"');
     expect(html).toContain('src="/logos/vitest.svg"');
     expect(html).toContain('src="/logos/rust.svg"');
@@ -185,9 +183,54 @@ describe('spock.leostera.dev worker', () => {
     expect(handle(new Request('https://spock.leostera.dev/try', { method: 'POST' }))!.status).toBe(405);
   });
 
-  test('the landing page links to the playground', async () => {
+  test('the landing page links to features, research, book, and playground', async () => {
     const html = await handle(new Request('https://spock.leostera.dev/'))!.text();
+    expect(html).toContain('href="/features"');
+    expect(html).toContain('href="/research"');
+    expect(html).toContain('href="/book"');
     expect(html).toContain('href="/try"');
+  });
+
+  test('serves /research with strict CSP, companion papers, BibTeX, and Lean 4 index', async () => {
+    const res = handle(new Request('https://spock.leostera.dev/research'));
+    expect(res?.status).toBe(200);
+    expect(res?.headers.get('content-security-policy')).toContain("default-src 'none'");
+    const html = await res!.text();
+    expect(html).toContain('<h1 id="research-title">Research</h1>');
+    expect(html).toContain('/typed-tla.pdf');
+    expect(html).toContain('/paper.pdf');
+    expect(html).toContain('@techreport{ostera2026typedtla');
+    expect(html).toContain('@techreport{ostera2026spock');
+    expect(html).toContain('COI.lean');
+    expect(html).toContain('POR.lean');
+    expect(html).toContain('Probability.lean');
+    expect(handle(new Request('https://spock.leostera.dev/research/'))?.status).toBe(301);
+    expect(handle(new Request('https://spock.leostera.dev/research', { method: 'POST' }))?.status).toBe(405);
+  });
+
+  test('serves /features with strict CSP and all Spock logics and engines', async () => {
+    const res = handle(new Request('https://spock.leostera.dev/features'));
+    expect(res?.status).toBe(200);
+    expect(res?.headers.get('content-security-policy')).toContain("default-src 'none'");
+    const html = await res!.text();
+    expect(html).toContain('<h1 id="features-title">Features &amp; Logics</h1>');
+    for (const token of [
+      'wrapping_add',
+      'weakly_fair',
+      'once',
+      'within',
+      'possibly',
+      'almost_surely',
+      'inductive',
+      'Cone-of-Influence',
+      'Partial-Order Reduction',
+      'vitest-spock',
+      'tear-spock',
+      'tear_spock',
+      'turmoil',
+    ]) expect(html).toContain(token);
+    expect(handle(new Request('https://spock.leostera.dev/features/'))?.status).toBe(301);
+    expect(handle(new Request('https://spock.leostera.dev/features', { method: 'POST' }))?.status).toBe(405);
   });
 
   test('release example links lead to source files and book chapters, not playground inputs', async () => {

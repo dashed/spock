@@ -4,8 +4,10 @@
  * assets.
  */
 import { resolveBook } from './book/index.ts';
+import { featuresPage } from './features.ts';
 import { landing } from './landing.ts';
 import { INSTALL_GUIDE_PATH, onboarding } from './onboarding.ts';
+import { researchPage } from './research.ts';
 import { playground } from './try/page.ts';
 
 const HTML = {
@@ -38,10 +40,14 @@ export function handle(request: Request): Response | null {
   const { pathname } = new URL(request.url);
   const pages: Record<string, { body: () => string; headers: Record<string, string> }> = {
     '/': { body: landing, headers: HTML },
+    '/features': { body: featuresPage, headers: HTML },
+    '/research': { body: researchPage, headers: HTML },
     [INSTALL_GUIDE_PATH]: { body: () => onboarding, headers: MARKDOWN },
     '/try': { body: playground, headers: TRY },
   };
-  if (pathname === '/try/') return Response.redirect(new URL('/try', request.url).toString(), 301);
+  if (pathname === '/try/' || pathname === '/features/' || pathname === '/research/') {
+    return Response.redirect(new URL(pathname.slice(0, -1), request.url).toString(), 301);
+  }
   const page = pages[pathname];
   if (page || pathname === '/llms.txt') {
     if (request.method !== 'GET' && request.method !== 'HEAD')
