@@ -61,7 +61,7 @@ export const V0_16: ReleasePost = {
       blocks: [
         {
           kind: 'p',
-          text: '`spock check` now skips work that cannot change whether your model passes or fails. On real stateful specs, Spock explores **10× to 29× fewer states** automatically, without changing a single line of your spec, while still returning the exact same verdict and full counterexample traces.',
+          text: '`spock check` now skips work that doesn’t affect your model’s results. On real stateful specs, Spock explores **10× to 29× fewer states** automatically, without changing a single line of your spec, while still returning the exact same verdict and full counterexample traces.',
         },
         {
           kind: 'p',
