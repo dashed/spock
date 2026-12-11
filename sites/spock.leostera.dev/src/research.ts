@@ -231,6 +231,7 @@ export function researchPage(): string {
       <a href="/features">Features</a>
       <a href="/research" aria-current="page">Research</a>
       <a href="/benchmarks">Benchmarks</a>
+      <a href="/changelog">Changelog</a>
       <a class="topnav-github" href="${REPO}" aria-label="spock on GitHub" title="spock on GitHub"><img src="/github.svg" width="20" height="20" alt=""></a>
     </nav>
   </div>
@@ -283,11 +284,12 @@ export function researchPage(): string {
 
 <footer class="site-footer">
   <div class="container footer-inner">
-    <p>made with &lt;3 by <a href="https://github.com/leostera">@leostera</a> at <a href="https://cloudflare.com">@cloudflare</a> · v${EXAMPLES_VERSION}</p>
+    <p>made with &lt;3 by <a href="https://github.com/leostera">@leostera</a> at <a href="https://cloudflare.com">@cloudflare</a> · <a href="/changelog">v${EXAMPLES_VERSION}</a></p>
     <p class="footer-links">
       <a href="${REPO}">GitHub</a>
       <a href="/features">Features</a>
       <a href="/research">Research</a>
+      <a href="/changelog">Changelog</a>
       <a href="/book">The Little Checker</a>
       <a href="/try">Playground</a>
       <a href="${INSTALL_GUIDE_PATH}">install.md</a>

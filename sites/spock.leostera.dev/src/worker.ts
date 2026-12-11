@@ -5,6 +5,7 @@
  */
 import { benchmarksPage } from './benchmarks.ts';
 import { resolveBook } from './book/index.ts';
+import { changelogPage } from './changelog.ts';
 import {
   compareIndexPage,
   compareLemmaScriptPage,
@@ -49,6 +50,7 @@ export function handle(request: Request): Response | null {
   const pages: Record<string, { body: () => string; headers: Record<string, string> }> = {
     '/': { body: landing, headers: HTML },
     '/benchmarks': { body: benchmarksPage, headers: HTML },
+    '/changelog': { body: changelogPage, headers: HTML },
     '/compare': { body: compareIndexPage, headers: HTML },
     '/compare/tla': { body: compareTlaPage, headers: HTML },
     '/compare/quint': { body: compareQuintPage, headers: HTML },
@@ -68,6 +70,7 @@ export function handle(request: Request): Response | null {
     pathname === '/features/' ||
     pathname === '/research/' ||
     pathname === '/benchmarks/' ||
+    pathname === '/changelog/' ||
     pathname === '/compare/' ||
     pathname === '/compare/tla/' ||
     pathname === '/compare/quint/' ||

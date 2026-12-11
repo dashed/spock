@@ -188,14 +188,47 @@ describe('spock.leostera.dev worker', () => {
     expect(handle(new Request('https://spock.leostera.dev/try', { method: 'POST' }))!.status).toBe(405);
   });
 
-  test('the landing page links to learn, features, research, benchmarks, book, and playground', async () => {
+  test('the landing page links to learn, features, research, benchmarks, changelog, book, and playground', async () => {
     const html = await handle(new Request('https://spock.leostera.dev/'))!.text();
     expect(html).toContain('href="/learn"');
     expect(html).toContain('href="/features"');
     expect(html).toContain('href="/research"');
     expect(html).toContain('href="/benchmarks"');
+    expect(html).toContain('href="/changelog"');
     expect(html).toContain('href="/book"');
     expect(html).toContain('href="/try"');
+  });
+
+  test('serves /changelog with strict CSP, stable release anchors, and v0.16 highlights', async () => {
+    const res = handle(new Request('https://spock.leostera.dev/changelog'));
+    expect(res?.status).toBe(200);
+    expect(res?.headers.get('content-security-policy')).toContain("default-src 'none'");
+    const html = await res!.text();
+    expect(html).toContain('<h1 id="changelog-title">Changelog</h1>');
+    for (const anchor of ['v0.16', 'v0.15', 'v0.14', 'v0.13']) {
+      expect(html).toContain(`id="${anchor}"`);
+      expect(html).toContain(`href="#${anchor}"`);
+    }
+    for (const needle of [
+      'MTLBinaryArchive',
+      'TwoPhase 9 RMs',
+      '136 ms',
+      'TCommit 14 RMs',
+      '88 ms',
+      'EWD426 TokenRing',
+      'Cone-of-Influence',
+      'Ample-Set POR',
+      'TypedTLA/COI.lean',
+      'TypedTLA/POR.lean',
+      'SROA',
+      'turmoil',
+      'tear_spock',
+      'tear-spock',
+      '--json-out',
+      '--exact',
+    ]) expect(html).toContain(needle);
+    expect(handle(new Request('https://spock.leostera.dev/changelog/'))?.status).toBe(301);
+    expect(handle(new Request('https://spock.leostera.dev/changelog', { method: 'POST' }))?.status).toBe(405);
   });
 
   test('serves /learn hub with strict CSP, The Little Checker, and /compare links', async () => {

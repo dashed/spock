@@ -314,6 +314,7 @@ export function landing(): string {
       <a href="/features">Features</a>
       <a href="/research">Research</a>
       <a href="/benchmarks">Benchmarks</a>
+      <a href="/changelog">Changelog</a>
       <a class="topnav-github" href="https://github.com/leostera/spock" aria-label="spock on GitHub" title="spock on GitHub"><img src="/github.svg" width="20" height="20" alt=""></a>
     </nav>
   </div>
@@ -350,7 +351,7 @@ ${worksWithStrip()}
 
 <footer class="site-footer">
   <div class="container footer-inner">
-    <p>made with &lt;3 by <a href="https://github.com/leostera">@leostera</a> at <a href="https://cloudflare.com">@cloudflare</a> · v${EXAMPLES_VERSION}</p>
+    <p>made with &lt;3 by <a href="https://github.com/leostera">@leostera</a> at <a href="https://cloudflare.com">@cloudflare</a> · <a href="/changelog">v${EXAMPLES_VERSION}</a></p>
     <p class="footer-links">
       <a href="https://github.com/leostera/spock">GitHub</a>
       <a href="https://crates.io/crates/spock-cli">crates.io</a>
@@ -359,6 +360,7 @@ ${worksWithStrip()}
       <a href="/compare">Compare</a>
       <a href="/research">Research</a>
       <a href="/benchmarks">Benchmarks</a>
+      <a href="/changelog">Changelog</a>
       <a href="/book">The Little Checker</a>
       <a href="/paper.pdf">Paper</a>
       <a href="/typed-tla.pdf">Typed TLA</a>
