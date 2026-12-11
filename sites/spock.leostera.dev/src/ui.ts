@@ -15,6 +15,8 @@ import { paintCode, paintTerminal } from './sessions.ts';
 
 export const REPO = 'https://github.com/leostera/spock';
 export const LATEST_CHANGELOG_PATH = `/changelog/v${EXAMPLES_VERSION.replace(/\.0$/, '')}`;
+/** Cache-busting revision for /site.css, /site.js, and /changelog-viz.js. */
+const ASSET_REV = '20261211d';
 
 export type NavSection =
   | 'home'
@@ -274,7 +276,7 @@ export function pageShell(opts: {
   wrapMain?: boolean;
 }): string {
   const scripts = (opts.extraScripts ?? [])
-    .map((src) => `\n<script src="${esc(src)}" defer></script>`)
+    .map((src) => `\n<script src="${esc(src)}?v=${ASSET_REV}" defer></script>`)
     .join('');
   const main = opts.wrapMain === false ? opts.body : `<main class="subpage">\n${opts.body}\n</main>`;
   return `<!doctype html>
@@ -291,8 +293,8 @@ export function pageShell(opts: {
 <meta property="og:url" content="${esc(opts.ogUrl)}">
 <link rel="icon" type="image/svg+xml" href="/favicon.svg">
 <link rel="preload" href="/fonts/bricolage.woff2" as="font" type="font/woff2" crossorigin>
-<link rel="stylesheet" href="/site.css">
-<script src="/site.js" defer></script>${scripts}
+<link rel="stylesheet" href="/site.css?v=${ASSET_REV}">
+<script src="/site.js?v=${ASSET_REV}" defer></script>${scripts}
 <title>${esc(opts.title)}</title>
 </head>
 <body>
