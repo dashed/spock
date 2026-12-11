@@ -146,7 +146,7 @@ describe("coordinated release version plans", () => {
       .replaceAll("git clone --branch v0.14.0", "git clone --branch v0.13.0"));
     replace(root, "examples/README.md", "Use the **0.14.0 CLI and `v0.14.0` examples together**", "Use the **0.13.0 CLI and `v0.13.0` examples together**");
     const tracePaths = ["crates/spock_trace/README.md", "crates/spock/SKILL.md", "sites/spock.leostera.dev/src/onboarding.ts",
-      "sites/spock.leostera.dev/src/landing.ts", "sites/spock.leostera.dev/src/book/chapters/ch8.ts"];
+      "sites/spock.leostera.dev/src/book/chapters/ch8.ts"];
     for (const path of tracePaths) write(root, path, read(root, path).replace(/(spock_trace = (?:\{ version = )?")0\.14(".*)/g, "$10.13$2"));
     const edits = planVersionEdits(root, "0.14.0", "2026-12-08");
     expect(edits.map(edit => edit.path)).toContain("README.md");

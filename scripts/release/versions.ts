@@ -261,7 +261,7 @@ export const DOC_FIELDS: DocField[] = [
   { path: "crates/tear_spock/README.md", pattern: /(tear_spock = \{ version = ")(\d+\.\d+)(")/g, minor: true },
   { path: "crates/tear_spock/README.md", pattern: /(This guide targets )(\d+\.\d+\.0)(\.)/g },
   { path: "crates/spock/SKILL.md", pattern: /(spock_trace = ")(\d+\.\d+)(")/g, minor: true },
-  ...["sites/spock.leostera.dev/src/onboarding.ts", "sites/spock.leostera.dev/src/landing.ts", "sites/spock.leostera.dev/src/book/chapters/ch8.ts"].map(path => ({
+  ...["sites/spock.leostera.dev/src/onboarding.ts", "sites/spock.leostera.dev/src/book/chapters/ch8.ts"].map(path => ({
     path, pattern: /(spock_trace = \{ version = ")(\d+\.\d+)(")/g, minor: true,
   })),
 ];
