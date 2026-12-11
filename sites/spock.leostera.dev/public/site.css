@@ -245,26 +245,7 @@ code, pre { font-family: var(--font-mono); font-variant-ligatures: none; }
   display: flex;
   flex-direction: column;
 }
-.hero-chart-mascot {
-  display: inline-flex;
-  align-self: center;
-  align-items: center;
-  gap: 11px;
-  margin-bottom: 12px;
-}
-.mark {
-  display: block;
-  border-radius: 12px;
-  box-shadow: 0 10px 26px -10px color-mix(in srgb, var(--teal) 50%, transparent);
-}
-.hero-chart-brand {
-  font-family: var(--font-display);
-  font-size: clamp(28px, 2.8vw, 34px);
-  font-weight: 800;
-  letter-spacing: -0.04em;
-  line-height: 1;
-  color: var(--ink);
-}
+
 .hero-chart {
   background: var(--surface);
   border: 1.5px solid var(--ink);
@@ -972,7 +953,6 @@ td.us { font-weight: 700; color: var(--ink); }
   .hero-grid, .band-head, .code-split, .turn {
     grid-template-columns: minmax(0, 1fr);
   }
-  .hero-chart-mascot { display: none; }
   .code-pane + .code-pane { border-left: 0; border-top: 1px solid var(--code-border); }
 }
 

@@ -473,10 +473,6 @@ export function landing(): string {
       ${onboardBlock()}
     </div>
     <div class="hero-chart-col">
-      <div class="hero-chart-mascot">
-        <img class="mark" src="/spock.svg" width="48" height="48" alt="">
-        <span class="hero-chart-brand">spock</span>
-      </div>
       ${heroBenchChart()}
     </div>
   </div>
