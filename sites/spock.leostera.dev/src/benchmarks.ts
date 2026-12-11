@@ -17,8 +17,7 @@ interface MatrixRow {
   readonly rubric: string;
   readonly detail: string;
   readonly scale: string;
-  readonly spockM4: Cell;
-  readonly spockCuda: Cell;
+  readonly spock: Cell;
   readonly warpspec: Cell;
   readonly tlats: Cell;
   readonly everystate: Cell;
@@ -32,7 +31,6 @@ interface MatrixGroup {
 }
 
 const ok = (secs: number, sub?: string): Cell => ({ kind: 'ok', secs, sub });
-const err = (label: string): Cell => ({ kind: 'err', label });
 const na = (label = '—'): Cell => ({ kind: 'na', label });
 
 const GROUPS: readonly MatrixGroup[] = [
@@ -43,8 +41,7 @@ const GROUPS: readonly MatrixGroup[] = [
         rubric: 'TwoPhase',
         detail: '9 RMs',
         scale: '10,340,352',
-        spockM4: ok(0.136),
-        spockCuda: na(),
+        spock: ok(0.136),
         warpspec: ok(0.168),
         tlats: ok(7.867),
         everystate: ok(15.776),
@@ -55,8 +52,7 @@ const GROUPS: readonly MatrixGroup[] = [
         rubric: 'TwoPhase',
         detail: '10 RMs',
         scale: '61,515,776',
-        spockM4: ok(0.68),
-        spockCuda: na(),
+        spock: ok(0.68),
         warpspec: ok(0.727),
         tlats: na(),
         everystate: na(),
@@ -67,8 +63,7 @@ const GROUPS: readonly MatrixGroup[] = [
         rubric: 'TwoPhase',
         detail: '11 RMs',
         scale: '366,993,408',
-        spockM4: ok(4.06),
-        spockCuda: na(),
+        spock: ok(4.06),
         warpspec: ok(5.69),
         tlats: na(),
         everystate: na(),
@@ -79,8 +74,7 @@ const GROUPS: readonly MatrixGroup[] = [
         rubric: 'TCommit',
         detail: '14 RMs',
         scale: '4,799,352',
-        spockM4: ok(0.088),
-        spockCuda: na(),
+        spock: ok(0.088),
         warpspec: ok(0.268),
         tlats: ok(12.987),
         everystate: ok(79.57),
@@ -91,8 +85,7 @@ const GROUPS: readonly MatrixGroup[] = [
         rubric: 'ReadersWriters',
         detail: '4 actors',
         scale: '2,192,020',
-        spockM4: ok(0.214),
-        spockCuda: na(),
+        spock: ok(0.214),
         warpspec: ok(0.254),
         tlats: ok(1.179),
         everystate: ok(8.607),
@@ -103,8 +96,7 @@ const GROUPS: readonly MatrixGroup[] = [
         rubric: 'EWD426 TokenRing',
         detail: '7 nodes',
         scale: '823,543',
-        spockM4: ok(0.115),
-        spockCuda: na(),
+        spock: ok(0.115),
         warpspec: ok(3.577),
         tlats: ok(0.803),
         everystate: ok(0.426),
@@ -120,8 +112,7 @@ const GROUPS: readonly MatrixGroup[] = [
         rubric: 'Bakery',
         detail: 'two_procs',
         scale: '655,200',
-        spockM4: ok(0.239),
-        spockCuda: na(),
+        spock: ok(0.239),
         warpspec: na(),
         tlats: na(),
         everystate: ok(2.23),
@@ -132,8 +123,7 @@ const GROUPS: readonly MatrixGroup[] = [
         rubric: 'LamportMutex',
         detail: 'three_procs',
         scale: '724,274',
-        spockM4: ok(0.108),
-        spockCuda: na(),
+        spock: ok(0.108),
         warpspec: na(),
         tlats: na(),
         everystate: ok(1.14),
@@ -144,8 +134,7 @@ const GROUPS: readonly MatrixGroup[] = [
         rubric: 'PaxosCommit',
         detail: 'two_rms',
         scale: '1,321,761',
-        spockM4: ok(0.126),
-        spockCuda: ok(0.39),
+        spock: ok(0.126),
         warpspec: ok(0.27),
         tlats: na(),
         everystate: ok(4.84),
@@ -156,8 +145,7 @@ const GROUPS: readonly MatrixGroup[] = [
         rubric: 'CF1S Folklore',
         detail: 'four_procs',
         scale: '2,057,174',
-        spockM4: ok(1.01),
-        spockCuda: na(),
+        spock: ok(1.01),
         warpspec: na(),
         tlats: na(),
         everystate: ok(6.52),
@@ -168,8 +156,7 @@ const GROUPS: readonly MatrixGroup[] = [
         rubric: 'Boulanger',
         detail: 'three_procs',
         scale: '7,866,982',
-        spockM4: ok(2.328),
-        spockCuda: na(),
+        spock: ok(2.328),
         warpspec: na(),
         tlats: na(),
         everystate: ok(29.11),
@@ -180,8 +167,7 @@ const GROUPS: readonly MatrixGroup[] = [
         rubric: 'Slush',
         detail: 'medium',
         scale: '9,886,336',
-        spockM4: ok(3.475),
-        spockCuda: na(),
+        spock: ok(3.475),
         warpspec: na(),
         tlats: na(),
         everystate: ok(18.03),
@@ -192,8 +178,7 @@ const GROUPS: readonly MatrixGroup[] = [
         rubric: 'DijkstraMutex',
         detail: 'four',
         scale: '33,288,512',
-        spockM4: ok(0.298),
-        spockCuda: na(),
+        spock: ok(0.298),
         warpspec: na(),
         tlats: na(),
         everystate: ok(36.27),
@@ -204,8 +189,7 @@ const GROUPS: readonly MatrixGroup[] = [
         rubric: 'EWD998',
         detail: 'N = 4',
         scale: '248,006,200',
-        spockM4: ok(1.65),
-        spockCuda: ok(1.24),
+        spock: ok(1.65),
         warpspec: ok(37.745),
         tlats: na(),
         everystate: na(),
@@ -216,8 +200,7 @@ const GROUPS: readonly MatrixGroup[] = [
         rubric: 'KeyValueStore',
         detail: 'k2v2t4',
         scale: '343,576,953',
-        spockM4: ok(4.54),
-        spockCuda: ok(3.21),
+        spock: ok(4.54),
         warpspec: na(),
         tlats: na(),
         everystate: na(),
@@ -228,8 +211,7 @@ const GROUPS: readonly MatrixGroup[] = [
         rubric: 'LamportMutex',
         detail: 'N = 4, C = 5',
         scale: '561,679,480',
-        spockM4: ok(17.86),
-        spockCuda: err('OOM (11 GB)'),
+        spock: ok(17.86),
         warpspec: ok(72.329),
         tlats: na(),
         everystate: na(),
@@ -245,8 +227,7 @@ const GROUPS: readonly MatrixGroup[] = [
         rubric: 'TCommit',
         detail: 'any N',
         scale: '5 VCs',
-        spockM4: ok(0.02, '10 ms cached'),
-        spockCuda: na('CPU'),
+        spock: ok(0.02, '10 ms cached'),
         warpspec: na('n/a'),
         tlats: na(),
         everystate: na('n/a'),
@@ -257,8 +238,7 @@ const GROUPS: readonly MatrixGroup[] = [
         rubric: 'Simple',
         detail: 'any N',
         scale: '48 VCs',
-        spockM4: ok(0.11, '30 ms cached'),
-        spockCuda: na('CPU'),
+        spock: ok(0.11, '30 ms cached'),
         warpspec: na('n/a'),
         tlats: na(),
         everystate: na('n/a'),
@@ -269,8 +249,7 @@ const GROUPS: readonly MatrixGroup[] = [
         rubric: 'LockHS',
         detail: 'any N',
         scale: '115 VCs',
-        spockM4: ok(0.13, '10 ms cached'),
-        spockCuda: na('CPU'),
+        spock: ok(0.13, '10 ms cached'),
         warpspec: na('n/a'),
         tlats: na(),
         everystate: na('n/a'),
@@ -281,8 +260,7 @@ const GROUPS: readonly MatrixGroup[] = [
         rubric: 'CRDT',
         detail: 'any N',
         scale: '116 VCs',
-        spockM4: ok(0.37, '10 ms cached'),
-        spockCuda: na('CPU'),
+        spock: ok(0.37, '10 ms cached'),
         warpspec: na('n/a'),
         tlats: na(),
         everystate: na('n/a'),
@@ -293,8 +271,7 @@ const GROUPS: readonly MatrixGroup[] = [
         rubric: 'Bakery',
         detail: 'any N',
         scale: '777 VCs',
-        spockM4: ok(0.33, '40 ms cached'),
-        spockCuda: na('CPU'),
+        spock: ok(0.33, '40 ms cached'),
         warpspec: na('n/a'),
         tlats: na(),
         everystate: na('n/a'),
@@ -324,15 +301,7 @@ function renderCell(cell: Cell, bestSecs: number | null): string {
 }
 
 function renderRow(row: MatrixRow): string {
-  const cells = [
-    row.spockM4,
-    row.spockCuda,
-    row.warpspec,
-    row.tlats,
-    row.everystate,
-    row.tlc,
-    row.quint,
-  ];
+  const cells = [row.spock, row.warpspec, row.tlats, row.everystate, row.tlc, row.quint];
   const okSecs = cells.flatMap((c) => (c.kind === 'ok' ? [c.secs] : []));
   const best = okSecs.length > 0 ? Math.min(...okSecs) : null;
   return `<tr>
@@ -344,7 +313,7 @@ function renderRow(row: MatrixRow): string {
 
 export function benchmarksPage(): string {
   const tbody = GROUPS.map(
-    (g) => `<tr class="bm-group-row"><th colspan="9" scope="colgroup">${esc(g.title)}</th></tr>
+    (g) => `<tr class="bm-group-row"><th colspan="8" scope="colgroup">${esc(g.title)}</th></tr>
     ${g.rows.map(renderRow).join('\n')}`,
   ).join('\n');
 
@@ -354,7 +323,7 @@ export function benchmarksPage(): string {
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <meta name="theme-color" content="#f8f7f3">
-<meta name="description" content="Rubric-by-engine benchmark matrix comparing spock (M4 Pro & RTX 2080 Ti), warpspec, tla-ts, everystate, TLC, and Quint across finite models, mega-state GPU runs, and unbounded proofs.">
+<meta name="description" content="Rubric-by-engine benchmark matrix comparing spock, warpspec, tla-ts, everystate, TLC, and Quint on Apple M4 Pro across finite models, mega-state GPU runs, and unbounded proofs.">
 <link rel="icon" href="/spock.svg" type="image/svg+xml">
 <link rel="stylesheet" href="/site.css">
 <script src="/site.js" defer></script>
@@ -383,7 +352,7 @@ export function benchmarksPage(): string {
     <div class="container">
       <h1 id="bench-title">Benchmarks</h1>
       <p class="subpage-lede">
-        End-to-end wall time across every rubric and engine. Exact-state verification with zero lossy fingerprints, reproduced from <a class="inline-link" href="${REPO}/blob/main/bench/results/2026-12-10-checkers.json"><code>bench/results/2026-12-10-checkers.json</code></a>.
+        End-to-end wall time across every rubric and engine on Apple M4 Pro (12 workers, 16-core Metal GPU). Exact-state verification with zero lossy fingerprints, reproduced from <a class="inline-link" href="${REPO}/blob/main/bench/results/2026-12-10-checkers.json"><code>bench/results/2026-12-10-checkers.json</code></a>.
       </p>
       <div class="bm-legend" aria-label="Cell legend">
         <span class="bm-pill bm-pill-ok">Passed (time)</span>
@@ -401,8 +370,7 @@ export function benchmarksPage(): string {
             <tr>
               <th scope="col">Rubric</th>
               <th scope="col" class="bm-scale-head">States / VCs</th>
-              <th scope="col" class="bm-ours-head">spock · M4 Pro</th>
-              <th scope="col" class="bm-ours-head">spock · 2080 Ti</th>
+              <th scope="col" class="bm-ours-head">spock</th>
               <th scope="col">warpspec</th>
               <th scope="col">tla-ts</th>
               <th scope="col">everystate</th>

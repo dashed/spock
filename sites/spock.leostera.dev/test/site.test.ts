@@ -203,9 +203,8 @@ describe('spock.leostera.dev worker', () => {
     const html = await res!.text();
     expect(html).toContain('<h1 id="bench-title">Benchmarks</h1>');
     expect(html).toContain('bm-ok');
-    expect(html).toContain('bm-err');
     expect(html).toContain('bm-na');
-    expect(html).toContain('OOM (11 GB)');
+    expect(html).not.toContain('2080 Ti');
     expect(html).not.toContain('Back to spock');
     expect(handle(new Request('https://spock.leostera.dev/benchmarks/'))?.status).toBe(301);
     expect(handle(new Request('https://spock.leostera.dev/benchmarks', { method: 'POST' }))?.status).toBe(405);
