@@ -19,6 +19,7 @@
   --border: var(--hair);
   --border-strong: var(--hair-strong);
   --ink-muted: var(--ink-2);
+  --ink-soft: var(--ink-2);
   --radius: 14px;
   --teal: #167282;
   --teal-deep: #0f5a67;
@@ -30,6 +31,7 @@
   --bar-track: #edf3f5;
   --code-bg: #101b1f;
   --code-head: #16242a;
+  --code-header: var(--code-head);
   --code-border: #24373f;
   --code-ink: #e4f1f3;
   --code-dim: #83a0a9;
@@ -980,12 +982,73 @@ td.us { font-weight: 700; color: var(--ink); }
 .subpage {
   padding-bottom: 56px;
 }
+/* Single canonical reading column (800px) & breakout container (960px) across all prose pages */
+.col-prose,
 .subpage-narrow {
-  max-width: 860px;
+  max-width: 800px;
+}
+.col-breakout {
+  width: min(960px, calc(100vw - clamp(36px, 7.2vw, 72px)));
+  margin-left: 50%;
+  margin-right: 0;
+  transform: translateX(-50%);
 }
 .subpage-hero {
   padding: clamp(32px, 5vw, 56px) 0 28px;
   border-bottom: 1px solid var(--border);
+}
+.subpage-hero-plain {
+  border-bottom: 0;
+  padding-bottom: 20px;
+}
+.subpage-band-tinted {
+  background: var(--surface-tint);
+  border-top: 1px solid var(--border);
+  border-bottom: 1px solid var(--border);
+}
+
+/* Shared editorial UI primitives (src/ui.ts) */
+.ui-byline {
+  margin: 0;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  font: 500 13.5px/1.4 var(--font-mono);
+  color: var(--ink-3);
+}
+.paper-row .ui-byline {
+  margin-top: 8px;
+}
+.ui-date,
+.ui-version {
+  font-family: var(--font-mono);
+  font-variant-numeric: tabular-nums;
+}
+a.ui-version {
+  color: inherit;
+  text-decoration: none;
+}
+a.ui-version:hover {
+  color: var(--teal);
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+.ui-card {
+  padding: 20px 22px;
+  border-radius: var(--radius);
+  border: 1px solid var(--border);
+  background: var(--surface);
+}
+.ui-card-link {
+  display: block;
+  text-decoration: none;
+  color: inherit;
+  transition: border-color 140ms ease, transform 140ms ease;
+}
+.ui-card-link:hover {
+  border-color: var(--teal);
+  transform: translateY(-1px);
 }
 /* Language comparison matrix on landing page */
 .cmp-wrap {
@@ -1820,9 +1883,6 @@ body:not(.play) > main {
 }
 
 /* Changelog index (/changelog) & release posts (/changelog/v0.16) */
-.cl-prose-col {
-  max-width: 760px;
-}
 .cl-index-list {
   display: flex;
   flex-direction: column;
@@ -1855,11 +1915,6 @@ body:not(.play) > main {
   text-decoration: underline;
   text-underline-offset: 3px;
 }
-.cl-byline {
-  margin: 0;
-  font: 500 13.5px/1.4 var(--font-mono);
-  color: var(--ink-3);
-}
 .cl-summary {
   margin: 0;
   max-width: 68ch;
@@ -1868,19 +1923,6 @@ body:not(.play) > main {
   color: var(--ink-2);
 }
 
-.cl-post-header {
-  padding: clamp(36px, 5vw, 56px) 0 24px;
-}
-.cl-post-header h1 {
-  margin: 0 0 12px;
-  font-family: var(--font-display);
-  font-size: clamp(30px, 4.2vw, 44px);
-  font-weight: 800;
-  letter-spacing: -0.035em;
-  line-height: 1.08;
-  text-wrap: balance;
-  color: var(--ink);
-}
 .cl-post-content {
   padding: 0 0 36px;
 }
@@ -2018,13 +2060,6 @@ body:not(.play) > main {
 .cl-code-term .ok { color: var(--term-pass); }
 .cl-code-term .e { color: var(--term-fault); font-weight: 700; }
 .cl-code-term .d { color: var(--term-dim); }
-
-.cl-breakout {
-  width: min(960px, calc(100vw - clamp(36px, 7.2vw, 72px)));
-  margin-left: 50%;
-  margin-right: 0;
-  transform: translateX(-50%);
-}
 
 .cl-table-fig {
   margin-top: 24px;

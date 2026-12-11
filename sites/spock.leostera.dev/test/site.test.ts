@@ -375,6 +375,29 @@ describe('spock.leostera.dev worker', () => {
     expect(EXAMPLES[0]!.source).not.toContain('&& self.not_committed();');
   });
 
+  test('all pages share consistent shell, prose column width, strict CSP, and defined CSS tokens', async () => {
+    const pages = ['/', '/learn', '/features', '/research', '/benchmarks', '/compare', '/changelog', '/changelog/v0.16'];
+    for (const path of pages) {
+      const res = handle(new Request(`https://spock.leostera.dev${path}`));
+      expect(res?.status).toBe(200);
+      expect(res?.headers.get('content-security-policy')).toContain("default-src 'none'");
+      const html = await res!.text();
+      expect(html).toContain('media="(prefers-color-scheme: dark)"');
+      expect(html).toContain('href="/fonts/bricolage.woff2"');
+      expect(html).toContain('href="/changelog/v0.16"');
+      expect(html).toContain('href="/changelog"');
+      expect(html).not.toMatch(/ style=/);
+    }
+    for (const prosePath of ['/research', '/changelog', '/changelog/v0.16']) {
+      const html = await handle(new Request(`https://spock.leostera.dev${prosePath}`))!.text();
+      expect(html).toContain('class="container col-prose"');
+    }
+    const css = readFileSync(resolve(import.meta.dir, '../public/site.css'), 'utf8');
+    const defs = new Set([...css.matchAll(/(--[a-z0-9-]+)\s*:/g)].map((m) => m[1]!));
+    const uses = [...new Set([...css.matchAll(/var\((--[a-z0-9-]+)\)/g)].map((m) => m[1]!))];
+    expect(uses.filter((v) => !defs.has(v))).toEqual([]);
+  });
+
   test('rejects POST with 405 and delegates static assets to ASSETS', () => {
     const post = handle(new Request('https://spock.leostera.dev/', { method: 'POST' }));
     expect(post?.status).toBe(405);

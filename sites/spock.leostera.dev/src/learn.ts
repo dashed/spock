@@ -6,8 +6,7 @@
 import { esc } from './html.ts';
 import { INSTALL_GUIDE_PATH } from './onboarding.ts';
 import { EXAMPLES_VERSION } from './preview.ts';
-
-const REPO = 'https://github.com/leostera/spock';
+import { pageHero, pageShell, sectionBand } from './ui.ts';
 
 const BOOK_HIGHLIGHTS = [
   { href: '/book/1-lamps-and-boxes', num: '01', title: 'Lamps and Boxes', sub: 'State, actions, and invariants' },
@@ -29,50 +28,22 @@ export function learnPage(): string {
     </a>`,
   ).join('\n');
 
-  return `<!doctype html>
-<html lang="en">
-<head>
-<meta charset="utf-8">
-<meta name="viewport" content="width=device-width,initial-scale=1">
-<meta name="theme-color" content="#f8f7f3">
-<meta name="description" content="Learn Spock: read The Little Checker (12 Socratic chapters), try the browser playground, onboard your coding agent, and compare Spock with TLA+, Quint, and LemmaScript.">
-<link rel="icon" href="/favicon.svg" type="image/svg+xml">
-<link rel="stylesheet" href="/site.css">
-<script src="/site.js" defer></script>
-<title>Learn — spock</title>
-</head>
-<body>
-<header class="topbar">
-  <div class="container topbar-inner">
-    <a class="wordmark" href="/">
-      <img class="mark-sm" src="/spock.svg" width="28" height="28" alt="">
-      <span>spock</span>
-    </a>
-    <nav class="topnav" aria-label="Primary">
-      <a href="/try">Playground</a>
-      <a href="/learn" aria-current="page">Learn</a>
-      <a href="/features">Features</a>
-      <a href="/research">Research</a>
-      <a href="/benchmarks">Benchmarks</a>
-      <a href="/changelog">Changelog</a>
-      <a class="topnav-github" href="${REPO}" aria-label="spock on GitHub" title="spock on GitHub"><img src="/github.svg" width="20" height="20" alt=""></a>
-    </nav>
-  </div>
-</header>
-
-<main class="subpage">
-  <section class="subpage-hero" aria-labelledby="learn-title">
-    <div class="container">
-      <h1 id="learn-title">Learn Spock</h1>
-      <p class="subpage-lede">
-        Start from first principles with <em>The Little Checker</em>, experiment live in the browser, or read how Spock compares to TLA+, Quint, and LemmaScript.
-      </p>
-    </div>
-  </section>
-
-  <section class="subpage-band" aria-labelledby="book-section">
-    <div class="container">
-      <div class="learn-book-hero">
+  return pageShell({
+    active: 'learn',
+    title: 'Learn — spock',
+    ogUrl: 'https://spock.leostera.dev/learn',
+    description:
+      'Learn Spock: read The Little Checker (12 Socratic chapters), try the browser playground, onboard your coding agent, and compare Spock with TLA+, Quint, and LemmaScript.',
+    body: [
+      pageHero({
+        id: 'learn-title',
+        title: 'Learn Spock',
+        ledeHtml:
+          'Start from first principles with <em>The Little Checker</em>, experiment live in the browser, or read how Spock compares to TLA+, Quint, and LemmaScript.',
+      }),
+      sectionBand({
+        labelledBy: 'book-section',
+        content: `<div class="learn-book-hero">
         <div class="learn-book-copy">
           <span class="cmp-index-kicker">Interactive Book · 12 Chapters</span>
           <h2 id="book-section">The Little Checker</h2>
@@ -88,13 +59,12 @@ export function learnPage(): string {
         <div class="learn-chapters" aria-label="Selected chapters">
           ${chapters}
         </div>
-      </div>
-    </div>
-  </section>
-
-  <section class="subpage-band subpage-band-tinted" aria-labelledby="compare-section">
-    <div class="container">
-      <div class="subpage-band-head">
+      </div>`,
+      }),
+      sectionBand({
+        labelledBy: 'compare-section',
+        tinted: true,
+        content: `<div class="subpage-sec-head">
         <h2 id="compare-section">Coming from another tool?</h2>
         <p>Honest, side-by-side comparisons covering language design, verification engines, logics, and when to choose each tool.</p>
       </div>
@@ -119,31 +89,8 @@ export function learnPage(): string {
           <p>Protocol-level temporal model checking and trace conformance vs TypeScript-level deductive proofs via Dafny and Lean 4 — how they differ and how they compose.</p>
           <span class="cmp-index-cta">Read comparison →</span>
         </a>
-      </div>
-    </div>
-  </section>
-</main>
-
-<footer class="site-footer">
-  <div class="container footer-inner">
-    <p>made with &lt;3 by <a href="https://github.com/leostera">@leostera</a> at <a href="https://cloudflare.com">@cloudflare</a> · <a href="/changelog/v${EXAMPLES_VERSION.replace(/\.0$/, '')}">v${EXAMPLES_VERSION}</a></p>
-    <p class="footer-links">
-      <a href="${REPO}">GitHub</a>
-      <a href="/learn">Learn</a>
-      <a href="/book">The Little Checker</a>
-      <a href="/compare">Compare</a>
-      <a href="/features">Features</a>
-      <a href="/research">Research</a>
-      <a href="/benchmarks">Benchmarks</a>
-      <a href="/changelog">Changelog</a>
-      <a href="/try">Playground</a>
-      <a href="${INSTALL_GUIDE_PATH}">install.md</a>
-    </p>
-  </div>
-</footer>
-
-<div class="live-toast" role="status" aria-live="polite" hidden></div>
-</body>
-</html>
-`;
+      </div>`,
+      }),
+    ].join('\n\n'),
+  });
 }
