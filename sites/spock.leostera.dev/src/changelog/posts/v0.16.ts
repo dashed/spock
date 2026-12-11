@@ -7,11 +7,11 @@ export const V0_16: ReleasePost = {
   prevTag: 'v0.15.0',
   date: '2026-12-11',
   dateLabel: 'Dec. 11, 2026',
-  title: 'Faster Metal search, automatic state reduction, and reusable specs',
+  title: 'Faster Metal search, automatic state reduction, and better spec composition',
   summary:
-    'Spock 0.16.0 checks millions of states in ~100 ms on Apple Silicon, automatically skips dead fields and redundant interleavings with Lean 4 soundness proofs, adds generics and traits for reusable specs, and integrates with Tokio turmoil and @anomaly/tear.',
+    'Spock 0.16.0 checks millions of states in ~100 ms on Apple Silicon, automatically skips dead fields and redundant interleavings with Lean 4 soundness proofs, adds generics and traits for better spec composition, and integrates with Tokio turmoil and @anomaly/tear.',
   intro: [
-    'Spock 0.16.0 is out. This release makes everyday model checking dramatically faster out of the box, lets you structure protocols around reusable interfaces instead of copy-pasted specs, and connects your `.spock` models directly to deterministic fault-injection tests in Rust and TypeScript.',
+    'Spock 0.16.0 is out. This release makes everyday model checking up to **13× faster** than 0.15 (and up to **514× faster** than TLC), adds generics and traits for better spec composition, and connects your `.spock` models directly to deterministic fault-injection tests in Rust and TypeScript.',
     'If you already have Spock installed, you can upgrade to 0.16.0 with:',
   ],
   installCmd: 'curl -fsSL https://spock.leostera.dev/install.sh | sh',

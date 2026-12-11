@@ -220,7 +220,7 @@ describe('spock.leostera.dev worker', () => {
 
     const v16Html = await handle(new Request('https://spock.leostera.dev/changelog/v0.16'))!.text();
     expect(v16Html).toContain(
-      '<h1 id="post-title">Faster Metal search, automatic state reduction, and reusable specs</h1>',
+      '<h1 id="post-title">Faster Metal search, automatic state reduction, and better spec composition</h1>',
     );
     for (const needle of [
       'MTLBinaryArchive',
