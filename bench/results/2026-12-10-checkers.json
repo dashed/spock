@@ -15,6 +15,30 @@
         "Quint": 24.05
       }
     },
+    "two_phase_8": {
+      "protocol": "TwoPhase (8 RMs)",
+      "distinct_states": 1745408,
+      "wall_s": {
+        "spock --gpu": 0.147,
+        "spock": 0.939,
+        "tla-ts": 5.991,
+        "everystate": 8.067,
+        "TLC": 13.405,
+        "Quint": 16.641
+      }
+    },
+    "two_phase_9": {
+      "protocol": "TwoPhase (9 RMs)",
+      "distinct_states": 10340352,
+      "wall_s": {
+        "spock --gpu": 0.201,
+        "spock": 3.445,
+        "tla-ts": 7.867,
+        "everystate": 15.776,
+        "TLC": 49.518,
+        "Quint": 107.958
+      }
+    },
     "bakery": {
       "protocol": "Bakery (2 procs)",
       "distinct_states": 655200,

@@ -68,15 +68,15 @@ const HERO_TABS: HeroTab[] = [
   {
     id: 'two-phase',
     label: 'TwoPhase',
-    title: 'Two-Phase Commit (7 RMs)',
-    states: '296,448 states',
+    title: 'Two-Phase Commit (9 RMs)',
+    states: '10,340,352 states',
     bars: [
-      { checker: 'spock --gpu', secs: 0.081, kind: 'gpu' },
-      { checker: 'spock', secs: 0.085, kind: 'spock' },
-      { checker: 'everystate', secs: 1.59, kind: 'other' },
-      { checker: 'tla-ts', secs: 3.09, kind: 'other' },
-      { checker: 'TLC', secs: 6.61, kind: 'other' },
-      { checker: 'Quint', secs: 24.05, kind: 'other' },
+      { checker: 'spock --gpu', secs: 0.201, kind: 'gpu' },
+      { checker: 'spock', secs: 3.445, kind: 'spock' },
+      { checker: 'tla-ts', secs: 7.867, kind: 'other' },
+      { checker: 'everystate', secs: 15.776, kind: 'other' },
+      { checker: 'TLC', secs: 49.518, kind: 'other' },
+      { checker: 'Quint', secs: 107.958, kind: 'other' },
     ],
   },
   {
