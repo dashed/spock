@@ -199,25 +199,36 @@ describe('spock.leostera.dev worker', () => {
     expect(html).toContain('href="/try"');
   });
 
-  test('serves /changelog with strict CSP, stable release anchors, and v0.16 highlights', async () => {
-    const res = handle(new Request('https://spock.leostera.dev/changelog'));
-    expect(res?.status).toBe(200);
-    expect(res?.headers.get('content-security-policy')).toContain("default-src 'none'");
-    const html = await res!.text();
-    expect(html).toContain('<h1 id="changelog-title">Changelog</h1>');
-    for (const anchor of ['v0.16', 'v0.15', 'v0.14', 'v0.13']) {
-      expect(html).toContain(`id="${anchor}"`);
-      expect(html).toContain(`href="#${anchor}"`);
+  test('serves /changelog index and /changelog/:slug release blog posts with strict CSP', async () => {
+    const idx = handle(new Request('https://spock.leostera.dev/changelog'));
+    expect(idx?.status).toBe(200);
+    expect(idx?.headers.get('content-security-policy')).toContain("default-src 'none'");
+    const idxHtml = await idx!.text();
+    expect(idxHtml).toContain('<h1 id="changelog-title">Changelog</h1>');
+    for (const slug of ['v0.16', 'v0.15', 'v0.14', 'v0.13']) {
+      expect(idxHtml).toContain(`id="${slug}"`);
+      expect(idxHtml).toContain(`href="/changelog/${slug}"`);
+      const postRes = handle(new Request(`https://spock.leostera.dev/changelog/${slug}`));
+      expect(postRes?.status).toBe(200);
+      expect(postRes?.headers.get('content-security-policy')).toContain("default-src 'none'");
+      const postHtml = await postRes!.text();
+      expect(postHtml).toContain('<p class="cl-bluf">');
+      expect(postHtml).toContain('href="/changelog"');
+      expect(handle(new Request(`https://spock.leostera.dev/changelog/${slug}/`))?.status).toBe(301);
+      expect(handle(new Request(`https://spock.leostera.dev/changelog/${slug}.0`))?.status).toBe(301);
     }
+
+    const v16Html = await handle(new Request('https://spock.leostera.dev/changelog/v0.16'))!.text();
     for (const needle of [
       'MTLBinaryArchive',
-      'TwoPhase 9 RMs',
+      'TwoPhase (9 RMs)',
       '136 ms',
-      'TCommit 14 RMs',
+      'TCommit (14 RMs)',
       '88 ms',
       'EWD426 TokenRing',
+      '115 ms',
       'Cone-of-Influence',
-      'Ample-Set POR',
+      'Ample-Set Partial-Order Reduction',
       'TypedTLA/COI.lean',
       'TypedTLA/POR.lean',
       'SROA',
@@ -226,9 +237,13 @@ describe('spock.leostera.dev worker', () => {
       'tear-spock',
       '--json-out',
       '--exact',
-    ]) expect(html).toContain(needle);
+      'href="/changelog/v0.15"',
+    ]) expect(v16Html).toContain(needle);
+
     expect(handle(new Request('https://spock.leostera.dev/changelog/'))?.status).toBe(301);
     expect(handle(new Request('https://spock.leostera.dev/changelog', { method: 'POST' }))?.status).toBe(405);
+    expect(handle(new Request('https://spock.leostera.dev/changelog/v0.16', { method: 'POST' }))?.status).toBe(405);
+    expect(handle(new Request('https://spock.leostera.dev/changelog/v9.99'))?.status).toBe(404);
   });
 
   test('serves /learn hub with strict CSP, The Little Checker, and /compare links', async () => {

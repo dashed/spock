@@ -284,7 +284,7 @@ export function researchPage(): string {
 
 <footer class="site-footer">
   <div class="container footer-inner">
-    <p>made with &lt;3 by <a href="https://github.com/leostera">@leostera</a> at <a href="https://cloudflare.com">@cloudflare</a> · <a href="/changelog">v${EXAMPLES_VERSION}</a></p>
+    <p>made with &lt;3 by <a href="https://github.com/leostera">@leostera</a> at <a href="https://cloudflare.com">@cloudflare</a> · <a href="/changelog/v${EXAMPLES_VERSION.replace(/\.0$/, '')}">v${EXAMPLES_VERSION}</a></p>
     <p class="footer-links">
       <a href="${REPO}">GitHub</a>
       <a href="/features">Features</a>
