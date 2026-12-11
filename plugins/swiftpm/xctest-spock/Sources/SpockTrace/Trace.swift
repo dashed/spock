@@ -1,42 +1,10 @@
 import Foundation
 
-/// A JSON-compatible value that can be encoded into a `spock trace` record.
-public enum JSONValue: Sendable, Equatable, Encodable {
-    case null
-    case bool(Bool)
-    case int(Int64)
-    case double(Double)
-    case string(String)
-    case array([JSONValue])
-    case object([String: JSONValue])
-
-    public func encode(to encoder: Encoder) throws {
-        var container = encoder.singleValueContainer()
-        switch self {
-        case .null:
-            try container.encodeNil()
-        case .bool(let v):
-            try container.encode(v)
-        case .int(let v):
-            try container.encode(v)
-        case .double(let v):
-            guard v.isFinite else {
-                throw SpockProtocolError("non-finite floating point value in trace: \(v)")
-            }
-            try container.encode(v)
-        case .string(let v):
-            try container.encode(v)
-        case .array(let v):
-            try container.encode(v)
-        case .object(let v):
-            try container.encode(v)
-        }
-    }
-}
-
 /// Records observed states and actions for a single execution attempt.
 /// Every recorded state is immediately JSON-encoded so subsequent caller
 /// mutations cannot corrupt recorded history.
+///
+/// `Trace` is safe for concurrent use across threads and Swift tasks.
 public final class Trace: @unchecked Sendable {
     private let lock = NSLock()
     private var lines: [String] = []
@@ -48,14 +16,24 @@ public final class Trace: @unchecked Sendable {
         try recordInit(initialState)
     }
 
+    public convenience init(initialState: [String: JSONValue]) throws {
+        self.init()
+        try recordInit(initialState)
+    }
+
     public func recordInit<S: Encodable>(_ state: S) throws {
         let encoded = try encodeLine(action: nil, args: nil, state: state)
-        lock.lock()
-        defer { lock.unlock() }
-        guard lines.isEmpty else {
-            throw SpockProtocolError("recordInit must be called before any step or observe")
-        }
-        lines.append(encoded)
+        try appendInitLine(encoded)
+    }
+
+    public func recordInitAny(_ state: any Encodable) throws {
+        let encoded = try encodeLine(action: nil, args: nil, state: AnyEncodable(state))
+        try appendInitLine(encoded)
+    }
+
+    public func recordInit(dictionary: [String: Any]) throws {
+        let sanitized = JSONValue.sanitizeDictionary(dictionary)
+        try recordInit(sanitized)
     }
 
     public func step<S: Encodable>(
@@ -67,16 +45,43 @@ public final class Trace: @unchecked Sendable {
             throw SpockProtocolError("action name must not be empty")
         }
         let encoded = try encodeLine(action: action, args: args, state: state)
-        lock.lock()
-        defer { lock.unlock() }
-        lines.append(encoded)
+        appendLine(encoded)
+    }
+
+    public func stepAny(
+        _ action: String,
+        state: any Encodable,
+        args: [JSONValue]? = nil
+    ) throws {
+        guard !action.isEmpty else {
+            throw SpockProtocolError("action name must not be empty")
+        }
+        let encoded = try encodeLine(action: action, args: args, state: AnyEncodable(state))
+        appendLine(encoded)
+    }
+
+    public func step(
+        _ action: String,
+        dictionary: [String: Any],
+        args: [JSONValue]? = nil
+    ) throws {
+        let sanitized = JSONValue.sanitizeDictionary(dictionary)
+        try step(action, state: sanitized, args: args)
     }
 
     public func observe<S: Encodable>(_ state: S) throws {
         let encoded = try encodeLine(action: nil, args: nil, state: state)
-        lock.lock()
-        defer { lock.unlock() }
-        lines.append(encoded)
+        appendLine(encoded)
+    }
+
+    public func observeAny(_ state: any Encodable) throws {
+        let encoded = try encodeLine(action: nil, args: nil, state: AnyEncodable(state))
+        appendLine(encoded)
+    }
+
+    public func observe(dictionary: [String: Any]) throws {
+        let sanitized = JSONValue.sanitizeDictionary(dictionary)
+        try observe(sanitized)
     }
 
     public var count: Int {
@@ -95,13 +100,28 @@ public final class Trace: @unchecked Sendable {
         return copy.joined(separator: "\n") + "\n"
     }
 
+    private func appendInitLine(_ encoded: String) throws {
+        lock.lock()
+        defer { lock.unlock() }
+        guard lines.isEmpty else {
+            throw SpockProtocolError("recordInit must be called before any step or observe")
+        }
+        lines.append(encoded)
+    }
+
+    private func appendLine(_ encoded: String) {
+        lock.lock()
+        lines.append(encoded)
+        lock.unlock()
+    }
+
     private func encodeLine<S: Encodable>(
         action: String?,
         args: [JSONValue]?,
         state: S
     ) throws -> String {
         let encoder = JSONEncoder()
-        encoder.outputFormatting = [.sortedKeys]
+        encoder.outputFormatting = [.sortedKeys, .withoutEscapingSlashes]
         let stateData = try encoder.encode(state)
         let stateObj = try JSONSerialization.jsonObject(with: stateData, options: [])
         guard stateObj is [String: Any] else {
@@ -116,7 +136,10 @@ public final class Trace: @unchecked Sendable {
                 record["args"] = try JSONSerialization.jsonObject(with: argsData, options: [])
             }
         }
-        let data = try JSONSerialization.data(withJSONObject: record, options: [.sortedKeys])
+        let data = try JSONSerialization.data(
+            withJSONObject: record,
+            options: [.sortedKeys, .withoutEscapingSlashes]
+        )
         guard let str = String(data: data, encoding: .utf8) else {
             throw SpockProtocolError("failed to UTF-8 encode trace line")
         }
