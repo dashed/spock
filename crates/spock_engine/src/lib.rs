@@ -37,7 +37,7 @@ pub use report::{
     Coverage, Ending, Options, Outcome, Report, State, Status, Value, Witness, WitnessKind,
 };
 pub use rt::MAX_ELEMENTS;
-pub use search::Seed;
+pub use search::{RawScalar, RawSeed, RawSeedResult, Seed};
 
 /// What runs a model's compiled code (RFD0004, RFD0011). Both give the same answers; the
 /// machine code is faster.
@@ -96,6 +96,17 @@ pub fn cover_actions(program: &spock_ir::Program, options: &Options) -> (Report,
 /// alternate backend (such as `spock_gpu`).
 pub fn seed(program: &spock_ir::Program, options: &Options) -> Seed {
     search::seed(program, options, Backend::default())
+}
+
+/// Like [`seed`], passing a read-only [`RawSeed`] view of the engine's initial frontier to `f`
+/// so callers (such as `spock_gpu`) can inspect and bit-pack states directly without
+/// materializing `Vec<Vec<spock_ir::Value>>`.
+pub fn seed_with<R: Send>(
+    program: &spock_ir::Program,
+    options: &Options,
+    f: impl FnOnce(RawSeedResult<'_>) -> R + Send,
+) -> R {
+    search::seed_with(program, options, Backend::default(), f)
 }
 
 /// Checks a trace of a system's run against `program`'s model (RFD0008): whether some
