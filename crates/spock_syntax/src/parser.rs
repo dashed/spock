@@ -234,6 +234,7 @@ struct FnHeader {
     is_spec: bool,
     kind: FnKind,
     name: Ident,
+    type_params: Vec<Ident>,
     self_param: Option<SelfParam>,
     params: Vec<Param>,
     ret: TypeExpr,
@@ -737,6 +738,7 @@ impl Parser {
             FnKind::Action
         };
         let name = self.ident("a name")?;
+        let type_params = self.type_params()?;
         self.expect(Punct::LParen)?;
         let mut self_param = None;
         if self.at(Punct::Amp) && *self.peek_at(1) == Tok::Keyword(Keyword::SelfValue) {
@@ -766,7 +768,7 @@ impl Parser {
         }
         self.bump();
         let ret = self.type_expr()?;
-        Ok(FnHeader { is_spec, kind, name, self_param, params, ret })
+        Ok(FnHeader { is_spec, kind, name, type_params, self_param, params, ret })
     }
 
     fn fn_item(&mut self) -> Result<FnItem> {
@@ -777,6 +779,7 @@ impl Parser {
             is_spec: h.is_spec,
             kind: h.kind,
             name: h.name,
+            type_params: h.type_params,
             self_param: h.self_param,
             params: h.params,
             ret: h.ret,
@@ -1240,7 +1243,17 @@ impl Parser {
                     span: start.to(second_span),
                 });
             }
-            let name = self.ident("a field or a method")?;
+            let name = match self.peek() {
+                Tok::Keyword(Keyword::Any) => {
+                    let span = self.bump().span;
+                    Ident { text: "any".to_owned(), span }
+                }
+                Tok::Keyword(Keyword::All) => {
+                    let span = self.bump().span;
+                    Ident { text: "all".to_owned(), span }
+                }
+                _ => self.ident("a field or a method")?,
+            };
             if self.eat(Punct::LParen) {
                 let args = self.args()?;
                 let kind = ExprKind::Method { receiver: Box::new(expr), method: name, args };

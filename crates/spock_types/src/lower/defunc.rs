@@ -147,24 +147,41 @@ impl<'a> Lowerer<'a> {
     ) -> R<ir::Expr> {
         let want_sig =
             want.and_then(|w| self.fn_type_index(w)).map(|i| self.fn_types[i].sig.clone());
+        let param_hints = want_sig.as_ref().map(|s| s.params.as_slice());
+        let ret_hint = want_sig.as_ref().map(|s| s.ret);
+        self.lower_closure_expr_hints(b, params, ret, body, param_hints, ret_hint, span)
+    }
 
-        if let Some(ref sig) = want_sig
-            && sig.params.len() != params.len()
+    /// Lowers a closure with optional parameter-type hints (even when the return type is not yet
+    /// known, as in `xs.map(fn(x) { x + 1 })` or generic `fn` inference).
+    #[allow(clippy::too_many_arguments)]
+    pub(super) fn lower_closure_expr_hints(
+        &mut self,
+        b: &mut Body,
+        params: &[ast::ClosureParam],
+        ret: Option<&ast::TypeExpr>,
+        body: &Expr,
+        param_hints: Option<&[Ty]>,
+        ret_hint: Option<Ty>,
+        span: Span,
+    ) -> R<ir::Expr> {
+        if let Some(hints) = param_hints
+            && hints.len() != params.len()
         {
             return err(
                 span,
                 format!(
                     "expected a function of {} parameter(s), found {}",
-                    sig.params.len(),
+                    hints.len(),
                     params.len()
                 ),
             );
         }
 
-        // Resolve each closure parameter's type from its explicit annotation or `want`.
+        // Resolve each closure parameter's type from its explicit annotation or `param_hints`.
         let mut param_tys = Vec::with_capacity(params.len());
         for (i, p) in params.iter().enumerate() {
-            let pty = match (&p.ty, want_sig.as_ref().and_then(|s| s.params.get(i).copied())) {
+            let pty = match (&p.ty, param_hints.and_then(|s| s.get(i).copied())) {
                 (Some(ann), Some(expected)) => {
                     let t = self.ty(ann)?;
                     self.expect_ty(t, expected, ann.span)?;
@@ -244,7 +261,7 @@ impl<'a> Lowerer<'a> {
             Some(r) => Some(self.ty(r)?),
             None => None,
         };
-        let want_ret = match (explicit_ret, want_sig.as_ref().map(|s| s.ret)) {
+        let want_ret = match (explicit_ret, ret_hint) {
             (Some(exp), Some(expected)) => {
                 self.expect_ty(exp, expected, ret.unwrap().span)?;
                 Some(expected)
@@ -409,6 +426,95 @@ impl<'a> Lowerer<'a> {
         lowered.push(callee_ir);
         lowered.extend(self.call_args(b, args, &params, "function value", span)?);
         Ok(self.mk(ir::ExprKind::Call(apply_fn, lowered), ret, span))
+    }
+
+    /// Emits `Call(__apply_N, [callee_ir, arg_irs..])` for already-lowered IR arguments.
+    pub(super) fn lower_fn_value_call_ir(
+        &self,
+        callee_ir: ir::Expr,
+        arg_irs: Vec<ir::Expr>,
+        span: Span,
+    ) -> ir::Expr {
+        let idx = self.fn_type_index(callee_ir.ty).expect("fn value");
+        let entry = &self.fn_types[idx];
+        let mut lowered = Vec::with_capacity(1 + arg_irs.len());
+        lowered.push(callee_ir);
+        lowered.extend(arg_irs);
+        self.mk(ir::ExprKind::Call(entry.apply_fn, lowered), entry.sig.ret, span)
+    }
+
+    /// Lowers a callable argument (a closure `fn(x) { ... }` / `|x| ...`, a named function
+    /// `double`, a monomorphized generic function `id::<Int>`, or a local/field of function type)
+    /// given expected parameter types `param_tys` and optional return type `ret_hint`.
+    /// Returns `(fn_value_expr, return_ty)`.
+    pub(super) fn lower_callable_arg(
+        &mut self,
+        b: &mut Body,
+        arg: &Expr,
+        param_tys: &[Ty],
+        ret_hint: Option<Ty>,
+    ) -> R<(ir::Expr, Ty)> {
+        let span = arg.span;
+        let lowered = match &arg.kind {
+            ast::ExprKind::Closure { params, ret, body } => self.lower_closure_expr_hints(
+                b,
+                params,
+                ret.as_ref(),
+                body,
+                Some(param_tys),
+                ret_hint,
+                span,
+            )?,
+            ast::ExprKind::Path(path) => {
+                // First check locals (could hold a `fn(...) -> ...` value).
+                if let [name] = path.segments.as_slice()
+                    && let Some(local) = b.lookup(&name.text)
+                {
+                    let ty = b.ty(local);
+                    self.mk(ir::ExprKind::Local(local), ty, span)
+                } else {
+                    // Check named pure functions even when `ret_hint` is `None`.
+                    let key = self.qualify(path);
+                    if let Some(super::Callable::Fn { id, params, ret }) =
+                        self.callables.get(&key).cloned()
+                    {
+                        self.lower_fn_ref_expr(id, params, ret, span)
+                    } else if self.generic_fns.contains_key(&key) {
+                        // Try to instantiate generic `fn` from `param_tys` + `ret_hint`!
+                        self.instantiate_generic_fn_as_value(&key, param_tys, ret_hint, span)?
+                    } else {
+                        let want =
+                            ret_hint.map(|r| self.intern_fn_type(param_tys.to_vec(), r, span));
+                        self.expr(b, arg, want)?
+                    }
+                }
+            }
+            _ => {
+                let want = ret_hint.map(|r| self.intern_fn_type(param_tys.to_vec(), r, span));
+                self.expr(b, arg, want)?
+            }
+        };
+        let Some(idx) = self.fn_type_index(lowered.ty) else {
+            return err(span, format!("expected a function, found {}", self.show(lowered.ty)));
+        };
+        let sig = self.fn_types[idx].sig.clone();
+        if sig.params.len() != param_tys.len() {
+            return err(
+                span,
+                format!(
+                    "expected a function of {} parameter(s), found {}",
+                    param_tys.len(),
+                    sig.params.len()
+                ),
+            );
+        }
+        for (&got, &want_p) in sig.params.iter().zip(param_tys.iter()) {
+            self.expect_ty(got, want_p, span)?;
+        }
+        if let Some(rh) = ret_hint {
+            self.expect_ty(sig.ret, rh, span)?;
+        }
+        Ok((lowered, sig.ret))
     }
 
     /// Populates every synthetic `__apply_N` function body with a `match` over all lowered

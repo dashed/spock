@@ -43,6 +43,7 @@ mod branching;
 mod defunc;
 mod generics;
 mod history;
+mod hofs;
 mod make;
 mod nat;
 mod probability;
@@ -237,6 +238,9 @@ fn lower_prepared(
         generic_impls: HashMap::new(),
         generic_traits: HashMap::new(),
         generic_trait_impls: HashMap::new(),
+        generic_fns: HashMap::new(),
+        mono_fns: HashMap::new(),
+        helper_fns: HashMap::new(),
         mono_types: HashMap::new(),
         mono_type_stack: HashSet::new(),
         mono_origin: HashMap::new(),
@@ -786,6 +790,12 @@ struct Lowerer<'a> {
     generic_traits: HashMap<String, (&'a ast::TraitItem, usize)>,
     /// Generic `impl<..> Trait<..> for Target<..>` templates, keyed by qualified trait name.
     generic_trait_impls: HashMap<String, Vec<(usize, &'a ast::ImplItem)>>,
+    /// Generic free functions `fn foo<T..>(..) -> R`, keyed by qualified name.
+    generic_fns: HashMap<String, (&'a ast::FnItem, usize)>,
+    /// Monomorphized free functions `(generic_key, concrete_type_args) -> mangled callables key`.
+    mono_fns: HashMap<(String, Vec<Ty>), String>,
+    /// Cached synthetic IR helpers (`__seq_map_*`, `__rel_closure_*`, etc.).
+    helper_fns: HashMap<String, FnId>,
     /// Memoized monomorphized types: `(base_qname, arg_tys) -> Ty`.
     mono_types: HashMap<(String, Vec<Ty>), Ty>,
     /// Cycle guard while instantiating generic types/structs.
@@ -2280,7 +2290,8 @@ impl<'a> Lowerer<'a> {
         let file = self.unit().file;
         for item in &file.items {
             match item {
-                Item::Fn(f) => out.push((None, None, f)),
+                Item::Fn(f) if f.type_params.is_empty() => out.push((None, None, f)),
+                Item::Fn(_) => {}
                 Item::Impl(i) => {
                     if !i.type_params.is_empty()
                         || !i.trait_args.is_empty()
@@ -2322,6 +2333,20 @@ impl<'a> Lowerer<'a> {
             self.in_unit(unit, |this| {
                 let file = this.unit().file;
                 for item in &file.items {
+                    if let Item::Fn(f) = item
+                        && !f.type_params.is_empty()
+                    {
+                        if f.kind != FnKind::Fn {
+                            return err(
+                                f.name.span,
+                                "generic `action` items are not supported; use a generic `fn` or `impl<T>`",
+                            );
+                        }
+                        let key = this.q(&f.name.text);
+                        if this.generic_fns.insert(key.clone(), (f, unit)).is_some() {
+                            return err(f.name.span, format!("{key} is defined twice"));
+                        }
+                    }
                     if let Item::Impl(i) = item
                         && i.trait_path.is_none()
                         && (!i.type_params.is_empty()
@@ -2619,13 +2644,34 @@ impl<'a> Lowerer<'a> {
             }
             ExprKind::Path(path) => self.path_expr(b, path, want),
             ExprKind::GenericPath { path, type_args, member } => {
+                let key = self.qualify(path);
                 let Some(member) = member else {
+                    if self.generic_fns.contains_key(&key) {
+                        let &(item, _) = &self.generic_fns[&key];
+                        if type_args.len() != item.type_params.len() {
+                            return err(
+                                span,
+                                format!(
+                                    "{} takes {} type arguments, not {}",
+                                    item.name.text,
+                                    item.type_params.len(),
+                                    type_args.len()
+                                ),
+                            );
+                        }
+                        let mut arg_tys = Vec::with_capacity(type_args.len());
+                        for a in type_args {
+                            self.forbid_any_trait_nested(a, &format!("`{}`", item.name.text))?;
+                            arg_tys.push(self.ty(a)?);
+                        }
+                        let (id, params, ret) = self.instantiate_generic_fn(&key, &arg_tys, span)?;
+                        return Ok(self.lower_fn_ref_expr(id, params, ret, span));
+                    }
                     return err(
                         span,
-                        format!("{}::<..> must name a constructor or method", path.text()),
+                        format!("{}::<..> must name a constructor, function, or method", path.text()),
                     );
                 };
-                let key = self.qualify(path);
                 if self.generic_types.contains_key(&key) {
                     let ty = self.instantiate_generic_type(&key, type_args, span)?;
                     let Some((id, ctors)) = self.variant_ctors(ty) else {
@@ -3156,6 +3202,20 @@ impl<'a> Lowerer<'a> {
                 }
             };
         }
+        if self.generic_fns.contains_key(&qkey) {
+            if let Some(w) = want
+                && let Some(idx) = self.fn_type_index(w)
+            {
+                let sig = self.fn_types[idx].sig.clone();
+                return self.instantiate_generic_fn_as_value(&qkey, &sig.params, Some(sig.ret), span);
+            }
+            return err(
+                span,
+                format!(
+                    "{text} is a generic function; provide type arguments like `{text}::<Int>` or call it"
+                ),
+            );
+        }
         if path.segments.len() == 1 && self.atoms.contains_key(&text) {
             return err(span, format!("{text} is an atom of the model; a spec can't name atoms"));
         }
@@ -3475,13 +3535,16 @@ impl<'a> Lowerer<'a> {
     ) -> R<ir::Expr> {
         use ir::ExprKind as K;
         if let ExprKind::GenericPath { path, type_args, member } = &callee.kind {
+            let base_key = self.qualify(path);
             let Some(member) = member else {
+                if self.generic_fns.contains_key(&base_key) {
+                    return self.call_generic_fn(b, &base_key, Some(type_args), args, want, span);
+                }
                 return err(
                     callee.span,
-                    format!("{}::<..> must name a constructor or method", path.text()),
+                    format!("{}::<..> must name a constructor, function, or method", path.text()),
                 );
             };
-            let base_key = self.qualify(path);
             let label = format!("{}::<..>::{}", path.text(), member.text);
             if self.generic_types.contains_key(&base_key) {
                 let ty = self.instantiate_generic_type(&base_key, type_args, callee.span)?;
@@ -3818,7 +3881,12 @@ impl<'a> Lowerer<'a> {
             Some(Callable::Formula { .. }) => {
                 err(span, format!("{text} is a formula, for a model's properties or fairness"))
             }
-            None => err(path.span, format!("there's no function {text}")),
+            None => {
+                if self.generic_fns.contains_key(&key) {
+                    return self.call_generic_fn(b, &key, None, args, want, span);
+                }
+                err(path.span, format!("there's no function {text}"))
+            }
         }
     }
 
@@ -3909,6 +3977,19 @@ impl<'a> Lowerer<'a> {
                                 self.mk(K::Field(Box::new(recv), idx as u32), fty, method.span);
                             return self.lower_fn_value_call(b, field_expr, args, span);
                         }
+                    }
+                    // Built-in Option<T> / Result<T, E> combinator methods.
+                    if let Some(&inner) = self.option_inner.get(&id)
+                        && let Some(expr) =
+                            self.option_method(b, recv.clone(), id, inner, method, args, span)?
+                    {
+                        return Ok(expr);
+                    }
+                    if let Some(&(ok_ty, err_ty)) = self.result_types.get(&id)
+                        && let Some(expr) =
+                            self.result_method(b, recv.clone(), id, ok_ty, err_ty, method, args, span)?
+                    {
+                        return Ok(expr);
                     }
                     return err(
                         method.span,
@@ -4067,6 +4148,24 @@ impl<'a> Lowerer<'a> {
             (Type::Seq(t), "elements") => {
                 let ty = self.intern(Type::Set(t));
                 builtin(self, b, B::Elements, &[], ty, recv)
+            }
+            (Type::Set(elem), _) => {
+                if let Some(expr) = self.set_hof_or_rel_method(b, recv, elem, method, args, span)? {
+                    return Ok(expr);
+                }
+                err(method.span, format!("{} has no method {name}", self.show(recv_ty)))
+            }
+            (Type::Seq(elem), _) => {
+                if let Some(expr) = self.seq_hof_method(b, recv, elem, method, args, span)? {
+                    return Ok(expr);
+                }
+                err(method.span, format!("{} has no method {name}", self.show(recv_ty)))
+            }
+            (Type::Map(k, v), _) => {
+                if let Some(expr) = self.map_hof_method(b, recv, k, v, method, args, span)? {
+                    return Ok(expr);
+                }
+                err(method.span, format!("{} has no method {name}", self.show(recv_ty)))
             }
             _ => err(method.span, format!("{} has no method {name}", self.show(recv_ty))),
         }

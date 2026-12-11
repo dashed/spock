@@ -302,6 +302,7 @@ pub struct FnItem {
     pub is_spec: bool,
     pub kind: FnKind,
     pub name: Ident,
+    pub type_params: Vec<Ident>,
     /// Where `self` or `&self` is written, if it is.
     pub self_param: Option<SelfParam>,
     pub params: Vec<Param>,

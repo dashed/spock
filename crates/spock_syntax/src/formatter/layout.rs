@@ -638,7 +638,13 @@ impl<'a> Annotator<'a> {
                 self.work.push(Visit::Expr(target));
                 self.work.extend(args.iter().map(|a| Visit::Expr(&a.value)));
             }
-            ExprKind::Method { receiver, args, .. } => {
+            ExprKind::Method { receiver, method, args } => {
+                if matches!(method.text.as_str(), "any" | "all")
+                    && let Ok(paren) =
+                        self.punct(Span { lo: method.span.hi, hi: e.span.hi }, Punct::LParen)
+                {
+                    self.layout.tokens[paren].glue_left = true;
+                }
                 self.record_receiver(receiver);
                 self.work.push(Visit::Expr(receiver));
                 self.work.extend(args.iter().map(|a| Visit::Expr(&a.value)));
@@ -873,6 +879,10 @@ impl<'a> Annotator<'a> {
             Visit::Pattern(p) => self.pattern(p),
             Visit::Block(b) => self.block(b),
             Visit::Function(f) => {
+                if !f.type_params.is_empty() {
+                    let paren = self.punct(Span { lo: f.name.span.hi, hi: f.body.span.lo }, Punct::LParen)?;
+                    self.angle_group(Span { lo: f.name.span.hi, hi: self.tokens[paren].span.lo })?;
+                }
                 if let Some(sp) = f.self_param
                     && sp.mode == crate::ast::SelfMode::Borrow
                 {
