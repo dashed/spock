@@ -71,8 +71,8 @@ const HERO_TABS: HeroTab[] = [
     title: 'Two-Phase Commit (9 RMs)',
     states: '10,340,352 states',
     bars: [
+      { checker: 'spock', secs: 0.136, kind: 'spock' },
       { checker: 'warpspec', secs: 0.168, kind: 'other' },
-      { checker: 'spock', secs: 0.171, kind: 'spock' },
       { checker: 'tla-ts', secs: 7.867, kind: 'other' },
       { checker: 'everystate', secs: 15.776, kind: 'other' },
       { checker: 'TLC', secs: 49.518, kind: 'other' },

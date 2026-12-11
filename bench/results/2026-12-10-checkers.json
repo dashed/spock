@@ -7,8 +7,8 @@
       "protocol": "TwoPhase (9 RMs)",
       "distinct_states": 10340352,
       "wall_s": {
+        "spock": 0.136,
         "warpspec": 0.168,
-        "spock": 0.171,
         "tla-ts": 7.867,
         "everystate": 15.776,
         "TLC": 49.518,
