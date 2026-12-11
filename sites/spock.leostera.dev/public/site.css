@@ -138,6 +138,7 @@ code, pre { font-family: var(--font-mono); font-variant-ligatures: none; }
   text-decoration: none;
 }
 .mark-sm { display: block; }
+.mark-sm[hidden] { display: none; }
 .mark-canvas { display: block; width: 28px; height: 28px; flex: 0 0 auto; }
 .topnav {
   display: flex;

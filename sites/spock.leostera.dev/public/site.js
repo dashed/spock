@@ -261,8 +261,8 @@ for (const stage of document.querySelectorAll('[data-code-stage]')) {
 
     ctx.save();
     ctx.clearRect(0, 0, 96, 96);
-    ctx.scale(96 / 104, 96 / 104);
-    ctx.translate(-8, -8);
+    ctx.scale(96 / 90, 96 / 90);
+    ctx.translate(-15, -16);
 
     if (burst > 0 && burst < 1) {
       ctx.save();
