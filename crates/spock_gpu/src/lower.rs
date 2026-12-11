@@ -511,6 +511,8 @@ fn program_may_shrink_maps(program: &Program) -> bool {
             ExprKind::Bool(_)
             | ExprKind::Int(_)
             | ExprKind::BitVec(_)
+            | ExprKind::Char(_)
+            | ExprKind::Str(_)
             | ExprKind::Atom(..)
             | ExprKind::Const(_)
             | ExprKind::Local(_) => false,
@@ -2552,6 +2554,9 @@ impl<'a> LowerCtx<'a> {
             ExprKind::Bool(b) => Ok(Sym::Const(Value::Bool(*b))),
             ExprKind::Int(n) => Ok(Sym::Const(Value::Int(*n))),
             ExprKind::BitVec(_) => Err(Ineligible::new(crate::layout::BITVEC_REQUIRES_CPU)),
+            ExprKind::Char(_) | ExprKind::Str(_) => {
+                Err(Ineligible::new("Char and String require CPU checking"))
+            }
             ExprKind::Atom(tid, idx) => Ok(Sym::Const(Value::Atom(*tid, *idx))),
             ExprKind::Const(cid) => Ok(Sym::Const(self.consts[cid.index()].clone())),
             ExprKind::Local(lid) => env
@@ -4079,6 +4084,7 @@ impl<'a> LowerCtx<'a> {
     ) -> Result<Sym, Ineligible> {
         match b {
             Builtin::BitVec(_) => Err(Ineligible::new(crate::layout::BITVEC_REQUIRES_CPU)),
+            Builtin::Text(_) => Err(Ineligible::new("Char and String require CPU checking")),
             Builtin::ToNat => Err(Ineligible::new(crate::layout::NAT_REQUIRES_CPU)),
             Builtin::Len => {
                 // Fold (lo..=hi).len() and (lo..hi).len() directly without materializing the range.
@@ -7397,6 +7403,9 @@ impl<'a> LowerCtx<'a> {
                 env2,
             )),
             Pattern::BitVec(_) => Err(Ineligible::new(crate::layout::BITVEC_REQUIRES_CPU)),
+            Pattern::Char(_) | Pattern::Str(_) => {
+                Err(Ineligible::new("Char and String require CPU checking"))
+            }
             Pattern::Int(n) => Ok((
                 Some(PExpr::Bin {
                     op: PBinOp::Eq,
@@ -7638,7 +7647,7 @@ pub fn program_prefers_unsigned3(program: &Program, init_states: &[Vec<Value>]) 
     fn val_fits_u3(v: &Value) -> bool {
         match v {
             Value::Int(n) => (0..=7).contains(n),
-            Value::BitVec(_) => false,
+            Value::BitVec(_) | Value::Char(_) | Value::String(_) => false,
             Value::Struct(_, fs)
             | Value::Tuple(fs)
             | Value::Ctor(_, _, fs)
@@ -7651,7 +7660,7 @@ pub fn program_prefers_unsigned3(program: &Program, init_states: &[Vec<Value>]) 
     fn expr_has_neg_or_sub(e: &Expr) -> bool {
         match &e.kind {
             ExprKind::Int(n) => *n < 0,
-            ExprKind::BitVec(_) => true,
+            ExprKind::BitVec(_) | ExprKind::Char(_) | ExprKind::Str(_) => true,
             ExprKind::Unary(UnOp::Neg, _) | ExprKind::Binary(BinOp::Sub, _, _) => true,
             ExprKind::Field(a, _) | ExprKind::Component(a, _) | ExprKind::Unary(_, a) => {
                 expr_has_neg_or_sub(a)

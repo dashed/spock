@@ -860,6 +860,8 @@ fn fits(program: &Program, value: &Value, ty: Ty) -> bool {
         (Value::Int(_), Type::Int | Type::Range { .. }) => true,
         (Value::Int(n), Type::Nat) => *n >= 0,
         (Value::BitVec(v), Type::BitVec(ty)) => v.ty() == *ty,
+        (Value::Char(_), Type::Char) => true,
+        (Value::String(_), Type::String) => true,
         (Value::Atom(of, i), Type::Def(id)) => {
             of == id
                 && match &program.def(*id).kind {
@@ -900,6 +902,8 @@ fn kind(value: &Value) -> String {
         Value::Bool(b) => b.to_string(),
         Value::Int(n) => n.to_string(),
         Value::BitVec(v) => v.to_string(),
+        Value::Char(c) => format!("{c:?}"),
+        Value::String(s) => format!("{s:?}"),
         Value::Atom(..) => "an atom".into(),
         Value::Struct(..) => "a struct".into(),
         Value::Ctor(..) => "a constructor".into(),
@@ -941,6 +945,8 @@ fn encode(heap: &mut Heap, value: &Value) -> Result<Word, String> {
         Value::Bool(b) => Word::bool(*b),
         Value::Int(n) => heap.int(*n),
         Value::BitVec(v) => heap.bitvec(*v),
+        Value::Char(c) => Word::char(*c),
+        Value::String(s) => heap.string(s),
         Value::Atom(ty, i) => Word::atom(ty.0, *i),
         Value::Ctor(ty, i, fields) if fields.is_empty() => Word::ctor(ty.0, *i),
         Value::Ctor(ty, i, fields) => {

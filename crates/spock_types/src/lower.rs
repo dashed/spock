@@ -1122,6 +1122,14 @@ impl<'a> Lowerer<'a> {
         self.intern(Type::Int)
     }
 
+    fn char_ty(&mut self) -> Ty {
+        self.intern(Type::Char)
+    }
+
+    fn string_ty(&mut self) -> Ty {
+        self.intern(Type::String)
+    }
+
     fn show(&self, ty: Ty) -> String {
         format!("`{}`", self.program.show(ty))
     }
@@ -1653,6 +1661,10 @@ impl<'a> Lowerer<'a> {
                     "Bool" => arity(0).map(|_| self.bool_ty()),
                     "Int" => arity(0).map(|_| self.int_ty()),
                     "Nat" => arity(0).map(|_| self.nat_ty()),
+                    "Char" if !self.types.contains_key(&qkey) => arity(0).map(|_| self.char_ty()),
+                    "String" if !self.types.contains_key(&qkey) => {
+                        arity(0).map(|_| self.string_ty())
+                    }
                     "Set" | "Seq" | "Option" => {
                         arity(1)?;
                         self.forbid_any_trait_nested(&args[0], &format!("`{}`", name.text))?;
@@ -1768,7 +1780,7 @@ impl<'a> Lowerer<'a> {
                 }
                 None => ty,
             },
-            Type::Bool | Type::Int | Type::BitVec(_) => ty,
+            Type::Bool | Type::Int | Type::BitVec(_) | Type::Char | Type::String => ty,
             Type::Set(t) => {
                 let t = self.erase(t);
                 self.intern(Type::Set(t))
@@ -2484,6 +2496,14 @@ impl<'a> Lowerer<'a> {
                 let ty = self.intern(Type::BitVec(value.ty()));
                 Ok(self.mk(K::BitVec(value), ty, span))
             }
+            ExprKind::Char(c) => {
+                let ty = self.char_ty();
+                Ok(self.mk(K::Char(*c), ty, span))
+            }
+            ExprKind::Str(s) => {
+                let ty = self.string_ty();
+                Ok(self.mk(K::Str(s.clone()), ty, span))
+            }
             ExprKind::Hole => {
                 err(span, "`_` isn't a value: it stands for one a trace doesn't know, in traces")
             }
@@ -2692,6 +2712,16 @@ impl<'a> Lowerer<'a> {
                         let int = self.int_ty();
                         let index = self.expr(b, index, Some(int))?;
                         Ok(self.mk(K::Index(Box::new(base), Box::new(index)), t, span))
+                    }
+                    Type::String => {
+                        let int = self.int_ty();
+                        let char_ty = self.char_ty();
+                        let index = self.expr(b, index, Some(int))?;
+                        Ok(self.mk(
+                            K::Builtin(ir::Builtin::Text(ir::TextOp::StrIndex), vec![base, index]),
+                            char_ty,
+                            span,
+                        ))
                     }
                     _ => err(
                         base.span.into_syntax(),
@@ -3340,6 +3370,34 @@ impl<'a> Lowerer<'a> {
             let callee_ir = self.mk(K::Local(local_id), b.ty(local_id), path.span);
             return self.lower_fn_value_call(b, callee_ir, args, span);
         }
+        // Built-in associated constructors for `Char` and `String`.
+        if let [ty_seg, fn_seg] = path.segments.as_slice() {
+            match (ty_seg.text.as_str(), fn_seg.text.as_str()) {
+                ("Char", "from_code") => {
+                    let int = self.int_ty();
+                    let char_ty = self.char_ty();
+                    let ret = self.option(char_ty);
+                    let lowered = self.call_args(b, args, &[int], "Char::from_code", span)?;
+                    return Ok(self.mk(
+                        K::Builtin(ir::Builtin::Text(ir::TextOp::CharFromCode), lowered),
+                        ret,
+                        span,
+                    ));
+                }
+                ("String", "from_chars") => {
+                    let char_ty = self.char_ty();
+                    let seq_char = self.intern(Type::Seq(char_ty));
+                    let ret = self.string_ty();
+                    let lowered = self.call_args(b, args, &[seq_char], "String::from_chars", span)?;
+                    return Ok(self.mk(
+                        K::Builtin(ir::Builtin::Text(ir::TextOp::StrFromChars), lowered),
+                        ret,
+                        span,
+                    ));
+                }
+                _ => {}
+            }
+        }
         // If `path` names a constant holding a function value, call via `__apply_N`.
         {
             let (unit, rest) = self.resolve_path(path);
@@ -3627,10 +3685,58 @@ impl<'a> Lowerer<'a> {
             (Type::Set(_) | Type::Map(..) | Type::Seq(_), "len") => {
                 builtin(self, b, B::Len, &[], int, recv)
             }
+            (Type::String, "len") => builtin(self, b, B::Text(ir::TextOp::StrLen), &[], int, recv),
             (Type::Set(_) | Type::Map(..) | Type::Seq(_), "is_empty") => {
                 let len = builtin(self, b, B::Len, &[], int, recv)?;
                 let zero = self.mk(K::Int(0), int, span);
                 Ok(self.mk(K::Binary(ir::BinOp::Eq, Box::new(len), Box::new(zero)), bool_ty, span))
+            }
+            (Type::String, "is_empty") => {
+                let len = builtin(self, b, B::Text(ir::TextOp::StrLen), &[], int, recv)?;
+                let zero = self.mk(K::Int(0), int, span);
+                Ok(self.mk(K::Binary(ir::BinOp::Eq, Box::new(len), Box::new(zero)), bool_ty, span))
+            }
+            (Type::Char, "code") => builtin(self, b, B::Text(ir::TextOp::CharCode), &[], int, recv),
+            (Type::Char, "len_utf8") => {
+                builtin(self, b, B::Text(ir::TextOp::CharLenUtf8), &[], int, recv)
+            }
+            (Type::Char, "is_ascii") => {
+                builtin(self, b, B::Text(ir::TextOp::CharIsAscii), &[], bool_ty, recv)
+            }
+            (Type::Char, "to_string") => {
+                let s = self.string_ty();
+                builtin(self, b, B::Text(ir::TextOp::CharToString), &[], s, recv)
+            }
+            (Type::String, "byte_len") => {
+                builtin(self, b, B::Text(ir::TextOp::StrByteLen), &[], int, recv)
+            }
+            (Type::String, "chars") => {
+                let char_ty = self.char_ty();
+                let seq_char = self.intern(Type::Seq(char_ty));
+                builtin(self, b, B::Text(ir::TextOp::StrChars), &[], seq_char, recv)
+            }
+            (Type::String, "bytes") => {
+                let u8_ty = self.intern(Type::BitVec(ir::bitvec::BitVecType {
+                    signedness: ir::bitvec::Signedness::Unsigned,
+                    width: ir::bitvec::IntWidth::W8,
+                }));
+                let seq_u8 = self.intern(Type::Seq(u8_ty));
+                builtin(self, b, B::Text(ir::TextOp::StrBytes), &[], seq_u8, recv)
+            }
+            (Type::String, "contains") => {
+                builtin(self, b, B::Text(ir::TextOp::StrContains), &[recv_ty], bool_ty, recv)
+            }
+            (Type::String, "starts_with") => {
+                builtin(self, b, B::Text(ir::TextOp::StrStartsWith), &[recv_ty], bool_ty, recv)
+            }
+            (Type::String, "ends_with") => {
+                builtin(self, b, B::Text(ir::TextOp::StrEndsWith), &[recv_ty], bool_ty, recv)
+            }
+            (Type::String, "concat") => {
+                builtin(self, b, B::Text(ir::TextOp::StrConcat), &[recv_ty], recv_ty, recv)
+            }
+            (Type::String, "slice") => {
+                builtin(self, b, B::Text(ir::TextOp::StrSlice), &[int, int], recv_ty, recv)
             }
             (Type::Set(_), "subsets") => {
                 let ty = self.intern(Type::Set(recv_ty));
@@ -4054,6 +4160,54 @@ impl<'a> Lowerer<'a> {
             let ty = if comparison { self.bool_ty() } else { l.ty };
             return Ok(self.bv(op, vec![l, r], ty, span));
         }
+        if matches!(self.program.ty(l.ty), Type::Char | Type::String) {
+            match op {
+                BinaryOp::Eq => {
+                    let bty = self.bool_ty();
+                    return Ok(self.mk(
+                        ir::ExprKind::Binary(ir::BinOp::Eq, Box::new(l), Box::new(r)),
+                        bty,
+                        span,
+                    ));
+                }
+                BinaryOp::Ne => {
+                    let bty = self.bool_ty();
+                    return Ok(self.mk(
+                        ir::ExprKind::Binary(ir::BinOp::Ne, Box::new(l), Box::new(r)),
+                        bty,
+                        span,
+                    ));
+                }
+                BinaryOp::Lt | BinaryOp::Le | BinaryOp::Gt | BinaryOp::Ge => {
+                    let top = match op {
+                        BinaryOp::Lt => ir::TextOp::Lt,
+                        BinaryOp::Le => ir::TextOp::Le,
+                        BinaryOp::Gt => ir::TextOp::Gt,
+                        _ => ir::TextOp::Ge,
+                    };
+                    let bty = self.bool_ty();
+                    return Ok(self.mk(
+                        ir::ExprKind::Builtin(ir::Builtin::Text(top), vec![l, r]),
+                        bty,
+                        span,
+                    ));
+                }
+                BinaryOp::Concat if matches!(self.program.ty(l.ty), Type::String) => {
+                    let sty = l.ty;
+                    return Ok(self.mk(
+                        ir::ExprKind::Builtin(ir::Builtin::Text(ir::TextOp::StrConcat), vec![l, r]),
+                        sty,
+                        span,
+                    ));
+                }
+                _ => {
+                    return err(
+                        span,
+                        format!("`{}` doesn't apply to a {}", op.text(), self.show(l.ty)),
+                    );
+                }
+            }
+        }
         let (op, ty) = self.resolve_binary_op(op, l.ty, span)?;
         let ty = if self.is_int(ty) {
             self.arithmetic_ty(op, &l, &r, ty)
@@ -4072,11 +4226,12 @@ impl<'a> Lowerer<'a> {
         let lt = self.program.ty(lty);
         let set = matches!(lt, Type::Set(_));
         let numeric = self.is_int(lty);
+        let ordered = numeric || matches!(lt, Type::Char | Type::String);
         match op {
             BinaryOp::Eq => Ok((O::Eq, bool_ty)),
             BinaryOp::Ne => Ok((O::Ne, bool_ty)),
             BinaryOp::Le if set => Ok((O::Subset, bool_ty)),
-            BinaryOp::Lt | BinaryOp::Le | BinaryOp::Gt | BinaryOp::Ge if numeric => Ok((
+            BinaryOp::Lt | BinaryOp::Le | BinaryOp::Gt | BinaryOp::Ge if ordered => Ok((
                 match op {
                     BinaryOp::Lt => O::Lt,
                     BinaryOp::Le => O::Le,
@@ -4088,7 +4243,7 @@ impl<'a> Lowerer<'a> {
             BinaryOp::Sub if set => Ok((O::Diff, lty)),
             BinaryOp::Union if set => Ok((O::Union, lty)),
             BinaryOp::Intersect if set => Ok((O::Intersect, lty)),
-            BinaryOp::Concat if matches!(lt, Type::Seq(_)) => Ok((O::Concat, lty)),
+            BinaryOp::Concat if matches!(lt, Type::Seq(_) | Type::String) => Ok((O::Concat, lty)),
             BinaryOp::Add | BinaryOp::Sub | BinaryOp::Mul | BinaryOp::Div | BinaryOp::Rem
                 if numeric =>
             {
@@ -4519,6 +4674,16 @@ impl<'a> Lowerer<'a> {
                 let literal_ty = self.intern(Type::BitVec(value.ty()));
                 self.expect_ty(literal_ty, ty, span)?;
                 Ok(ir::Pattern::BitVec(value))
+            }
+            PatternKind::Char(c) => {
+                let char_ty = self.char_ty();
+                self.expect_ty(char_ty, ty, span)?;
+                Ok(ir::Pattern::Char(*c))
+            }
+            PatternKind::Str(s) => {
+                let str_ty = self.string_ty();
+                self.expect_ty(str_ty, ty, span)?;
+                Ok(ir::Pattern::Str(s.clone()))
             }
             PatternKind::Bool(v) => {
                 let bool_ty = self.bool_ty();
@@ -6555,6 +6720,8 @@ fn names_in_inner<'e>(e: &'e Expr, out: &mut HashSet<&'e str>) {
         ExprKind::Bool(_)
         | ExprKind::Int(_)
         | ExprKind::BitVec(_)
+        | ExprKind::Char(_)
+        | ExprKind::Str(_)
         | ExprKind::Hole
         | ExprKind::GenericPath { .. } => {}
         ExprKind::Tuple(items) | ExprKind::Set(items) | ExprKind::Seq(items) => {
@@ -6693,6 +6860,8 @@ fn strip_expr_spans_inner(e: &mut ir::Expr) {
         ir::ExprKind::Bool(_)
         | ir::ExprKind::Int(_)
         | ir::ExprKind::BitVec(_)
+        | ir::ExprKind::Char(_)
+        | ir::ExprKind::Str(_)
         | ir::ExprKind::Atom(_, _)
         | ir::ExprKind::Const(_)
         | ir::ExprKind::Local(_) => {}

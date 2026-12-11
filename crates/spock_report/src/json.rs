@@ -740,6 +740,8 @@ impl Serialize for JsonValue<'_> {
             Value::Bool(b) => s.serialize_bool(*b),
             Value::Int(n) => s.serialize_i64(*n),
             Value::BitVec(bits) => bits.serialize(s),
+            Value::Char(c) => s.serialize_str(&c.to_string()),
+            Value::String(text) => s.serialize_str(text),
             Value::Atom(ty, index) => {
                 let def = program.def(*ty);
                 match &def.kind {

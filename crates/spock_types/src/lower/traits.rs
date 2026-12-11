@@ -1808,7 +1808,13 @@ impl<'a> Lowerer<'a> {
                 self.check_domain_lin(body, domain, state)?;
                 self.check_expr_lin(body, pred, LinUse::Borrow, state)
             }
-            K::Bool(_) | K::Int(_) | K::BitVec(_) | K::Atom(_, _) | K::Const(_) => Ok(()),
+            K::Bool(_)
+            | K::Int(_)
+            | K::BitVec(_)
+            | K::Char(_)
+            | K::Str(_)
+            | K::Atom(_, _)
+            | K::Const(_) => Ok(()),
         }
     }
 

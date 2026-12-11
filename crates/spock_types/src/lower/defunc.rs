@@ -397,7 +397,13 @@ impl<'a> Lowerer<'a> {
 fn remap_expr(e: &mut ir::Expr, map: &[LocalId]) {
     use ir::ExprKind as K;
     match &mut e.kind {
-        K::Bool(_) | K::Int(_) | K::Atom(_, _) | K::Const(_) | K::BitVec(_) => {}
+        K::Bool(_)
+        | K::Int(_)
+        | K::Atom(_, _)
+        | K::Const(_)
+        | K::BitVec(_)
+        | K::Char(_)
+        | K::Str(_) => {}
         K::Local(id) => *id = map[id.index()],
         K::Field(x, _) | K::Component(x, _) | K::Unary(_, x) => remap_expr(x, map),
         K::Index(a, b) | K::Binary(_, a, b) => {
@@ -489,7 +495,7 @@ fn remap_domain(d: &mut ir::Domain, map: &[LocalId]) {
 fn remap_pattern(p: &mut ir::Pattern, map: &[LocalId]) {
     use ir::Pattern as P;
     match p {
-        P::Wild | P::Bool(_) | P::Int(_) | P::Atom(_, _) | P::BitVec(_) => {}
+        P::Wild | P::Bool(_) | P::Int(_) | P::Atom(_, _) | P::BitVec(_) | P::Char(_) | P::Str(_) => {}
         P::Bind(id) => *id = map[id.index()],
         P::Ctor(_, _, ps) | P::Tuple(ps) | P::Or(ps) => {
             for sub in ps {

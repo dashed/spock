@@ -1241,6 +1241,11 @@ impl<'p, 'h, 's> Compiler<'p, 'h, 's> {
                 let w = self.heap.bitvec(*v);
                 self.konst(w)
             }
+            ExprKind::Char(c) => self.konst(Word::char(*c)),
+            ExprKind::Str(s) => {
+                let w = self.heap.string(s);
+                self.konst(w)
+            }
             ExprKind::Atom(ty, i) => self.konst(Word::atom(ty.0, *i)),
             ExprKind::Const(id) => self.konst(self.consts[id.index()]),
             ExprKind::Local(l) => match self.bound(scope, *l)? {
@@ -1300,7 +1305,7 @@ impl<'p, 'h, 's> Compiler<'p, 'h, 's> {
                 if let Builtin::BitVec(op) = b {
                     op.check_types(p, args, e.ty).map_err(|why| self.error(why))?;
                 }
-                self.builtin(*b, args, scope)?
+                self.builtin(*b, args, e.ty, scope)?
             }
             ExprKind::Call(f, args) => self.call(*f, args, scope)?,
             ExprKind::If { .. } | ExprKind::Let { .. } => self.chain(e, scope)?,
@@ -1426,7 +1431,12 @@ impl<'p, 'h, 's> Compiler<'p, 'h, 's> {
     /// `FOLD_MAX` of them. Such a value is built once, when compiling.
     fn is_literal(&self, e: &Expr) -> bool {
         let leaf = |e: &Expr| match &e.kind {
-            ExprKind::Bool(_) | ExprKind::Int(_) | ExprKind::BitVec(_) | ExprKind::Atom(..) => true,
+            ExprKind::Bool(_)
+            | ExprKind::Int(_)
+            | ExprKind::BitVec(_)
+            | ExprKind::Char(_)
+            | ExprKind::Str(_)
+            | ExprKind::Atom(..) => true,
             ExprKind::Const(id) => id.index() < self.consts.len(),
             ExprKind::Ctor(_, _, fields) => fields.is_empty(),
             _ => false,
@@ -1497,6 +1507,8 @@ impl<'p, 'h, 's> Compiler<'p, 'h, 's> {
         match &e.kind {
             ExprKind::Bool(b) => Word::bool(*b),
             ExprKind::BitVec(v) => self.heap.bitvec(*v),
+            ExprKind::Char(c) => Word::char(*c),
+            ExprKind::Str(s) => self.heap.string(s),
             ExprKind::Atom(ty, i) => Word::atom(ty.0, *i),
             ExprKind::Const(id) => self.consts[id.index()],
             ExprKind::Int(_) | ExprKind::Unary(..) | ExprKind::Binary(..) => {
@@ -1644,7 +1656,7 @@ impl<'p, 'h, 's> Compiler<'p, 'h, 's> {
         }
     }
 
-    fn builtin(&mut self, b: Builtin, args: &[Expr], scope: &mut Scope) -> R<Reg> {
+    fn builtin(&mut self, b: Builtin, args: &[Expr], ret_ty: Ty, scope: &mut Scope) -> R<Reg> {
         if let (Builtin::HasKey, [map, key]) = (b, args)
             && let Some((src, field)) = self.map_field_of(map, scope)
         {
@@ -1714,6 +1726,22 @@ impl<'p, 'h, 's> Compiler<'p, 'h, 's> {
             Builtin::BitVec(op) => {
                 let dst = self.reg();
                 self.emit(Inst::BitVec { op, dst, a: arg(0), b: regs.get(1).copied() });
+                dst
+            }
+            Builtin::Text(op) => {
+                let dst = self.reg();
+                let option_ty = match self.p.ty(ret_ty) {
+                    Type::Def(id) => Some(id.0),
+                    _ => None,
+                };
+                self.emit(Inst::Text {
+                    op,
+                    dst,
+                    a: arg(0),
+                    b: regs.get(1).copied(),
+                    c: regs.get(2).copied(),
+                    option_ty,
+                });
                 dst
             }
         })
@@ -2004,6 +2032,13 @@ impl<'p, 'h, 's> Compiler<'p, 'h, 's> {
                 let w = self.heap.bitvec(*n);
                 self.test_eq(v, w, fail);
             }
+            Pattern::Char(c) => {
+                self.test_eq(v, Word::char(*c), fail);
+            }
+            Pattern::Str(s) => {
+                let w = self.heap.string(s);
+                self.test_eq(v, w, fail);
+            }
             Pattern::Atom(t, i) => self.test_eq(v, Word::atom(t.0, *i), fail),
             Pattern::Ctor(t, i, fields) => {
                 let ctor = self.op1(Op1::CtorOf, v);
@@ -2076,7 +2111,7 @@ impl<'p, 'h, 's> Compiler<'p, 'h, 's> {
         let p = self.p;
         let mut values = match p.ty(ty) {
             Type::Bool => vec![Word::FALSE, Word::TRUE],
-            Type::BitVec(_) => {
+            Type::BitVec(_) | Type::Char | Type::String => {
                 return Err(
                     self.error(format!("{} can't be enumerated; use an explicit set", p.show(ty)))
                 );
@@ -2247,6 +2282,8 @@ fn pattern_binds(p: &Pattern, local: LocalId) -> bool {
         | Pattern::Bool(_)
         | Pattern::Int(_)
         | Pattern::BitVec(_)
+        | Pattern::Char(_)
+        | Pattern::Str(_)
         | Pattern::Atom(..) => false,
     }
 }

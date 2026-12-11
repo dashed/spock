@@ -838,6 +838,12 @@ impl<'c, 's> Vm<'c, 's> {
                     let b = b.map(|r| self.regs[r as usize]);
                     self.regs[dst as usize] = tri!(crate::bitvec::eval(heap, op, a, b));
                 }
+                Inst::Text { op, dst, a, b, c, option_ty } => {
+                    let a = self.regs[a as usize];
+                    let b = b.map(|r| self.regs[r as usize]);
+                    let c = c.map(|r| self.regs[r as usize]);
+                    self.regs[dst as usize] = tri!(crate::text::eval(heap, op, a, b, c, option_ty));
+                }
                 Inst::Field { dst, src, index } => {
                     self.regs[dst as usize] = heap.field(self.regs[src as usize], index);
                 }

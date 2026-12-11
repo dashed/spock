@@ -1321,6 +1321,8 @@ impl Parser {
                 Ok(expr(ExprKind::Int(fit_i64(n, span)?), span))
             }
             Tok::BitVec(raw) => Ok(expr(ExprKind::BitVec(raw), self.bump().span)),
+            Tok::Char(ch) => Ok(expr(ExprKind::Char(ch), self.bump().span)),
+            Tok::Str(s) => Ok(expr(ExprKind::Str(s), self.bump().span)),
             Tok::Punct(Punct::Minus) if self.negative_bitvec() => {
                 self.bump();
                 let Token { tok: Tok::BitVec(raw), span } = self.bump() else {
@@ -1737,6 +1739,8 @@ impl Parser {
                 Ok(pattern(PatternKind::Int(fit_i64(n, span)?), span))
             }
             Tok::BitVec(raw) => Ok(pattern(PatternKind::BitVec(raw), self.bump().span)),
+            Tok::Char(ch) => Ok(pattern(PatternKind::Char(ch), self.bump().span)),
+            Tok::Str(s) => Ok(pattern(PatternKind::Str(s), self.bump().span)),
             Tok::Punct(Punct::Minus) => {
                 self.bump();
                 match self.peek().clone() {

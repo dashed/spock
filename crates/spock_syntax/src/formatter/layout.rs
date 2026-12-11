@@ -526,6 +526,8 @@ impl<'a> Annotator<'a> {
             | PatternKind::Path(_)
             | PatternKind::Int(_)
             | PatternKind::BitVec(_)
+            | PatternKind::Char(_)
+            | PatternKind::Str(_)
             | PatternKind::Bool(_) => {}
             PatternKind::Positional(_, ps) | PatternKind::Tuple(ps) | PatternKind::Or(ps) => {
                 self.work.extend(ps.iter().map(Visit::Pattern))
@@ -550,7 +552,12 @@ impl<'a> Annotator<'a> {
 
     fn expr(&mut self, e: &'a Expr) -> Result<(), Diagnostic> {
         match &e.kind {
-            ExprKind::Bool(_) | ExprKind::Path(_) | ExprKind::SelfValue | ExprKind::Hole => {}
+            ExprKind::Bool(_)
+            | ExprKind::Char(_)
+            | ExprKind::Str(_)
+            | ExprKind::Path(_)
+            | ExprKind::SelfValue
+            | ExprKind::Hole => {}
             ExprKind::Int(n) => {
                 if *n < 0 {
                     self.unary(e.span, Punct::Minus)?;

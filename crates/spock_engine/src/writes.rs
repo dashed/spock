@@ -917,7 +917,9 @@ fn children_mut(e: &mut Expr) -> Vec<&mut Expr> {
         | ExprKind::Atom(..)
         | ExprKind::Const(_)
         | ExprKind::Local(_)
-        | ExprKind::BitVec(_) => vec![],
+        | ExprKind::BitVec(_)
+        | ExprKind::Char(_)
+        | ExprKind::Str(_) => vec![],
         ExprKind::Field(a, _) | ExprKind::Component(a, _) | ExprKind::Unary(_, a) => vec![a],
         ExprKind::Index(a, b) | ExprKind::Binary(_, a, b) => vec![a, b],
         ExprKind::Builtin(_, args)

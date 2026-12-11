@@ -10,6 +10,7 @@ pub(crate) mod store;
 pub mod word;
 
 mod bitvec;
+mod text;
 pub(crate) mod branch;
 pub(crate) mod clock;
 pub(crate) mod code;

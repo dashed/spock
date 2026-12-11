@@ -457,6 +457,8 @@ impl Reader<'_> {
                 }
                 whole(Value::BitVec(bits))
             }
+            (ExprKind::Char(c), Type::Char) => whole(Value::Char(*c)),
+            (ExprKind::Str(s), Type::String) => whole(Value::String(s.clone())),
             (ExprKind::Unary { op: UnaryOp::Neg, operand }, Type::Int | Type::Range { .. }) => {
                 match operand.kind {
                     ExprKind::Int(n) => whole(Value::Int(-n)),
@@ -631,6 +633,8 @@ impl Reader<'_> {
         match &e.kind {
             ExprKind::Int(n) => n.to_string(),
             ExprKind::BitVec(raw) => raw.clone(),
+            ExprKind::Char(c) => format!("{c:?}"),
+            ExprKind::Str(s) => format!("{s:?}"),
             ExprKind::Bool(b) => b.to_string(),
             ExprKind::Path(p) => p.last().text.clone(),
             ExprKind::Set(_) | ExprKind::Map(_) => "a set or a map".to_owned(),
@@ -765,6 +769,14 @@ impl Reader<'_> {
                 whole(Value::BitVec(bits))
             }
             (J::Bool(b), Type::Bool) => whole(Value::Bool(*b)),
+            (J::String(s), Type::String) => whole(Value::String(s.clone())),
+            (J::String(s), Type::Char) => {
+                let mut chars = s.chars();
+                match (chars.next(), chars.next()) {
+                    (Some(c), None) => whole(Value::Char(c)),
+                    _ => Err(format!("{path}: expected a single Unicode scalar Char, found {s:?}")),
+                }
+            }
             (J::Number(n), Type::Int | Type::Range { .. }) => match n.as_i64() {
                 Some(n) => whole(Value::Int(n)),
                 None => Err(expected()),

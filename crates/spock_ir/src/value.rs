@@ -32,6 +32,10 @@ pub enum Value {
     Map(Vec<(Value, Value)>),
     /// Never routed through a JSON number or the signed `Int` representation.
     BitVec(crate::bitvec::BitVec),
+    /// A Unicode scalar value.
+    Char(char),
+    /// A valid UTF-8 string.
+    String(String),
 }
 
 impl Value {
@@ -66,6 +70,12 @@ fn write_value(out: &mut String, program: &Program, value: &Value) {
         }
         Value::BitVec(n) => {
             let _ = write!(out, "{n}");
+        }
+        Value::Char(c) => {
+            let _ = write!(out, "{c:?}");
+        }
+        Value::String(s) => {
+            let _ = write!(out, "{s:?}");
         }
         Value::Atom(ty, index) => {
             let def = program.def(*ty);

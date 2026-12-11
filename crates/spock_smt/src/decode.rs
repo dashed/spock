@@ -130,6 +130,20 @@ impl<'a, 'p> Decoder<'a, 'p> {
             },
             Type::BitVec(_) => Err("SMT does not support fixed-width integers".into()),
             Type::Int | Type::Nat | Type::Range { .. } => Ok(Value::Int(parse_int(sexp)?)),
+            Type::Char => {
+                let code = parse_int(sexp)?;
+                let ch = u32::try_from(code)
+                    .ok()
+                    .and_then(char::from_u32)
+                    .ok_or_else(|| format!("invalid Unicode scalar codepoint {code} from solver"))?;
+                Ok(Value::Char(ch))
+            }
+            Type::String => {
+                let raw = sexp
+                    .as_atom()
+                    .ok_or_else(|| format!("expected String from solver, got {sexp:?}"))?;
+                Ok(Value::String(decode_smt_string(raw)))
+            }
             Type::Def(id) => self.decode_def(sexp, *id, smt_path),
             Type::Tuple(elems) => {
                 let elems = elems.clone();
@@ -706,7 +720,7 @@ impl<'a, 'p> Decoder<'a, 'p> {
     fn ty_has_int(&self, ty: Ty) -> bool {
         match &self.program().tys[ty.index()] {
             Type::Int | Type::Nat | Type::Range { .. } => true,
-            Type::Bool | Type::BitVec(_) => false,
+            Type::Bool | Type::BitVec(_) | Type::Char | Type::String => false,
             Type::Tuple(elems) => elems.iter().any(|&t| self.ty_has_int(t)),
             Type::Set(e) | Type::Seq(e) => self.ty_has_int(*e),
             Type::Map(k, v) => self.ty_has_int(*k) || self.ty_has_int(*v),
@@ -991,6 +1005,8 @@ impl<'a, 'p> Decoder<'a, 'p> {
             Type::Int
             | Type::Nat
             | Type::BitVec(_)
+            | Type::Char
+            | Type::String
             | Type::Set(_)
             | Type::Map(_, _)
             | Type::Seq(_) => None,
@@ -1108,7 +1124,7 @@ fn collect_expr_ints(e: &spock_ir::Expr, out: &mut Vec<i64>) {
     use spock_ir::{Domain, ExprKind, PathStep};
     match &e.kind {
         ExprKind::Int(n) => out.push(*n),
-        ExprKind::BitVec(_) => {}
+        ExprKind::BitVec(_) | ExprKind::Char(_) | ExprKind::Str(_) => {}
         ExprKind::Bool(_) | ExprKind::Atom(..) | ExprKind::Const(_) | ExprKind::Local(_) => {}
         ExprKind::Field(x, _) | ExprKind::Component(x, _) | ExprKind::Unary(_, x) => {
             collect_expr_ints(x, out);
@@ -1266,6 +1282,8 @@ fn cmp_value(a: &Value, b: &Value) -> std::cmp::Ordering {
             Value::Seq(_) => 7,
             Value::Map(_) => 8,
             Value::BitVec(_) => 9,
+            Value::Char(_) => 10,
+            Value::String(_) => 11,
         }
     };
     match (a, b) {
@@ -1274,6 +1292,8 @@ fn cmp_value(a: &Value, b: &Value) -> std::cmp::Ordering {
         (Value::BitVec(x), Value::BitVec(y)) => {
             x.ty().cmp(&y.ty()).then_with(|| x.to_int().cmp(&y.to_int()))
         }
+        (Value::Char(x), Value::Char(y)) => x.cmp(y),
+        (Value::String(x), Value::String(y)) => x.cmp(y),
         (Value::Atom(t1, i1), Value::Atom(t2, i2)) => (t1, i1).cmp(&(t2, i2)),
         (Value::Struct(t1, f1), Value::Struct(t2, f2)) => {
             t1.cmp(t2).then_with(|| cmp_slice(f1, f2))
@@ -1306,6 +1326,36 @@ fn cmp_slice(a: &[Value], b: &[Value]) -> std::cmp::Ordering {
         }
     }
     a.len().cmp(&b.len())
+}
+
+fn decode_smt_string(raw: &str) -> String {
+    let mut out = String::with_capacity(raw.len());
+    let mut rest = raw;
+    while !rest.is_empty() {
+        if let Some(after) = rest.strip_prefix("\\u{")
+            && let Some(end) = after.find('}')
+            && let Ok(code) = u32::from_str_radix(&after[..end], 16)
+            && let Some(ch) = char::from_u32(code)
+        {
+            out.push(ch);
+            rest = &after[end + 1..];
+            continue;
+        }
+        if let Some(after) = rest.strip_prefix("\\u")
+            && after.len() >= 4
+            && after.as_bytes()[..4].iter().all(u8::is_ascii_hexdigit)
+            && let Ok(code) = u32::from_str_radix(&after[..4], 16)
+            && let Some(ch) = char::from_u32(code)
+        {
+            out.push(ch);
+            rest = &after[4..];
+            continue;
+        }
+        let ch = rest.chars().next().unwrap();
+        out.push(ch);
+        rest = &rest[ch.len_utf8()..];
+    }
+    out
 }
 
 fn parse_int(sexp: &Sexp) -> Result<i64, String> {

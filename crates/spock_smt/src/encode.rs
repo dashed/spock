@@ -185,9 +185,11 @@ impl Encoded<'_> {
         match &self.program.tys[ty.index()] {
             spock_ir::Type::BitVec(_) => unreachable!("{BITVEC_UNSUPPORTED}"),
             spock_ir::Type::Bool => "Bool".to_owned(),
-            spock_ir::Type::Int | spock_ir::Type::Nat | spock_ir::Type::Range { .. } => {
-                "Int".to_owned()
-            }
+            spock_ir::Type::Int
+            | spock_ir::Type::Nat
+            | spock_ir::Type::Range { .. }
+            | spock_ir::Type::Char => "Int".to_owned(),
+            spock_ir::Type::String => "String".to_owned(),
             spock_ir::Type::Def(id) => format!("T_{}", id.0),
             spock_ir::Type::Tuple(_) => format!("Tup_{}", self.canonical_tys[ty.index()].0),
             spock_ir::Type::Set(elem) => format!("(Array {} Bool)", self.sort(*elem)),
@@ -343,6 +345,7 @@ enum DtNode {
 enum ErasedTy {
     Bool,
     Int,
+    String,
     Def(TypeId),
     Set(Box<ErasedTy>),
     Map(Box<ErasedTy>, Box<ErasedTy>),
@@ -354,7 +357,8 @@ fn erase_ty(p: &Program, ty: Ty) -> ErasedTy {
     match &p.tys[ty.index()] {
         Type::BitVec(_) => unreachable!("{BITVEC_UNSUPPORTED}"),
         Type::Bool => ErasedTy::Bool,
-        Type::Int | Type::Nat | Type::Range { .. } => ErasedTy::Int,
+        Type::Int | Type::Nat | Type::Range { .. } | Type::Char => ErasedTy::Int,
+        Type::String => ErasedTy::String,
         Type::Def(id) => ErasedTy::Def(*id),
         Type::Set(e) => ErasedTy::Set(Box::new(erase_ty(p, *e))),
         Type::Map(k, v) => ErasedTy::Map(Box::new(erase_ty(p, *k)), Box::new(erase_ty(p, *v))),
@@ -602,7 +606,8 @@ impl<'p> Encoder<'p> {
         match &self.p.tys[ty.index()] {
             Type::BitVec(_) => unreachable!("{BITVEC_UNSUPPORTED}"),
             Type::Bool => "Bool".to_owned(),
-            Type::Int | Type::Nat | Type::Range { .. } => "Int".to_owned(),
+            Type::Int | Type::Nat | Type::Range { .. } | Type::Char => "Int".to_owned(),
+            Type::String => "String".to_owned(),
             Type::Def(id) => format!("T_{}", id.0),
             Type::Set(elem) => format!("(Array {} Bool)", self.sort(*elem)),
             Type::Map(k, v) => format!("(Array {} Opt_{})", self.sort(*k), self.canon(*v).0),
@@ -831,7 +836,12 @@ impl<'p> Encoder<'p> {
     fn collect_dt_deps(&self, ty: Ty, out: &mut Vec<DtNode>) {
         match &self.p.tys[ty.index()] {
             Type::BitVec(_) => {}
-            Type::Bool | Type::Int | Type::Nat | Type::Range { .. } => {}
+            Type::Bool
+            | Type::Int
+            | Type::Nat
+            | Type::Range { .. }
+            | Type::Char
+            | Type::String => {}
             Type::Def(id) => {
                 if matches!(
                     self.p.types[id.index()].kind,
@@ -960,9 +970,10 @@ impl<'p> Encoder<'p> {
                     continue;
                 }
                 let need = match &self.p.tys[i] {
-                    Type::Bool | Type::Int | Type::BitVec(_) => false,
+                    Type::Bool | Type::Int | Type::BitVec(_) | Type::String => false,
                     // A `Nat` has no upper bound here: only `0 <= x` (RFD0018).
-                    Type::Range { .. } | Type::Nat => true,
+                    // A `Char` is a Unicode scalar value (`0..=0x10FFFF` excluding surrogates).
+                    Type::Range { .. } | Type::Nat | Type::Char => true,
                     Type::Set(e) | Type::Seq(e) => flags[e.index()],
                     Type::Map(k, v) => flags[k.index()] || flags[v.index()],
                     Type::Tuple(es) => es.iter().any(|e| flags[e.index()]),
@@ -1049,7 +1060,12 @@ impl<'p> Encoder<'p> {
                 TypeDefKind::Atoms(_) | TypeDefKind::Abstract => {}
             },
             Type::BitVec(_) => return Err(bitvec_error(None)),
-            Type::Bool | Type::Int | Type::Nat | Type::Range { .. } => {}
+            Type::Bool
+            | Type::Int
+            | Type::Nat
+            | Type::Range { .. }
+            | Type::Char
+            | Type::String => {}
         }
         let sort = self.sort(ty);
         let body = self.typeok_expr(ty, "x");
@@ -1062,8 +1078,11 @@ impl<'p> Encoder<'p> {
     fn typeok_expr(&self, ty: Ty, var: &str) -> String {
         match &self.p.tys[ty.index()] {
             Type::BitVec(_) => unreachable!("{BITVEC_UNSUPPORTED}"),
-            Type::Bool | Type::Int => "true".to_owned(),
+            Type::Bool | Type::Int | Type::String => "true".to_owned(),
             Type::Nat => format!("(<= 0 {var})"),
+            Type::Char => format!(
+                "(and (<= 0 {var}) (<= {var} 1114111) (not (and (<= 55296 {var}) (<= {var} 57343))))"
+            ),
             Type::Range { lo, hi } => format!("(and (<= c_{} {var}) (<= {var} c_{}))", lo.0, hi.0),
             Type::Set(e) => {
                 if !self.ty_needs_typeok(*e) {
@@ -2038,6 +2057,8 @@ impl<'p> Encoder<'p> {
             Pattern::Bool(b) => format!("(= {scr} {b})"),
             Pattern::BitVec(_) => unreachable!("{BITVEC_UNSUPPORTED}"),
             Pattern::Int(n) => format!("(= {scr} {})", smt_int(*n)),
+            Pattern::Char(c) => format!("(= {scr} {})", *c as u32),
+            Pattern::Str(s) => format!("(= {scr} {})", smt_string(s)),
             Pattern::Atom(tid, a) => format!("(= {scr} T_{}_a{a})", tid.0),
             Pattern::Ctor(tid, ci, pats) => {
                 let mut conds = vec![format!("((_ is T_{}_c{ci}) {scr})", tid.0)];
@@ -2108,7 +2129,9 @@ impl<'p> Encoder<'p> {
     fn enumerate_elements(&self, ty: Ty, limit: usize, allow_range: bool) -> Option<Vec<String>> {
         match &self.p.tys[ty.index()] {
             Type::Bool => Some(vec!["false".to_owned(), "true".to_owned()]),
-            Type::Int | Type::Nat | Type::BitVec(_) | Type::Seq(_) => None,
+            Type::Int | Type::Nat | Type::BitVec(_) | Type::Seq(_) | Type::Char | Type::String => {
+                None
+            }
             Type::Range { lo, hi } => {
                 if !allow_range {
                     return None;
@@ -2270,7 +2293,8 @@ impl<'p> Encoder<'p> {
         match &self.p.tys[ty.index()] {
             Type::BitVec(_) => None,
             Type::Bool => Some(format!("(and (not {a}) {b})")),
-            Type::Int | Type::Nat | Type::Range { .. } => Some(format!("(< {a} {b})")),
+            Type::Int | Type::Nat | Type::Range { .. } | Type::Char => Some(format!("(< {a} {b})")),
+            Type::String => Some(format!("(str.< {a} {b})")),
             Type::Tuple(es) => {
                 let ct = self.canon(ty).0;
                 let fields: Vec<(Ty, String, String)> = es
@@ -3197,6 +3221,8 @@ impl<'a, 'p> ExprCtx<'a, 'p> {
             ExprKind::Bool(b) => Ok(b.to_string()),
             ExprKind::BitVec(_) => Err(bitvec_error(Some(e.span))),
             ExprKind::Int(n) => Ok(smt_int(*n)),
+            ExprKind::Char(c) => Ok((*c as u32).to_string()),
+            ExprKind::Str(s) => Ok(smt_string(s)),
             ExprKind::Atom(tid, a) => Ok(format!("T_{}_a{a}", tid.0)),
             ExprKind::Const(id) => Ok(format!("c_{}", id.0)),
             ExprKind::Local(id) => Ok(self.env.get(id).cloned().expect("local bound before use")),
@@ -4561,6 +4587,7 @@ impl<'a, 'p> ExprCtx<'a, 'p> {
     ) -> Result<String, EncodeError> {
         match b {
             Builtin::BitVec(_) => Err(bitvec_error(args.first().map(|arg| arg.span))),
+            Builtin::Text(op) => self.encode_text_op(op, args, ret_ty, span),
             Builtin::Len => {
                 let target = &args[0];
                 match &self.enc.p.tys[target.ty.index()] {
@@ -4786,6 +4813,109 @@ impl<'a, 'p> ExprCtx<'a, 'p> {
                 ));
                 Ok(m)
             }
+        }
+    }
+
+    fn encode_text_op(
+        &mut self,
+        op: spock_ir::TextOp,
+        args: &[Expr],
+        ret_ty: Ty,
+        span: Span,
+    ) -> Result<String, EncodeError> {
+        use spock_ir::TextOp as T;
+        match op {
+            T::CharCode => self.expr(&args[0]),
+            T::CharFromCode => {
+                let code = self.expr(&args[0])?;
+                let Type::Def(tid) = self.enc.p.tys[ret_ty.index()] else { unreachable!() };
+                let valid = format!(
+                    "(and (<= 0 {code}) (<= {code} 1114111) (not (and (<= 55296 {code}) (<= {code} 57343))))"
+                );
+                Ok(format!("(ite {valid} (T_{}_c1 {code}) T_{}_c0)", tid.0, tid.0))
+            }
+            T::CharLenUtf8 => {
+                let c = self.expr(&args[0])?;
+                Ok(format!("(ite (<= {c} 127) 1 (ite (<= {c} 2047) 2 (ite (<= {c} 65535) 3 4)))"))
+            }
+            T::CharIsAscii => {
+                let c = self.expr(&args[0])?;
+                Ok(format!("(<= {c} 127)"))
+            }
+            T::CharToString => {
+                let c = self.expr(&args[0])?;
+                Ok(format!("(str.from_code {c})"))
+            }
+            T::StrLen => {
+                let s = self.expr(&args[0])?;
+                Ok(format!("(str.len {s})"))
+            }
+            T::StrConcat => {
+                let a = self.expr(&args[0])?;
+                let b = self.expr(&args[1])?;
+                Ok(format!("(str.++ {a} {b})"))
+            }
+            T::StrIndex => {
+                let s = self.expr(&args[0])?;
+                let idx = self.expr(&args[1])?;
+                self.emit_eval_check(
+                    "string index out of bounds",
+                    format!("(and (<= 0 {idx}) (< {idx} (str.len {s})))"),
+                );
+                Ok(format!("(str.to_code (str.at {s} {idx}))"))
+            }
+            T::StrSlice => {
+                let s = self.expr(&args[0])?;
+                let lo = self.expr(&args[1])?;
+                let hi = self.expr(&args[2])?;
+                self.emit_eval_check(
+                    "string slice out of bounds",
+                    format!("(and (<= 0 {lo}) (<= {lo} {hi}) (<= {hi} (str.len {s})))"),
+                );
+                Ok(format!("(str.substr {s} {lo} (- {hi} {lo}))"))
+            }
+            T::StrContains => {
+                let a = self.expr(&args[0])?;
+                let b = self.expr(&args[1])?;
+                Ok(format!("(str.contains {a} {b})"))
+            }
+            T::StrStartsWith => {
+                let a = self.expr(&args[0])?;
+                let b = self.expr(&args[1])?;
+                Ok(format!("(str.prefixof {b} {a})"))
+            }
+            T::StrEndsWith => {
+                let a = self.expr(&args[0])?;
+                let b = self.expr(&args[1])?;
+                Ok(format!("(str.suffixof {b} {a})"))
+            }
+            T::Lt | T::Le | T::Gt | T::Ge => {
+                let a = self.expr(&args[0])?;
+                let b = self.expr(&args[1])?;
+                let is_char = matches!(self.enc.p.tys[args[0].ty.index()], Type::Char);
+                if is_char {
+                    let sym = match op {
+                        T::Lt => "<",
+                        T::Le => "<=",
+                        T::Gt => ">",
+                        T::Ge => ">=",
+                        _ => unreachable!(),
+                    };
+                    Ok(format!("({sym} {a} {b})"))
+                } else {
+                    Ok(match op {
+                        T::Lt => format!("(str.< {a} {b})"),
+                        T::Le => format!("(str.<= {a} {b})"),
+                        T::Gt => format!("(str.< {b} {a})"),
+                        T::Ge => format!("(str.<= {b} {a})"),
+                        _ => unreachable!(),
+                    })
+                }
+            }
+            T::StrByteLen | T::StrChars | T::StrBytes | T::StrFromChars => Err(EncodeError::new(
+                "SMT does not support UTF-8 byte/char-sequence conversions yet",
+                Some(span),
+            )),
         }
     }
 
@@ -5623,6 +5753,25 @@ pub fn smt_int(n: i64) -> String {
     if n < 0 { format!("(- {})", (n as i128).unsigned_abs()) } else { n.to_string() }
 }
 
+/// Encodes a Rust UTF-8 string as an SMT-LIB2 2.6 string literal (`""` for quote, `\u{HHHH}` for
+/// non-printable-ASCII Unicode scalars).
+pub fn smt_string(s: &str) -> String {
+    let mut out = String::with_capacity(s.len() + 2);
+    out.push('"');
+    for ch in s.chars() {
+        match ch {
+            '"' => out.push_str("\"\""),
+            c if (' '..='~').contains(&c) => out.push(c),
+            c => {
+                use std::fmt::Write as _;
+                let _ = write!(out, "\\u{{{:x}}}", c as u32);
+            }
+        }
+    }
+    out.push('"');
+    out
+}
+
 pub fn smt_and(parts: &[String]) -> String {
     let real: Vec<&String> = parts.iter().filter(|p| p.as_str() != "true").collect();
     match real.len() {
@@ -6204,6 +6353,8 @@ fn expr_uses_unbound_const(p: &Program, e: &Expr) -> bool {
             ExprKind::Bool(_)
             | ExprKind::Int(_)
             | ExprKind::BitVec(_)
+            | ExprKind::Char(_)
+            | ExprKind::Str(_)
             | ExprKind::Atom(..)
             | ExprKind::Local(_) => false,
             ExprKind::Field(x, _) | ExprKind::Component(x, _) | ExprKind::Unary(_, x) => {
@@ -6289,6 +6440,8 @@ fn expr_may_eval_error(p: &Program, e: &Expr, mode: EvalCheckMode) -> bool {
             ExprKind::Bool(_)
             | ExprKind::Int(_)
             | ExprKind::BitVec(_)
+            | ExprKind::Char(_)
+            | ExprKind::Str(_)
             | ExprKind::Atom(..)
             | ExprKind::Const(_)
             | ExprKind::Local(_) => false,
@@ -6386,7 +6539,9 @@ fn expr_needs_skolem(e: &Expr) -> bool {
         | ExprKind::Atom(..)
         | ExprKind::Const(_)
         | ExprKind::Local(_)
-        | ExprKind::BitVec(_) => false,
+        | ExprKind::BitVec(_)
+        | ExprKind::Char(_)
+        | ExprKind::Str(_) => false,
         ExprKind::Field(x, _) | ExprKind::Component(x, _) | ExprKind::Unary(_, x) => {
             expr_needs_skolem(x)
         }
@@ -6447,7 +6602,9 @@ fn collect_callees(e: &Expr, out: &mut Vec<FnId>) {
         | ExprKind::Atom(..)
         | ExprKind::Const(_)
         | ExprKind::Local(_)
-        | ExprKind::BitVec(_) => {}
+        | ExprKind::BitVec(_)
+        | ExprKind::Char(_)
+        | ExprKind::Str(_) => {}
         ExprKind::Field(x, _) | ExprKind::Component(x, _) | ExprKind::Unary(_, x) => {
             collect_callees(x, out);
         }
@@ -6575,9 +6732,13 @@ fn ty_abstract_arity(
     visiting: &mut FxHashSet<usize>,
 ) -> SortArity {
     match &p.tys[ty.index()] {
-        Type::Bool | Type::Int | Type::Nat | Type::BitVec(_) | Type::Range { .. } => {
-            SortArity::Finite(0)
-        }
+        Type::Bool
+        | Type::Int
+        | Type::Nat
+        | Type::BitVec(_)
+        | Type::Range { .. }
+        | Type::Char
+        | Type::String => SortArity::Finite(0),
         Type::Def(tid) => type_def_abstract_arity(p, tid.index(), target_id, visiting),
         Type::Tuple(elems) => {
             let mut acc = SortArity::Finite(0);

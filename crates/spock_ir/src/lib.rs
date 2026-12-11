@@ -178,6 +178,10 @@ pub enum Type {
     Tuple(Vec<Ty>),
     /// A nominal machine integer, distinct even from an Int or a range with the same bounds.
     BitVec(bitvec::BitVecType),
+    /// A Unicode scalar value (`'a'`, `'🖖'`).
+    Char,
+    /// A valid UTF-8 string (`"hello 🖖"`).
+    String,
 }
 
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Eq)]
@@ -415,6 +419,10 @@ pub enum ExprKind {
     Enabled(ActionId, Vec<Expr>),
     /// A checked literal including its signedness and width, with all 64 bits intact.
     BitVec(bitvec::BitVec),
+    /// A Unicode scalar literal (`'a'`, `'🖖'`).
+    Char(char),
+    /// A UTF-8 string literal (`"hello"`).
+    Str(String),
 }
 
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Eq)]
@@ -503,6 +511,50 @@ pub enum Builtin {
     ToNat,
     /// Arithmetic, order, bits or an explicit checked conversion on machine integers.
     BitVec(bitvec::BvOp),
+    /// Unicode character and UTF-8 string operations.
+    Text(TextOp),
+}
+
+/// Operations on Unicode [`Type::Char`] and UTF-8 [`Type::String`].
+#[derive(Serialize, Deserialize, Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum TextOp {
+    /// `Char -> Int` (Unicode scalar codepoint `0..=0x10FFFF`).
+    CharCode,
+    /// `Int -> Option<Char>` (`Some(c)` for valid Unicode scalars, `None` otherwise).
+    CharFromCode,
+    /// `Char -> Int` (UTF-8 encoded length in bytes, `1..=4`).
+    CharLenUtf8,
+    /// `Char -> Bool`.
+    CharIsAscii,
+    /// `Char -> String`.
+    CharToString,
+    /// `String -> Int` (Unicode scalar count).
+    StrLen,
+    /// `String -> Int` (UTF-8 byte length).
+    StrByteLen,
+    /// `(String, String) -> String`.
+    StrConcat,
+    /// `(String, Int) -> Char` (0-indexed Unicode scalar access).
+    StrIndex,
+    /// `(String, Int, Int) -> String` (`[lo, hi)` Unicode scalar slice).
+    StrSlice,
+    /// `String -> Seq<Char>` (Unicode scalar values).
+    StrChars,
+    /// `String -> Seq<u8>` (UTF-8 bytes).
+    StrBytes,
+    /// `Seq<Char> -> String`.
+    StrFromChars,
+    /// `(String, String) -> Bool`.
+    StrContains,
+    /// `(String, String) -> Bool`.
+    StrStartsWith,
+    /// `(String, String) -> Bool`.
+    StrEndsWith,
+    /// `(Char, Char) -> Bool` or `(String, String) -> Bool`.
+    Lt,
+    Le,
+    Gt,
+    Ge,
 }
 
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Eq)]
@@ -518,6 +570,8 @@ pub enum Pattern {
     /// Alternatives, which bind the same locals.
     Or(Vec<Pattern>),
     BitVec(bitvec::BitVec),
+    Char(char),
+    Str(String),
 }
 
 /// What a model checks. The functions it names have these shapes, which
@@ -706,6 +760,8 @@ impl Expr {
             ExprKind::Bool(_)
             | ExprKind::Int(_)
             | ExprKind::BitVec(_)
+            | ExprKind::Char(_)
+            | ExprKind::Str(_)
             | ExprKind::Atom(..)
             | ExprKind::Const(_)
             | ExprKind::Local(_) => {}
@@ -940,7 +996,7 @@ impl Program {
         fn finite(p: &Program, ty: Ty, open: &mut Vec<TypeId>) -> bool {
             match p.ty(ty) {
                 Type::Bool | Type::Range { .. } => true,
-                Type::Int | Type::Nat | Type::Seq(_) | Type::BitVec(_) => false,
+                Type::Int | Type::Nat | Type::Seq(_) | Type::BitVec(_) | Type::Char | Type::String => false,
                 Type::Set(t) => finite(p, *t, open),
                 Type::Map(k, v) => finite(p, *k, open) && finite(p, *v, open),
                 Type::Tuple(items) => items.iter().all(|t| finite(p, *t, open)),
@@ -971,7 +1027,7 @@ impl Program {
     pub fn ty_consts(&self, ty: Ty, f: &mut impl FnMut(ConstId)) {
         fn walk(p: &Program, ty: Ty, f: &mut impl FnMut(ConstId), seen: &mut Vec<TypeId>) {
             match p.ty(ty) {
-                Type::Bool | Type::Int | Type::Nat | Type::BitVec(_) => {}
+                Type::Bool | Type::Int | Type::Nat | Type::BitVec(_) | Type::Char | Type::String => {}
                 Type::Range { lo, hi } => {
                     f(*lo);
                     f(*hi);
@@ -1069,6 +1125,8 @@ impl Program {
                     Type::Int => write!(f, "Int"),
                     Type::Nat => write!(f, "Nat"),
                     Type::BitVec(ty) => write!(f, "{ty}"),
+                    Type::Char => write!(f, "Char"),
+                    Type::String => write!(f, "String"),
                     Type::Range { lo, hi } => write!(
                         f,
                         "{}..={}",
@@ -1118,6 +1176,8 @@ fn drain_ir_expr(work: &mut Vec<DropItem>, kind: ExprKind) {
         ExprKind::Bool(_)
         | ExprKind::Int(_)
         | ExprKind::BitVec(_)
+        | ExprKind::Char(_)
+        | ExprKind::Str(_)
         | ExprKind::Atom(..)
         | ExprKind::Const(_)
         | ExprKind::Local(_) => {}
@@ -1306,6 +1366,8 @@ fn drain(mut work: Vec<DropItem>) {
                 | Pattern::Bool(_)
                 | Pattern::Int(_)
                 | Pattern::BitVec(_)
+                | Pattern::Char(_)
+                | Pattern::Str(_)
                 | Pattern::Bind(_)
                 | Pattern::Atom(..) => {}
                 Pattern::Ctor(_, _, items) | Pattern::Tuple(items) | Pattern::Or(items) => {

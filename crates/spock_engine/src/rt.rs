@@ -212,6 +212,14 @@ impl<'s> Heap<'s> {
         self.writer.intern(Kind::BitVec, &crate::bitvec::entry(value))
     }
 
+    pub(crate) fn intern_raw(&mut self, kind: Kind, words: &[Word]) -> Word {
+        self.writer.intern(kind, words)
+    }
+
+    pub(crate) fn string(&mut self, s: &str) -> Word {
+        crate::text::intern_str(self, s)
+    }
+
     pub fn as_int(&self, w: Word) -> i64 {
         int_of(self.store, w)
     }

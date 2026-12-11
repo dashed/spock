@@ -28,6 +28,8 @@ fn sexp(e: &Expr) -> String {
         ExprKind::Bool(b) => b.to_string(),
         ExprKind::Int(n) => n.to_string(),
         ExprKind::BitVec(raw) => raw.clone(),
+        ExprKind::Char(c) => format!("{c:?}"),
+        ExprKind::Str(s) => format!("{s:?}"),
         ExprKind::Path(p) => p.text(),
         ExprKind::GenericPath { path, member, .. } => match member {
             Some(m) => format!("{}::{}", path.text(), m.text),

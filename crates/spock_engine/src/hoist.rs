@@ -238,6 +238,8 @@ impl<'p> Hoist<'p> {
                 ExprKind::Bool(_)
                 | ExprKind::Int(_)
                 | ExprKind::BitVec(_)
+                | ExprKind::Char(_)
+                | ExprKind::Str(_)
                 | ExprKind::Atom(..)
                 | ExprKind::Const(_)
                 | ExprKind::Local(_)
@@ -309,7 +311,8 @@ impl<'p> Hoist<'p> {
                     | Builtin::Min
                     | Builtin::Max
                     | Builtin::ToNat
-                    | Builtin::BitVec(_) => true,
+                    | Builtin::BitVec(_)
+                    | Builtin::Text(_) => true,
                 },
                 ExprKind::Call(f, _) => {
                     calls.push(*f);

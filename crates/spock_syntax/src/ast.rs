@@ -391,6 +391,8 @@ pub enum ExprKind {
     Bool(bool),
     Int(i64),
     BitVec(String),
+    Char(char),
+    Str(String),
     /// A name: a local, a constant, a function, a constructor, `State::init`.
     Path(Path),
     /// A turbofish path: `Net::<Node, Msg>::init` or `Result::<Int, Err>::Ok`.
@@ -587,6 +589,8 @@ pub enum PatternKind {
     Path(Path),
     Int(i64),
     BitVec(String),
+    Char(char),
+    Str(String),
     Bool(bool),
     /// `Some(p)`.
     Positional(Path, Vec<Pattern>),
@@ -730,6 +734,8 @@ fn drain_expr(work: &mut Vec<DropNode>, kind: ExprKind) {
         ExprKind::Bool(_)
         | ExprKind::Int(_)
         | ExprKind::BitVec(_)
+        | ExprKind::Char(_)
+        | ExprKind::Str(_)
         | ExprKind::Path(_)
         | ExprKind::SelfValue
         | ExprKind::Hole => {}
@@ -849,6 +855,8 @@ fn drop_iter(first: DropNode) {
                 | PatternKind::Path(_)
                 | PatternKind::Int(_)
                 | PatternKind::BitVec(_)
+                | PatternKind::Char(_)
+                | PatternKind::Str(_)
                 | PatternKind::Bool(_) => {}
                 PatternKind::Positional(_, pats)
                 | PatternKind::Tuple(pats)
@@ -876,6 +884,8 @@ impl Drop for Expr {
             ExprKind::Bool(_)
                 | ExprKind::Int(_)
                 | ExprKind::BitVec(_)
+                | ExprKind::Char(_)
+                | ExprKind::Str(_)
                 | ExprKind::Path(_)
                 | ExprKind::SelfValue
                 | ExprKind::Hole
@@ -909,6 +919,8 @@ impl Drop for Pattern {
                 | PatternKind::Path(_)
                 | PatternKind::Int(_)
                 | PatternKind::BitVec(_)
+                | PatternKind::Char(_)
+                | PatternKind::Str(_)
                 | PatternKind::Bool(_)
         ) {
             drop_iter(DropNode::Pattern(std::mem::replace(&mut self.kind, PatternKind::Wild)));

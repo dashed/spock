@@ -325,7 +325,9 @@ impl<'p> MaskAnalyzer<'p> {
             | ExprKind::Int(_)
             | ExprKind::Atom(_, _)
             | ExprKind::Local(_)
-            | ExprKind::BitVec(_) => {}
+            | ExprKind::BitVec(_)
+            | ExprKind::Char(_)
+            | ExprKind::Str(_) => {}
             ExprKind::Unary(op, e) => {
                 if matches!(op, UnOp::Neg) && !is_small_int(self.p, e) {
                     *can_err = true;
@@ -367,6 +369,7 @@ impl<'p> MaskAnalyzer<'p> {
                         | Builtin::Subsets
                         | Builtin::Maps
                         | Builtin::BitVec(_)
+                        | Builtin::Text(spock_ir::TextOp::StrIndex | spock_ir::TextOp::StrSlice)
                 ) {
                     *can_err = true;
                 }
