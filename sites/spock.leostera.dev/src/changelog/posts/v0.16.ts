@@ -82,7 +82,7 @@ export const V0_16: ReleasePost = {
           kind: 'viz',
           viz: 'coi',
           caption:
-            'Try toggling “Invariant reads retries” to see why projection is sound: the moment a property depends on a field, Spock keeps it in the graph.',
+            'Cone-of-Influence projection: because the invariant only reads val, retries is dropped during search and each column of 4 states collapses into 1.',
         },
         {
           kind: 'table',

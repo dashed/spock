@@ -175,22 +175,8 @@ function renderBlock(block: PostBlock): string {
     case 'viz':
       return `<figure class="cl-viz-fig cl-breakout" data-viz="${esc(block.viz)}">
         <div class="cl-viz-card">
-          <div class="cl-viz-top">
-            <span class="cl-viz-title">Interactive: Cone-of-Influence projection</span>
-            <span class="cl-viz-count" data-coi-count>12 states</span>
-          </div>
           <div class="cl-viz-stage">
             <canvas role="img" aria-label="Animated state graph showing 12 states across val and retries collapsing into 3 states when retries is outside the invariant's cone of influence"></canvas>
-          </div>
-          <p class="cl-viz-status" data-coi-status aria-live="polite">Without projection, every logical value of val is multiplied by every value of retries (3 × 4 = 12 states).</p>
-          <div class="cl-viz-controls">
-            <div class="cl-viz-phases" role="group" aria-label="Animation step">
-              <button type="button" class="cl-viz-btn" data-coi-phase="0" aria-pressed="true">1. Full graph</button>
-              <button type="button" class="cl-viz-btn" data-coi-phase="1" aria-pressed="false">2. Trace cone</button>
-              <button type="button" class="cl-viz-btn" data-coi-phase="2" aria-pressed="false">3. Collapse</button>
-              <button type="button" class="cl-viz-btn" data-coi-play aria-pressed="true">Pause</button>
-            </div>
-            <button type="button" class="cl-viz-btn cl-viz-toggle" data-coi-retries aria-pressed="false">Invariant reads retries: OFF</button>
           </div>
         </div>
         ${block.caption ? `<figcaption class="cl-table-cap">${esc(block.caption)}</figcaption>` : ''}
