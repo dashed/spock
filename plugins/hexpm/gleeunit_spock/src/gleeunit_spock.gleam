@@ -15,12 +15,45 @@ pub type JsonValue {
   JsonObject(List(#(String, JsonValue)))
 }
 
-/// Immutable builder for a single execution trace.
+/// Shorthand JSON constructors for readable state snapshots.
+pub fn null() -> JsonValue {
+  JsonNull
+}
+
+pub fn bool(value: Bool) -> JsonValue {
+  JsonBool(value)
+}
+
+pub fn int(value: Int) -> JsonValue {
+  JsonInt(value)
+}
+
+pub fn float(value: Float) -> JsonValue {
+  JsonFloat(value)
+}
+
+pub fn string(value: String) -> JsonValue {
+  JsonString(value)
+}
+
+pub fn array(values: List(JsonValue)) -> JsonValue {
+  JsonArray(values)
+}
+
+pub fn object(fields: List(#(String, JsonValue))) -> JsonValue {
+  JsonObject(fields)
+}
+
+/// Immutable builder for an explicit execution trace.
 pub opaque type Trace {
   Trace(lines: List(String))
 }
 
 /// Options controlling `spock trace` invocation and coverage gates.
+///
+/// `expect/3` and `assert_conforms/3` default to strict coverage:
+/// `require_all_actions: True`, `require_all_fields: True`, `max_stutters: Some(0)`.
+/// Use `partial(defaults())` to opt out for partial scenario tests.
 pub type Options {
   Options(
     model: Option(String),
@@ -28,6 +61,7 @@ pub type Options {
     spock_bin: Option(String),
     max_states: Option(Int),
     timeout_ms: Int,
+    partial: Bool,
     require_all_actions: Bool,
     require_actions: List(String),
     require_all_fields: Bool,
@@ -63,21 +97,105 @@ pub type ProtocolError {
   ProtocolError(message: String)
 }
 
-/// Default options (30s timeout, no coverage gates, binary from `SPOCK_BIN` or `PATH`).
-pub fn default_options() -> Options {
+/// Strict defaults: all actions required, all fields required, 0 stutters allowed.
+pub fn defaults() -> Options {
   Options(
     model: None,
     root: None,
     spock_bin: None,
     max_states: None,
     timeout_ms: 30_000,
-    require_all_actions: False,
+    partial: False,
+    require_all_actions: True,
     require_actions: [],
-    require_all_fields: False,
+    require_all_fields: True,
     require_fields: [],
+    max_stutters: Some(0),
+  )
+}
+
+/// Relax strict coverage defaults for partial scenario tests.
+pub fn partial(options: Options) -> Options {
+  Options(
+    ..options,
+    partial: True,
+    require_all_actions: False,
+    require_all_fields: False,
     max_stutters: None,
   )
 }
+
+/// Set the target model name on `options`.
+pub fn with_model(options: Options, model: String) -> Options {
+  Options(..options, model: Some(model))
+}
+
+/// Override the `spock` executable path on `options`.
+pub fn with_spock_bin(options: Options, path: String) -> Options {
+  Options(..options, spock_bin: Some(path))
+}
+
+// -------------------------------------------------------------------
+// One-line `use` expectations & zero-cost emitters
+// -------------------------------------------------------------------
+
+/// Collect emitted trace events while `body` runs, then assert conformance
+/// against `spec` and `model` with strict coverage defaults.
+///
+/// ```gleam
+/// pub fn conforms_test() {
+///   use <- spock.expect("spec/stock_ledger.spock", model: "conserved")
+///
+///   ledger.new(2)
+///   |> ledger.reserve()
+///   |> ledger.cancel()
+/// }
+/// ```
+pub fn expect(spec: String, model model: String, run body: fn() -> a) -> a {
+  expect_with(spec, defaults() |> with_model(model), body)
+}
+
+/// Same as `expect/3` with custom `Options` (e.g. `defaults() |> partial()`).
+pub fn expect_with(
+  spec: String,
+  options: Options,
+  run body: fn() -> a,
+) -> a {
+  let handle = start_collector_ffi()
+  let result = body()
+  let ndjson = finish_collector_ffi(handle)
+  let _ = assert_conforms_ndjson(ndjson, spec, options)
+  result
+}
+
+/// Emit the initial observed state (forwards to `:spock` / `:telemetry` on BEAM;
+/// scoped collector or no-op in prod on JS).
+pub fn emit_init(fields: List(#(String, JsonValue))) -> Nil {
+  emit_init_ffi(encode_value(JsonObject(fields)))
+}
+
+/// Emit a named action step and observed post-state.
+pub fn emit_step(action: String, fields: List(#(String, JsonValue))) -> Nil {
+  emit_step_ffi(action, encode_value(JsonArray([])), encode_value(JsonObject(fields)))
+}
+
+/// Emit a named action step with positional args and observed post-state.
+pub fn emit_step_with_args(
+  action: String,
+  args: List(JsonValue),
+  fields: List(#(String, JsonValue)),
+) -> Nil {
+  emit_step_ffi(action, encode_value(JsonArray(args)), encode_value(JsonObject(fields)))
+}
+
+/// Emit an unlabeled state observation.
+pub fn emit_observe(fields: List(#(String, JsonValue))) -> Nil {
+  emit_observe_ffi(encode_value(JsonObject(fields)))
+}
+
+// -------------------------------------------------------------------
+// Explicit Trace Builder & Verification API
+// -------------------------------------------------------------------
 
 /// Create an empty trace recorder.
 pub fn new() -> Trace {
@@ -151,7 +269,15 @@ pub fn check(
   spec: String,
   options: Options,
 ) -> Result(Report, ProtocolError) {
-  let ndjson = to_ndjson(trace)
+  check_ndjson(to_ndjson(trace), spec, options)
+}
+
+/// Check raw NDJSON against `spec`.
+pub fn check_ndjson(
+  ndjson: String,
+  spec: String,
+  options: Options,
+) -> Result(Report, ProtocolError) {
   case string.trim(ndjson) {
     "" -> Error(ProtocolError("cannot check an empty trace"))
     _ -> {
@@ -221,7 +347,15 @@ pub fn summary(report: Report) -> String {
 
 /// Assert that `trace` conforms to `spec`, panicking with a diagnostic summary on failure.
 pub fn assert_conforms(trace: Trace, spec: String, options: Options) -> Report {
-  case check(trace, spec, options) {
+  assert_conforms_ndjson(to_ndjson(trace), spec, options)
+}
+
+fn assert_conforms_ndjson(
+  ndjson: String,
+  spec: String,
+  options: Options,
+) -> Report {
+  case check_ndjson(ndjson, spec, options) {
     Ok(report) ->
       case matches(report) {
         True -> report
@@ -248,7 +382,7 @@ fn build_args(spec: String, options: Options) -> List(String) {
     Some(n) -> list.append(a2, ["--max-states", int.to_string(n)])
     None -> a2
   }
-  let a4 = case options.require_all_actions {
+  let a4 = case options.require_all_actions && !options.partial {
     True -> list.append(a3, ["--require-all-actions"])
     False -> a3
   }
@@ -257,7 +391,7 @@ fn build_args(spec: String, options: Options) -> List(String) {
     actions ->
       list.append(a4, ["--require-actions", string.join(actions, ",")])
   }
-  let a6 = case options.require_all_fields {
+  let a6 = case options.require_all_fields && !options.partial {
     True -> list.append(a5, ["--require-all-fields"])
     False -> a5
   }
@@ -265,9 +399,10 @@ fn build_args(spec: String, options: Options) -> List(String) {
     [] -> a6
     fields -> list.append(a6, ["--require-fields", string.join(fields, ",")])
   }
-  let a8 = case options.max_stutters {
-    Some(n) -> list.append(a7, ["--max-stutters", int.to_string(n)])
-    None -> a7
+  let a8 = case options.partial, options.max_stutters {
+    True, _ -> a7
+    False, Some(n) -> list.append(a7, ["--max-stutters", int.to_string(n)])
+    False, None -> a7
   }
   list.append(a8, ["--json"])
 }
@@ -303,6 +438,28 @@ fn escape_string(s: String) -> String {
   |> string.replace("\r", "\\r")
   |> string.replace("\t", "\\t")
 }
+
+type CollectorHandle
+
+@external(erlang, "gleeunit_spock_ffi", "start_collector")
+@external(javascript, "./gleeunit_spock_ffi.mjs", "start_collector")
+fn start_collector_ffi() -> CollectorHandle
+
+@external(erlang, "gleeunit_spock_ffi", "finish_collector")
+@external(javascript, "./gleeunit_spock_ffi.mjs", "finish_collector")
+fn finish_collector_ffi(handle: CollectorHandle) -> String
+
+@external(erlang, "gleeunit_spock_ffi", "emit_init")
+@external(javascript, "./gleeunit_spock_ffi.mjs", "emit_init")
+fn emit_init_ffi(state_json: String) -> Nil
+
+@external(erlang, "gleeunit_spock_ffi", "emit_step")
+@external(javascript, "./gleeunit_spock_ffi.mjs", "emit_step")
+fn emit_step_ffi(action: String, args_json: String, state_json: String) -> Nil
+
+@external(erlang, "gleeunit_spock_ffi", "emit_observe")
+@external(javascript, "./gleeunit_spock_ffi.mjs", "emit_observe")
+fn emit_observe_ffi(state_json: String) -> Nil
 
 @external(erlang, "gleeunit_spock_ffi", "run")
 @external(javascript, "./gleeunit_spock_ffi.mjs", "run")

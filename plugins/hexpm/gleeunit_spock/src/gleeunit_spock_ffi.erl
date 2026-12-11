@@ -1,139 +1,94 @@
 -module(gleeunit_spock_ffi).
--export([run/5]).
+-export([
+    start_collector/0,
+    finish_collector/1,
+    emit_init/1,
+    emit_step/3,
+    emit_observe/1,
+    run/5
+]).
+
+%% Delegate BEAM collection & `:telemetry` integration directly to the shared
+%% pure-Erlang `spock` Hex package!
+start_collector() ->
+    spock:start_collector().
+
+finish_collector(Handle) ->
+    case spock:finish_collector(Handle) of
+        aborted -> <<>>;
+        Bin when is_binary(Bin) -> Bin
+    end.
+
+emit_init(StateJson) ->
+    spock:emit_init(json:decode(StateJson)),
+    nil.
+
+emit_step(Action, ArgsJson, StateJson) ->
+    spock:emit_step(Action, json:decode(ArgsJson), json:decode(StateJson)),
+    nil.
+
+emit_observe(StateJson) ->
+    spock:emit_observe(json:decode(StateJson)),
+    nil.
 
 run(SpockBin, Args, Ndjson, TimeoutMs, ExpectedModel) ->
-    case find_binary(SpockBin) of
-        {error, Msg} ->
-            {error, {protocol_error, Msg}};
-        {ok, Bin} ->
-            StrArgs = [unicode:characters_to_list(A) || A <- Args],
-            case run_subprocess(Bin, StrArgs, Ndjson, TimeoutMs) of
-                {error, Msg} ->
-                    {error, {protocol_error, Msg}};
-                {ok, Stdout, ExitCode} ->
-                    parse_report(Stdout, ExitCode, ExpectedModel)
-            end
-    end.
-
-find_binary(<<>>) ->
-    case os:getenv("SPOCK_BIN") of
-        false -> locate_on_path();
-        "" -> locate_on_path();
-        Path -> check_file(Path)
-    end;
-find_binary(Explicit) ->
-    check_file(unicode:characters_to_list(Explicit)).
-
-check_file(Path) ->
-    Abs = filename:absname(Path),
-    case filelib:is_regular(Abs) of
-        true -> {ok, Abs};
-        false -> {error, iolist_to_binary(["spock binary not found: ", Abs])}
-    end.
-
-locate_on_path() ->
-    case os:find_executable("spock") of
-        false ->
-            {error, <<"spock binary not found (install spock-cli, put `spock` on PATH, or set SPOCK_BIN)">>};
-        Path ->
-            {ok, Path}
-    end.
-
-run_subprocess(Bin, Args, Ndjson, TimeoutMs) ->
-    TmpBase =
-        case os:getenv("TMPDIR") of
-            false -> "/tmp";
-            "" -> "/tmp";
-            Dir -> Dir
+    %% Reuse shared `spock_runner` via `spock:check/3`.
+    Opts0 = parse_cli_opts(Args, #{timeout => TimeoutMs}),
+    Opts1 =
+        case SpockBin of
+            <<>> -> Opts0;
+            Bin -> Opts0#{spock_bin => Bin}
         end,
-    Unique = integer_to_list(erlang:unique_integer([positive, monotonic])),
-    TmpDir = filename:join(TmpBase, "gleeunit_spock_" ++ Unique),
-    ok = filelib:ensure_dir(filename:join(TmpDir, "x")),
-    StdinFile = filename:join(TmpDir, "trace.ndjson"),
-    StderrFile = filename:join(TmpDir, "stderr.log"),
-    ok = file:write_file(StdinFile, Ndjson),
-
-    Sh =
-        case os:find_executable("sh") of
-            false -> "/bin/sh";
-            Found -> Found
+    Opts =
+        case ExpectedModel of
+            <<>> -> Opts1;
+            M -> Opts1#{model => M}
         end,
-    Script = "stdin=\"$1\"; stderr=\"$2\"; bin=\"$3\"; shift 3; exec \"$bin\" \"$@\" <\"$stdin\" 2>\"$stderr\"",
-    try
-        Port = open_port({spawn_executable, Sh}, [
-            binary,
-            exit_status,
-            hide,
-            {env, [{"NO_COLOR", "1"}]},
-            {args, ["-c", Script, "gleeunit_spock", StdinFile, StderrFile, Bin | Args]}
-        ]),
-        collect_port(Port, [], TimeoutMs)
-    after
-        _ = file:del_dir_r(TmpDir)
+    Spec = extract_spec(Args),
+    case spock:check(Ndjson, Spec, Opts) of
+        {ok, #{
+            spec := OutSpec,
+            model := ModelRaw,
+            outcome := Outcome,
+            states := States,
+            matched := Matched,
+            exit_code := ExitCode
+        }} ->
+            ModelOpt =
+                case ModelRaw of
+                    M2 when is_binary(M2) -> {some, M2};
+                    _ -> none
+                end,
+            Kind = maps:get(<<"kind">>, Outcome, <<>>),
+            {ok, {report, OutSpec, ModelOpt, map_outcome(Kind, Outcome), States, Matched, ExitCode}};
+        {error, {protocol_error, Reason}} ->
+            Msg =
+                case is_binary(Reason) of
+                    true -> Reason;
+                    false -> iolist_to_binary(io_lib:format("~p", [Reason]))
+                end,
+            {error, {protocol_error, Msg}}
     end.
 
-collect_port(Port, Acc, TimeoutMs) ->
-    receive
-        {Port, {data, Chunk}} ->
-            collect_port(Port, [Chunk | Acc], TimeoutMs);
-        {Port, {exit_status, Status}} ->
-            {ok, iolist_to_binary(lists:reverse(Acc)), Status}
-    after TimeoutMs ->
-        try port_close(Port) catch _:_ -> ok end,
-        {error, <<"spock trace timed out">>}
-    end.
+extract_spec([<<"trace">>, Spec | _]) -> Spec;
+extract_spec(_) -> <<>>.
 
-exit_for_kind(<<"matches">>) -> {ok, 0};
-exit_for_kind(<<"invariant">>) -> {ok, 12};
-exit_for_kind(<<"step_property">>) -> {ok, 13};
-exit_for_kind(<<"diverges">>) -> {ok, 14};
-exit_for_kind(<<"coverage">>) -> {ok, 16};
-exit_for_kind(<<"error">>) -> {ok, 150};
-exit_for_kind(_) -> error.
-
-parse_report(Stdout, ExitCode, ExpectedModel) ->
-    Trimmed = string:trim(Stdout),
-    case Trimmed of
-        <<>> ->
-            {error, {protocol_error, <<"spock trace wrote no JSON report">>}};
-        _ ->
-            try json:decode(Trimmed) of
-                #{<<"version">> := 1, <<"outcome">> := #{<<"kind">> := Kind} = Outcome} = Doc ->
-                    case exit_for_kind(Kind) of
-                        error ->
-                            {error, {protocol_error, <<"unknown outcome kind">>}};
-                        {ok, ExpectedExit} when ExitCode =/= ExpectedExit ->
-                            {error, {protocol_error, <<"exit code disagrees with outcome kind">>}};
-                        {ok, _} ->
-                            ModelRaw = maps:get(<<"model">>, Doc, null),
-                            ModelMismatch =
-                                ExpectedModel =/= <<>> andalso Kind =/= <<"error">> andalso ModelRaw =/= ExpectedModel,
-                            case ModelMismatch of
-                                true ->
-                                    {error, {protocol_error, <<"report model disagrees with requested model">>}};
-                                false ->
-                                    ModelOpt =
-                                        case ModelRaw of
-                                            M when is_binary(M) -> {some, M};
-                                            _ -> none
-                                        end,
-                                    GleamOutcome = map_outcome(Kind, Outcome),
-                                    {ok, {report,
-                                        maps:get(<<"spec">>, Doc, <<>>),
-                                        ModelOpt,
-                                        GleamOutcome,
-                                        maps:get(<<"states">>, Doc, 0),
-                                        maps:get(<<"matched">>, Doc, 0),
-                                        ExitCode}}
-                            end
-                    end;
-                _ ->
-                    {error, {protocol_error, <<"invalid spock trace report shape">>}}
-            catch
-                _:_ ->
-                    {error, {protocol_error, <<"spock trace stdout is not valid JSON">>}}
-            end
-    end.
+parse_cli_opts([], Acc) -> Acc;
+parse_cli_opts([<<"--model">>, M | Rest], Acc) -> parse_cli_opts(Rest, Acc#{model => M});
+parse_cli_opts([<<"--root">>, R | Rest], Acc) -> parse_cli_opts(Rest, Acc#{root => R});
+parse_cli_opts([<<"--max-states">>, N | Rest], Acc) ->
+    parse_cli_opts(Rest, Acc#{max_states => binary_to_integer(N)});
+parse_cli_opts([<<"--require-all-actions">> | Rest], Acc) ->
+    parse_cli_opts(Rest, Acc#{require_all_actions => true});
+parse_cli_opts([<<"--require-actions">>, Csv | Rest], Acc) ->
+    parse_cli_opts(Rest, Acc#{require_actions => binary:split(Csv, <<",">>, [global])});
+parse_cli_opts([<<"--require-all-fields">> | Rest], Acc) ->
+    parse_cli_opts(Rest, Acc#{require_all_fields => true});
+parse_cli_opts([<<"--require-fields">>, Csv | Rest], Acc) ->
+    parse_cli_opts(Rest, Acc#{require_fields => binary:split(Csv, <<",">>, [global])});
+parse_cli_opts([<<"--max-stutters">>, N | Rest], Acc) ->
+    parse_cli_opts(Rest, Acc#{max_stutters => binary_to_integer(N)});
+parse_cli_opts([_ | Rest], Acc) -> parse_cli_opts(Rest, Acc).
 
 map_outcome(<<"matches">>, _) -> matches;
 map_outcome(<<"diverges">>, O) -> {diverges, maps:get(<<"line">>, O, 0)};

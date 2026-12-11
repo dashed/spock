@@ -23,6 +23,42 @@ const EXIT_FOR_KIND = {
   error: 150,
 };
 
+let activeCollector = null;
+
+export function start_collector() {
+  const prev = activeCollector;
+  const lines = [];
+  const handle = { lines, prev };
+  activeCollector = handle;
+  return handle;
+}
+
+export function finish_collector(handle) {
+  activeCollector = handle.prev;
+  if (handle.lines.length === 0) return "";
+  return handle.lines.join("\n") + "\n";
+}
+
+export function emit_init(stateJson) {
+  if (!activeCollector) return undefined;
+  activeCollector.lines.push(`{"state":${stateJson}}`);
+  return undefined;
+}
+
+export function emit_step(action, argsJson, stateJson) {
+  if (!activeCollector) return undefined;
+  activeCollector.lines.push(
+    `{"action":${JSON.stringify(action)},"args":${argsJson},"state":${stateJson}}`,
+  );
+  return undefined;
+}
+
+export function emit_observe(stateJson) {
+  if (!activeCollector) return undefined;
+  activeCollector.lines.push(`{"state":${stateJson}}`);
+  return undefined;
+}
+
 function findBinary(explicit) {
   const candidate = explicit || process.env.SPOCK_BIN || "";
   if (candidate) {

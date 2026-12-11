@@ -10,7 +10,7 @@ defmodule ExUnitSpock.MixProject do
       version: @version,
       elixir: "~> 1.18",
       start_permanent: Mix.env() == :prod,
-      description: "Trace recorder, coverage tracker, and ExUnit bridge for `spock trace` conformance.",
+      description: "ExUnit `@spock` macro and `:telemetry` bridge for `spock trace` conformance.",
       package: package(),
       deps: deps(),
       source_url: @source_url
@@ -25,7 +25,7 @@ defmodule ExUnitSpock.MixProject do
     [
       name: "ex_unit_spock",
       licenses: ["MIT"],
-      files: ~w(lib .formatter.exs mix.exs README.md LICENSE),
+      files: ~w(lib examples .formatter.exs mix.exs README.md LICENSE),
       links: %{
         "GitHub" => @source_url,
         "Package Directory" => "#{@source_url}/tree/main/plugins/hexpm/ex_unit_spock"
@@ -34,6 +34,17 @@ defmodule ExUnitSpock.MixProject do
   end
 
   defp deps do
-    []
+    [
+      spock_dep(),
+      {:telemetry, "~> 1.0"}
+    ]
+  end
+
+  defp spock_dep do
+    if System.get_env("HEX_PUBLISH") do
+      {:spock, "~> 0.15"}
+    else
+      {:spock, path: "../spock"}
+    end
   end
 end

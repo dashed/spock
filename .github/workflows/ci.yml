@@ -355,23 +355,26 @@ jobs:
         with:
           name: spock-linux-x64
           path: ${{ runner.temp }}/spock-bin
-      - name: Run Erlang eunit_spock EUnit tests
-        working-directory: plugins/hexpm/eunit_spock
+      - name: Run Erlang spock core + example tests
+        working-directory: plugins/hexpm/spock
         env:
           SPOCK_BIN: ${{ runner.temp }}/spock-bin/spock
         run: |
           set -euo pipefail
           chmod +x "$SPOCK_BIN"
           rebar3 eunit
-      - name: Run Elixir ex_unit_spock ExUnit tests
+          (cd examples/stock_ledger && rebar3 eunit)
+      - name: Run Elixir ex_unit_spock + example tests
         working-directory: plugins/hexpm/ex_unit_spock
         env:
           SPOCK_BIN: ${{ runner.temp }}/spock-bin/spock
         run: |
           set -euo pipefail
+          mix deps.get
           mix compile --warnings-as-errors
           mix test
-      - name: Install Gleam 1.19.2 and run Gleam gleeunit_spock tests
+          (cd examples/stock_ledger && mix deps.get && mix test)
+      - name: Install Gleam 1.19.2 and run Gleam gleeunit_spock + example tests
         working-directory: plugins/hexpm/gleeunit_spock
         env:
           SPOCK_BIN: ${{ runner.temp }}/spock-bin/spock
@@ -386,6 +389,7 @@ jobs:
           gleam --version
           gleam test --target javascript
           gleam test --target erlang
+          (cd examples/stock_ledger && gleam test --target javascript && gleam test --target erlang)
 
   integration-kotlin:
     needs: [rust]
