@@ -9,7 +9,7 @@
     <PackageId>Spock.Xunit</PackageId>
     <Version>0.15.0</Version>
     <Authors>Leandro Ostera</Authors>
-    <Description>xUnit bridge, trace recorder, and coverage tracker for spock trace conformance.</Description>
+    <Description>Thin xUnit adapter for Spock.Trace: scoped conformance assertions, ITestOutputHelper reporting, and suite-level coverage fixtures.</Description>
     <PackageTags>spock;xunit;tla;formal-methods;trace-validation;testing</PackageTags>
     <PackageLicenseExpression>MIT</PackageLicenseExpression>
     <PackageProjectUrl>https://github.com/leostera/spock</PackageProjectUrl>
@@ -17,6 +17,14 @@
     <RepositoryType>git</RepositoryType>
     <PackageReadmeFile>README.md</PackageReadmeFile>
   </PropertyGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\..\..\Spock.Trace\src\Spock.Trace\Spock.Trace.csproj" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <PackageReference Include="xunit.abstractions" Version="2.0.3" />
+  </ItemGroup>
 
   <ItemGroup>
     <None Include="..\..\README.md" Pack="true" PackagePath="\" />

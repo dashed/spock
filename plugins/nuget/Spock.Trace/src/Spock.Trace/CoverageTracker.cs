@@ -1,4 +1,4 @@
-namespace Spock.Xunit;
+namespace Spock.Trace;
 
 public sealed record CoverageRequirement
 {
@@ -17,7 +17,7 @@ public sealed record CoverageResult(
     string Message);
 
 /// <summary>
-/// Thread-safe suite-level coverage tracker across tests.
+/// Thread-safe suite-level coverage tracker aggregating matching <see cref="TraceReport"/>s across tests.
 /// </summary>
 public sealed class CoverageTracker
 {
@@ -29,6 +29,16 @@ public sealed class CoverageTracker
     private readonly HashSet<string> _leafActions = new(StringComparer.Ordinal);
     private readonly HashSet<string> _fields = new(StringComparer.Ordinal);
     private readonly HashSet<string> _specFields = new(StringComparer.Ordinal);
+
+    public int Traces
+    {
+        get { lock (_gate) { return _traces; } }
+    }
+
+    public int Lines
+    {
+        get { lock (_gate) { return _lines; } }
+    }
 
     public void Record(TraceReport report)
     {

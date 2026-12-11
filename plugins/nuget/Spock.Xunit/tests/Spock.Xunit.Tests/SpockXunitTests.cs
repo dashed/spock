@@ -1,126 +1,195 @@
+using System.Diagnostics;
+using Microsoft.Extensions.Logging;
+using Spock.Trace;
 using Spock.Xunit;
 using Xunit;
+using Xunit.Abstractions;
 
 namespace Spock.Xunit.Tests;
 
-public sealed class SpockXunitTests
+public sealed class SpockXunitTests(ITestOutputHelper output, SpockCoverageFixture coverageFixture)
+    : IClassFixture<SpockCoverageFixture>
 {
     private static readonly string SpecPath = Path.GetFullPath(
         Path.Combine(AppContext.BaseDirectory, "..", "..", "..", "..", "..", "..", "..", "..", "examples", "stock_ledger.spock"));
 
-    private sealed class Warehouse(int initialFree, bool dropCredit = false)
+    private static readonly ActivitySource WarehouseSource = new("Spock.Xunit.Tests.Warehouse");
+
+    private sealed class Warehouse
     {
-        public int Free { get; private set; } = initialFree;
+        private readonly ILogger? _logger;
+        public int Free { get; private set; }
         public int Held { get; private set; }
+
+        public Warehouse(int initialFree, ILogger? logger = null, bool emitActivity = false)
+        {
+            _logger = logger;
+            Free = initialFree;
+            Held = 0;
+            _logger?.LogInformation("init {free} {held}", Free, Held);
+            if (emitActivity)
+            {
+                using var a = WarehouseSource.StartActivity("init");
+                a?.SetTag("free", Free);
+                a?.SetTag("held", Held);
+            }
+        }
 
         public object Snapshot() => new { free = Free, held = Held };
 
-        public void Reserve()
+        public void Reserve(bool emitActivity = false)
         {
             Free--;
             Held++;
+            _logger?.LogInformation("reserve {free} {held}", Free, Held);
+            if (emitActivity)
+            {
+                using var a = WarehouseSource.StartActivity("reserve");
+                a?.SetTag("free", Free);
+                a?.SetTag("held", Held);
+            }
         }
 
-        public void Cancel()
+        public void Cancel(bool dropCredit = false, bool emitActivity = false)
         {
             Held--;
             if (!dropCredit) Free++;
+            _logger?.LogInformation("cancel {free} {held}", Free, Held);
+            if (emitActivity)
+            {
+                using var a = WarehouseSource.StartActivity("cancel");
+                a?.SetTag("free", Free);
+                a?.SetTag("held", Held);
+            }
         }
     }
 
     [Fact]
-    public void HealthyRunConforms()
+    public void HealthyRunConformsViaLogger()
     {
-        var w = new Warehouse(2);
-        var trace = new Trace(w.Snapshot());
-        w.Reserve();
-        trace.Step("reserve", w.Snapshot(), Array.Empty<object?>());
-        w.Cancel();
-        trace.Step("cancel", w.Snapshot(), Array.Empty<object?>());
-
-        var tracker = new CoverageTracker();
-        var report = SpockTrace.AssertConforms(trace, SpecPath, new SpockTraceOptions
+        var report = SpockAssert.Conforms(SpecPath, "conserved", spock =>
         {
-            Model = "conserved",
-            RequireAllActions = true,
-            RequireAllFields = true,
-            MaxStutters = 0,
-            Coverage = tracker,
-        });
+            var w = new Warehouse(2, spock.CreateLogger<Warehouse>());
+            w.Reserve();
+            w.Cancel();
+        }, coverageFixture.WithCoverage(), output);
 
         Assert.True(report.Matches);
         Assert.Equal(3, report.Matched);
         Assert.Equal(3, report.States);
-        tracker.AssertCoverage(new CoverageRequirement
+        SpockAssert.Coverage(coverageFixture.Tracker, new CoverageRequirement
         {
             RequireAllActions = true,
             RequireAllFields = true,
             MaxStutters = 0,
-        });
+        }, output);
     }
 
     [Fact]
-    public void DroppedCreditDivergesAtLine3()
+    public async Task HealthyRunConformsViaActivitySourceAsync()
     {
-        var w = new Warehouse(2, dropCredit: true);
-        var trace = new Trace(w.Snapshot());
+        var report = await SpockAssert.ConformsAsync(SpecPath, "conserved", async spock =>
+        {
+            var w = new Warehouse(2, emitActivity: true);
+            await Task.Yield();
+            w.Reserve(emitActivity: true);
+            await Task.Yield();
+            w.Cancel(emitActivity: true);
+        }, new SpockRecorderOptions { ActivitySources = [WarehouseSource.Name] }, output);
+
+        Assert.True(report.Matches);
+        Assert.Equal(3, report.Matched);
+    }
+
+    [Fact]
+    public void ExplicitTraceConformsWithStrictDefaults()
+    {
+        var w = new Warehouse(2);
+        var trace = new SpockTrace(w.Snapshot());
         w.Reserve();
-        trace.Step("reserve", w.Snapshot(), Array.Empty<object?>());
+        trace.Step("reserve", w.Snapshot());
         w.Cancel();
-        trace.Step("cancel", w.Snapshot(), Array.Empty<object?>());
+        trace.Step("cancel", w.Snapshot());
 
-        var report = SpockTrace.Check(trace, SpecPath, new SpockTraceOptions { Model = "conserved" });
-        Assert.Equal(14, report.ExitCode);
-        Assert.Equal("diverges", report.Outcome.Kind);
-        Assert.Equal(3, report.Outcome.Line);
-        Assert.Equal(2, report.Matched);
+        var report = SpockAssert.Conforms(trace, SpecPath, new SpockCheckOptions { Model = "conserved" }, output);
+        Assert.True(report.Matches);
+        Assert.Equal(3, report.Matched);
+    }
 
-        Assert.Throws<SpockConformanceException>(() =>
-            SpockTrace.AssertConforms(trace, SpecPath, new SpockTraceOptions { Model = "conserved" }));
+    [Fact]
+    public void DroppedCreditDivergesWithRichDiagnostics()
+    {
+        var ex = Assert.Throws<SpockConformanceException>(() =>
+            SpockAssert.Conforms(SpecPath, "conserved", spock =>
+            {
+                var w = new Warehouse(2, spock.CreateLogger<Warehouse>());
+                w.Reserve();
+                w.Cancel(dropCredit: true);
+            }, output: output));
+
+        Assert.NotNull(ex.Report);
+        Assert.Equal(SpockChecker.ExitDiverges, ex.Report!.ExitCode);
+        Assert.Equal("diverges", ex.Report.Outcome.Kind);
+        Assert.Equal(3, ex.Report.Outcome.Line);
+        Assert.Equal(2, ex.Report.Matched);
+        Assert.Contains("why:", ex.Message);
+        Assert.Contains("free: spec expects 2, observed 1", ex.Message);
+        Assert.Contains("trace:", ex.Message);
+        Assert.Contains("diverges here", ex.Message);
     }
 
     [Fact]
     public void LostUnitExpectDoesNotMaskInvariantViolation()
     {
-        var w = new Warehouse(2, dropCredit: true);
-        var trace = new Trace(w.Snapshot());
-        w.Reserve();
-        trace.Step("reserve", w.Snapshot(), Array.Empty<object?>());
-        w.Cancel();
-        trace.Step("cancel", w.Snapshot(), Array.Empty<object?>());
-
-        var report = SpockTrace.Check(trace, SpecPath, new SpockTraceOptions { Model = "lost_unit" });
-        Assert.Equal(12, report.ExitCode);
-        Assert.Equal("invariant", report.Outcome.Kind);
-        Assert.Equal(3, report.Outcome.Line);
-    }
-
-    [Fact]
-    public void CoverageGateFailureProducesExit16()
-    {
-        var w = new Warehouse(2);
-        var trace = new Trace(w.Snapshot());
-        w.Reserve();
-        trace.Step("reserve", w.Snapshot(), Array.Empty<object?>());
-
-        var report = SpockTrace.Check(trace, SpecPath, new SpockTraceOptions
-        {
-            Model = "conserved",
-            RequireAllActions = true,
-        });
-        Assert.Equal(16, report.ExitCode);
-        Assert.Equal("coverage", report.Outcome.Kind);
-    }
-
-    [Fact]
-    public void MissingBinaryThrowsProtocolException()
-    {
-        var trace = new Trace(new { free = 2, held = 0 });
-        Assert.Throws<SpockProtocolException>(() =>
-            SpockTrace.Check(trace, SpecPath, new SpockTraceOptions
+        var ex = Assert.Throws<SpockConformanceException>(() =>
+            SpockAssert.Conforms(SpecPath, "lost_unit", spock =>
             {
-                Model = "conserved",
-                SpockBin = "/nonexistent/spock-binary",
-            }));
+                var w = new Warehouse(2, spock.CreateLogger<Warehouse>());
+                w.Reserve();
+                w.Cancel(dropCredit: true);
+            }, output: output));
+
+        Assert.NotNull(ex.Report);
+        Assert.Equal(SpockChecker.ExitInvariant, ex.Report!.ExitCode);
+        Assert.Equal("invariant", ex.Report.Outcome.Kind);
+        Assert.Equal(3, ex.Report.Outcome.Line);
+        Assert.Contains("violates invariant State::conservation", ex.Message);
+        Assert.Contains("<-- invariant violated", ex.Message);
+    }
+
+    [Fact]
+    public void StrictCoverageGateRejectsPartialRunAndAllowsPartialOptOut()
+    {
+        var ex = Assert.Throws<SpockConformanceException>(() =>
+            SpockAssert.Conforms(SpecPath, "conserved", spock =>
+            {
+                var w = new Warehouse(2, spock.CreateLogger<Warehouse>());
+                w.Reserve();
+            }, output: output));
+
+        Assert.Equal(SpockChecker.ExitCoverage, ex.Report!.ExitCode);
+        Assert.Equal("coverage", ex.Report.Outcome.Kind);
+        Assert.Contains("hint: pass Partial = true or Fields = false", ex.Message);
+
+        var partial = SpockAssert.Conforms(SpecPath, "conserved", spock =>
+        {
+            var w = new Warehouse(2, spock.CreateLogger<Warehouse>());
+            w.Reserve();
+        }, new SpockRecorderOptions { Partial = true }, output);
+
+        Assert.True(partial.Matches);
+        Assert.Equal(2, partial.Matched);
+    }
+
+    [Fact]
+    public void ExpectImperativeStyleAndActionOnlyMode()
+    {
+        using var spock = SpockAssert.Expect(SpecPath, "conserved", new SpockRecorderOptions { Fields = false });
+        spock.Init(new { free = 2, held = 0 });
+        spock.Step("reserve", new { free = 1, held = 1 });
+        spock.Step("cancel", new { free = 2, held = 0 });
+
+        var report = spock.AssertConforms();
+        Assert.True(report.Matches);
     }
 }
