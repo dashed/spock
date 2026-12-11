@@ -3,6 +3,7 @@
  * /install.md, and the mark, logos, install script, styles and spock's wasm build from static
  * assets.
  */
+import { benchmarksPage } from './benchmarks.ts';
 import { resolveBook } from './book/index.ts';
 import { featuresPage } from './features.ts';
 import { landing } from './landing.ts';
@@ -40,12 +41,18 @@ export function handle(request: Request): Response | null {
   const { pathname } = new URL(request.url);
   const pages: Record<string, { body: () => string; headers: Record<string, string> }> = {
     '/': { body: landing, headers: HTML },
+    '/benchmarks': { body: benchmarksPage, headers: HTML },
     '/features': { body: featuresPage, headers: HTML },
     '/research': { body: researchPage, headers: HTML },
     [INSTALL_GUIDE_PATH]: { body: () => onboarding, headers: MARKDOWN },
     '/try': { body: playground, headers: TRY },
   };
-  if (pathname === '/try/' || pathname === '/features/' || pathname === '/research/') {
+  if (
+    pathname === '/try/' ||
+    pathname === '/features/' ||
+    pathname === '/research/' ||
+    pathname === '/benchmarks/'
+  ) {
     return Response.redirect(new URL(pathname.slice(0, -1), request.url).toString(), 301);
   }
   const page = pages[pathname];

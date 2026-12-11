@@ -230,7 +230,7 @@ export function researchPage(): string {
       <a href="/book">Book</a>
       <a href="/features">Features</a>
       <a href="/research" aria-current="page">Research</a>
-      <a href="/#speed">Benchmarks</a>
+      <a href="/benchmarks">Benchmarks</a>
       <a class="topnav-github" href="${REPO}" aria-label="spock on GitHub" title="spock on GitHub"><img src="/github.svg" width="20" height="20" alt=""></a>
     </nav>
   </div>

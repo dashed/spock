@@ -1,12 +1,12 @@
 /**
  * The spock.leostera.dev landing page — focused split-hero with animated benchmark chart,
- * official ecosystem strip, feature examples, full benchmark tables, and proofs table.
+ * official ecosystem strip, and the end-to-end verification loop.
  */
 import { esc } from './html.ts';
 import { INSTALL_GUIDE_PATH, onboardPrompt } from './onboarding.ts';
-import { EXAMPLES_CATALOGUE, EXAMPLES_VERSION, FEATURE_EXAMPLES, exampleSource } from './preview.ts';
-import { compareCard, gpuTable, heroBenchChart, proveTable } from './results.ts';
-import { GPU_RUN, paintTerminal } from './sessions.ts';
+import { EXAMPLES_VERSION } from './preview.ts';
+import { heroBenchChart } from './results.ts';
+import { paintTerminal, STEPS } from './sessions.ts';
 
 const AGENTS = ['claude', 'codex', 'opencode', 'pi'];
 
@@ -55,29 +55,6 @@ function worksWithStrip(): string {
 </section>`;
 }
 
-function featureExamples(): string {
-  const examples = FEATURE_EXAMPLES.map(
-    ({ topic, question, file, chapter, chapterTitle }) => `
-      <li class="example-card">
-        <h3>${esc(topic)}</h3>
-        <p>${esc(question)}</p>
-        <p class="example-links"><a href="${exampleSource(file)}"><code>${esc(file)}</code></a>
-          <span aria-hidden="true"> · </span><a href="${chapter}">${esc(chapterTitle)}</a></p>
-      </li>`,
-  ).join('');
-  return `
-  <section class="band" aria-labelledby="examples">
-    <div class="container">
-      <div class="band-head">
-        <h2 id="examples">Five questions to ask of a model</h2>
-        <p>Run them in the <a class="inline-link" href="/try">browser playground</a> or with the Spock ${EXAMPLES_VERSION} CLI. <a class="inline-link" href="${EXAMPLES_CATALOGUE}">Browse examples →</a> · <a class="inline-link" href="/features">All logics &amp; features →</a></p>
-      </div>
-      <ul class="preview-examples">${examples}
-      </ul>
-    </div>
-  </section>`;
-}
-
 function onboardBlock(): string {
   const marks = AGENTS.map((a) => `<img src="/logos/${a}.svg" width="20" height="20" alt="">`).join('');
   return `<div class="install-block">
@@ -86,6 +63,32 @@ function onboardBlock(): string {
           <span>Onboard your agent</span>
           <span class="marks" aria-hidden="true">${marks}</span>
         </button>
+      </div>
+    </div>`;
+}
+
+function verificationLoop(): string {
+  const buttons = STEPS.map((s, i) => {
+    const selected = i === 0;
+    const num = `<span class="step-num">${String(i + 1).padStart(2, '0')}</span>`;
+    return `<button type="button" class="step-btn" role="tab" id="loop-tab-${s.id}" aria-controls="loop-panel-${s.id}" aria-selected="${selected}" tabindex="${selected ? 0 : -1}">
+          ${num}<span class="step-copy"><span class="step-title">${esc(s.name)}</span><span class="step-desc">${esc(s.summary)}</span></span>
+        </button>`;
+  }).join('\n        ');
+
+  const panels = STEPS.map(
+    (s, i) => `<figure class="term terminal" role="tabpanel" id="loop-panel-${s.id}" aria-labelledby="loop-tab-${s.id}"${i === 0 ? '' : ' hidden'}>
+          <div class="chrome" aria-hidden="true"><i></i><i></i><i></i><span>specs/tcommit.spock</span></div>
+          <pre tabindex="0">${paintTerminal(s.text)}</pre>
+        </figure>`,
+  ).join('\n        ');
+
+  return `<div class="turn">
+      <div class="step-list" role="tablist" aria-label="Verification loop" aria-orientation="vertical">
+        ${buttons}
+      </div>
+      <div class="screen">
+        ${panels}
       </div>
     </div>`;
 }
@@ -121,7 +124,7 @@ export function landing(): string {
       <a href="/book">Book</a>
       <a href="/features">Features</a>
       <a href="/research">Research</a>
-      <a href="#speed">Benchmarks</a>
+      <a href="/benchmarks">Benchmarks</a>
       <a class="topnav-github" href="https://github.com/leostera/spock" aria-label="spock on GitHub" title="spock on GitHub"><img src="/github.svg" width="20" height="20" alt=""></a>
     </nav>
   </div>
@@ -143,35 +146,13 @@ export function landing(): string {
 ${worksWithStrip()}
 
 <main>
-  ${featureExamples()}
-
-  <section class="band band-tinted" id="speed" aria-labelledby="speed-heading">
+  <section class="band" id="loop" aria-labelledby="loop-heading">
     <div class="container">
       <div class="band-head">
-        <h2 id="speed-heading">Benchmarks</h2>
-        <p>Exact-state checking (zero lossy fingerprints) compiled to native machine code via Cranelift JIT or Apple Metal / NVIDIA CUDA. Reproducible runs from <code>bench/results/2026-12-10-checkers.json</code>.</p>
+        <h2 id="loop-heading">The fastest loop from idea to correct programs</h2>
+        <p>Sketch the spec, catch counterexamples in milliseconds, prove invariants for any <em>N</em>, and hold real code to the same model. New to formal specs? <a class="inline-link" href="/book">The Little Checker</a> teaches spock from zero.</p>
       </div>
-
-      ${compareCard()}
-
-      <div class="gpu-section">
-        <div class="band-head">
-          <h3>On the GPU</h3>
-          <p><code>--gpu</code> compiles the same exact-state search to Metal on Apple Silicon or CUDA on Linux, falling back to CPU when needed.</p>
-        </div>
-        <pre class="run">${paintTerminal(GPU_RUN)}</pre>
-        <div class="table-card">${gpuTable()}</div>
-      </div>
-    </div>
-  </section>
-
-  <section class="band" id="proofs" aria-labelledby="proofs-heading">
-    <div class="container">
-      <div class="band-head">
-        <h2 id="proofs-heading">Proofs for any N</h2>
-        <p>Built-in EPR prover first, then Z3 or cvc5, with every obligation cached by content.</p>
-      </div>
-      <div class="table-card">${proveTable()}</div>
+      ${verificationLoop()}
     </div>
   </section>
 </main>
@@ -185,6 +166,7 @@ ${worksWithStrip()}
       <a href="https://www.npmjs.com/package/spock-cli">npm</a>
       <a href="/features">Features</a>
       <a href="/research">Research</a>
+      <a href="/benchmarks">Benchmarks</a>
       <a href="/book">The Little Checker</a>
       <a href="/paper.pdf">Paper</a>
       <a href="/typed-tla.pdf">Typed TLA</a>

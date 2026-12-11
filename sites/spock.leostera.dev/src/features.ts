@@ -5,7 +5,7 @@
  */
 import { esc } from './html.ts';
 import { INSTALL_GUIDE_PATH } from './onboarding.ts';
-import { EXAMPLES_VERSION } from './preview.ts';
+import { EXAMPLES_CATALOGUE, EXAMPLES_VERSION, FEATURE_EXAMPLES, exampleSource } from './preview.ts';
 import { paintCode } from './sessions.ts';
 
 const REPO = 'https://github.com/leostera/spock';
@@ -419,7 +419,7 @@ export function featuresPage(): string {
       <a href="/book">Book</a>
       <a href="/features" aria-current="page">Features</a>
       <a href="/research">Research</a>
-      <a href="/#speed">Benchmarks</a>
+      <a href="/benchmarks">Benchmarks</a>
       <a class="topnav-github" href="${REPO}" aria-label="spock on GitHub" title="spock on GitHub"><img src="/github.svg" width="20" height="20" alt=""></a>
     </nav>
   </div>
@@ -464,6 +464,26 @@ export function featuresPage(): string {
   <div class="container feat-stack">
     ${SECTIONS.map(renderSection).join('\n')}
   </div>
+
+  <section class="subpage-band" aria-labelledby="examples">
+    <div class="container">
+      <div class="subpage-sec-head">
+        <h2 id="examples">Five questions to ask of a model</h2>
+        <p>Run them in the <a class="inline-link" href="/try">browser playground</a> or with the Spock ${EXAMPLES_VERSION} CLI. <a class="inline-link" href="${EXAMPLES_CATALOGUE}">Browse examples →</a></p>
+      </div>
+      <ul class="preview-examples">
+        ${FEATURE_EXAMPLES.map(
+          ({ topic, question, file, chapter, chapterTitle }) => `
+      <li class="example-card">
+        <h3>${esc(topic)}</h3>
+        <p>${esc(question)}</p>
+        <p class="example-links"><a href="${exampleSource(file)}"><code>${esc(file)}</code></a>
+          <span aria-hidden="true"> · </span><a href="${chapter}">${esc(chapterTitle)}</a></p>
+      </li>`,
+        ).join('')}
+      </ul>
+    </div>
+  </section>
 
   <section class="subpage-band subpage-cta-band">
     <div class="container subpage-cta-inner">

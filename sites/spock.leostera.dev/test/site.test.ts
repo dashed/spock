@@ -24,8 +24,10 @@ describe('spock.leostera.dev worker', () => {
     expect(res!.headers.get('content-security-policy')).toContain("default-src 'none'");
     const html = await res!.text();
     expect(html).toContain('<h1 id="title">Formal verification');
+    expect(html).toContain('The fastest loop from idea to correct programs');
     expect(html).not.toContain('id="integrations"');
-    expect(html).not.toContain('id="walkthrough"');
+    expect(html).not.toContain('id="speed"');
+    expect(html).not.toContain('id="proofs"');
     expect(html).toContain('src="/spock.svg"');
     expect(html).toContain('src="/logos/vitest.svg"');
     expect(html).toContain('src="/logos/rust.svg"');
@@ -189,6 +191,19 @@ describe('spock.leostera.dev worker', () => {
     expect(html).toContain('href="/research"');
     expect(html).toContain('href="/book"');
     expect(html).toContain('href="/try"');
+    expect(html).toContain('href="/benchmarks"');
+  });
+
+  test('serves /benchmarks with strict CSP and full comparison, GPU, and proof tables', async () => {
+    const res = handle(new Request('https://spock.leostera.dev/benchmarks'));
+    expect(res?.status).toBe(200);
+    expect(res?.headers.get('content-security-policy')).toContain("default-src 'none'");
+    const html = await res!.text();
+    expect(html).toContain('<h1 id="bench-title">Benchmarks</h1>');
+    expect(html).toContain('On the GPU');
+    expect(html).toContain('Proofs for any N');
+    expect(handle(new Request('https://spock.leostera.dev/benchmarks/'))?.status).toBe(301);
+    expect(handle(new Request('https://spock.leostera.dev/benchmarks', { method: 'POST' }))?.status).toBe(405);
   });
 
   test('serves /research with strict CSP, companion papers, BibTeX, and Lean 4 index', async () => {
@@ -236,7 +251,7 @@ describe('spock.leostera.dev worker', () => {
   test('release example links lead to source files and book chapters, not playground inputs', async () => {
     const origin = 'https://spock.leostera.dev';
     const repo = 'https://github.com/leostera/spock';
-    const html = await handle(new Request(origin))!.text();
+    const html = await handle(new Request(`${origin}/features`))!.text();
     const guide = await handle(new Request(`${origin}/install.md`))!.text();
     expect(html).toContain('Spock 0.16.0 CLI');
     expect(guide).toContain('## Examples from Spock 0.16.0');

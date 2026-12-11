@@ -198,7 +198,7 @@ export function heroBenchChart(): string {
       </div>
       <div class="hero-chart-foot">
         <span class="hero-chart-meta">Apple M4 Pro · 12 workers</span>
-        <a class="hero-repro-link" href="#speed">All benchmarks ↓</a>
+        <a class="hero-repro-link" href="/benchmarks">All benchmarks →</a>
       </div>
     </div>`;
 }

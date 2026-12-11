@@ -1301,7 +1301,7 @@ td.us { font-weight: 700; color: var(--ink); }
   .mark-sm { width: 24px; height: 24px; }
   .topnav { gap: 8px; }
   .topnav a { font-size: 12px; }
-  .topnav a[href='#speed'], .topnav a[href='/#speed'] { display: none; }
+  .topnav a[href='/benchmarks'] { display: none; }
   .topnav-github { margin-left: 0; }
   .paper-row-top { flex-direction: column; gap: 10px; }
   .mobile-side-switch { display: inline-flex; }
