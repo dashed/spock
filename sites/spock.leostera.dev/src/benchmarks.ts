@@ -1,6 +1,6 @@
 /**
- * /benchmarks — One unified Rubric × Engine benchmark matrix:
- * green = passed with wall time, red = OOM / error, gray = unsupported / not measured.
+ * /benchmarks — One unified Rubric × Engine benchmark matrix (Apple M4 Pro):
+ * green = passed with wall time, red = timeout (>2m) / OOM / error, gray = unsupported / no port.
  */
 import { esc } from './html.ts';
 import { INSTALL_GUIDE_PATH } from './onboarding.ts';
@@ -9,7 +9,7 @@ import { EXAMPLES_VERSION } from './preview.ts';
 const REPO = 'https://github.com/leostera/spock';
 
 type Cell =
-  | { readonly kind: 'ok'; readonly secs: number; readonly sub?: string }
+  | { readonly kind: 'ok'; readonly secs: number; readonly sub?: string; readonly excludedFromBest?: boolean }
   | { readonly kind: 'err'; readonly label: string }
   | { readonly kind: 'na'; readonly label?: string };
 
@@ -30,12 +30,18 @@ interface MatrixGroup {
   readonly rows: readonly MatrixRow[];
 }
 
-const ok = (secs: number, sub?: string): Cell => ({ kind: 'ok', secs, sub });
-const na = (label = '—'): Cell => ({ kind: 'na', label });
+const ok = (secs: number, sub?: string, excludedFromBest = false): Cell => ({
+  kind: 'ok',
+  secs,
+  sub,
+  excludedFromBest,
+});
+const err = (label: string): Cell => ({ kind: 'err', label });
+const na = (label = 'no port'): Cell => ({ kind: 'na', label });
 
 const GROUPS: readonly MatrixGroup[] = [
   {
-    title: 'Multi-checker finite models (Apple M4 Pro · 12 workers)',
+    title: 'Multi-checker finite models (Apple M4 Pro · 12 workers · 120 s timeout)',
     rows: [
       {
         rubric: 'TwoPhase',
@@ -54,10 +60,10 @@ const GROUPS: readonly MatrixGroup[] = [
         scale: '61,515,776',
         spock: ok(0.68),
         warpspec: ok(0.727),
-        tlats: na(),
-        everystate: na(),
-        tlc: na(),
-        quint: na(),
+        tlats: ok(57.08),
+        everystate: ok(117.895),
+        tlc: err('timeout >2m'),
+        quint: err('timeout >2m'),
       },
       {
         rubric: 'TwoPhase',
@@ -65,10 +71,10 @@ const GROUPS: readonly MatrixGroup[] = [
         scale: '366,993,408',
         spock: ok(4.06),
         warpspec: ok(5.69),
-        tlats: na(),
-        everystate: na(),
-        tlc: na(),
-        quint: na(),
+        tlats: err('timeout >2m'),
+        everystate: err('timeout >2m'),
+        tlc: err('timeout >2m'),
+        quint: err('timeout >2m'),
       },
       {
         rubric: 'TCommit',
@@ -113,8 +119,8 @@ const GROUPS: readonly MatrixGroup[] = [
         detail: 'two_procs',
         scale: '655,200',
         spock: ok(0.239),
-        warpspec: na(),
-        tlats: na(),
+        warpspec: ok(67.722),
+        tlats: ok(2.073),
         everystate: ok(2.23),
         tlc: ok(5.33),
         quint: na(),
@@ -124,30 +130,30 @@ const GROUPS: readonly MatrixGroup[] = [
         detail: 'three_procs',
         scale: '724,274',
         spock: ok(0.108),
-        warpspec: na(),
-        tlats: na(),
+        warpspec: ok(0.467),
+        tlats: ok(1.331),
         everystate: ok(1.14),
         tlc: ok(4.15),
-        quint: na(),
+        quint: err('TLC error'),
       },
       {
         rubric: 'PaxosCommit',
         detail: 'two_rms',
         scale: '1,321,761',
-        spock: ok(0.126),
+        spock: ok(0.121),
         warpspec: ok(0.27),
-        tlats: na(),
+        tlats: ok(4.161),
         everystate: ok(4.84),
         tlc: ok(21.56),
         quint: na(),
       },
       {
         rubric: 'CF1S Folklore',
-        detail: 'four_procs',
+        detail: 'four_procs · LTL',
         scale: '2,057,174',
-        spock: ok(1.01),
-        warpspec: na(),
-        tlats: na(),
+        spock: ok(1.0),
+        warpspec: ok(0.304, 'safety only', true),
+        tlats: ok(10.526),
         everystate: ok(6.52),
         tlc: ok(30.9),
         quint: na(),
@@ -156,9 +162,9 @@ const GROUPS: readonly MatrixGroup[] = [
         rubric: 'Boulanger',
         detail: 'three_procs',
         scale: '7,866,982',
-        spock: ok(2.328),
-        warpspec: na(),
-        tlats: na(),
+        spock: ok(1.919, 'CPU'),
+        warpspec: ok(0.303, 'GPU'),
+        tlats: ok(5.5),
         everystate: ok(29.11),
         tlc: ok(34.87),
         quint: na(),
@@ -167,9 +173,9 @@ const GROUPS: readonly MatrixGroup[] = [
         rubric: 'Slush',
         detail: 'medium',
         scale: '9,886,336',
-        spock: ok(3.475),
-        warpspec: na(),
-        tlats: na(),
+        spock: ok(3.524, 'CPU'),
+        warpspec: ok(0.325, 'GPU'),
+        tlats: ok(7.785),
         everystate: ok(18.03),
         tlc: ok(45.02),
         quint: na(),
@@ -179,10 +185,10 @@ const GROUPS: readonly MatrixGroup[] = [
         detail: 'four',
         scale: '33,288,512',
         spock: ok(0.298),
-        warpspec: na(),
-        tlats: na(),
+        warpspec: ok(0.425),
+        tlats: ok(53.926),
         everystate: ok(36.27),
-        tlc: na(),
+        tlc: ok(88.31),
         quint: na(),
       },
       {
@@ -191,8 +197,8 @@ const GROUPS: readonly MatrixGroup[] = [
         scale: '248,006,200',
         spock: ok(1.65),
         warpspec: ok(37.745),
-        tlats: na(),
-        everystate: na(),
+        tlats: err('timeout >2m'),
+        everystate: err('timeout >2m'),
         tlc: ok(401.5),
         quint: na(),
       },
@@ -201,10 +207,10 @@ const GROUPS: readonly MatrixGroup[] = [
         detail: 'k2v2t4',
         scale: '343,576,953',
         spock: ok(4.54),
-        warpspec: na(),
-        tlats: na(),
-        everystate: na(),
-        tlc: na(),
+        warpspec: ok(8.862),
+        tlats: err('timeout >2m'),
+        everystate: err('timeout >2m'),
+        tlc: err('timeout >2m'),
         quint: na(),
       },
       {
@@ -213,10 +219,10 @@ const GROUPS: readonly MatrixGroup[] = [
         scale: '561,679,480',
         spock: ok(17.86),
         warpspec: ok(72.329),
-        tlats: na(),
-        everystate: na(),
+        tlats: err('timeout >2m'),
+        everystate: err('timeout >2m'),
         tlc: ok(1824),
-        quint: na(),
+        quint: err('TLC error'),
       },
     ],
   },
@@ -229,7 +235,7 @@ const GROUPS: readonly MatrixGroup[] = [
         scale: '5 VCs',
         spock: ok(0.02, '10 ms cached'),
         warpspec: na('n/a'),
-        tlats: na(),
+        tlats: na('TLAPM'),
         everystate: na('n/a'),
         tlc: na('n/a'),
         quint: na('n/a'),
@@ -240,7 +246,7 @@ const GROUPS: readonly MatrixGroup[] = [
         scale: '48 VCs',
         spock: ok(0.11, '30 ms cached'),
         warpspec: na('n/a'),
-        tlats: na(),
+        tlats: na('TLAPM'),
         everystate: na('n/a'),
         tlc: na('n/a'),
         quint: na('n/a'),
@@ -251,7 +257,7 @@ const GROUPS: readonly MatrixGroup[] = [
         scale: '115 VCs',
         spock: ok(0.13, '10 ms cached'),
         warpspec: na('n/a'),
-        tlats: na(),
+        tlats: na('TLAPM'),
         everystate: na('n/a'),
         tlc: na('n/a'),
         quint: na('n/a'),
@@ -262,7 +268,7 @@ const GROUPS: readonly MatrixGroup[] = [
         scale: '116 VCs',
         spock: ok(0.37, '10 ms cached'),
         warpspec: na('n/a'),
-        tlats: na(),
+        tlats: na('TLAPM'),
         everystate: na('n/a'),
         tlc: na('n/a'),
         quint: na('n/a'),
@@ -273,7 +279,7 @@ const GROUPS: readonly MatrixGroup[] = [
         scale: '777 VCs',
         spock: ok(0.33, '40 ms cached'),
         warpspec: na('n/a'),
-        tlats: na(),
+        tlats: na('TLAPM'),
         everystate: na('n/a'),
         tlc: na('n/a'),
         quint: na('n/a'),
@@ -290,7 +296,7 @@ const fmtTime = (secs: number): string => {
 
 function renderCell(cell: Cell, bestSecs: number | null): string {
   if (cell.kind === 'ok') {
-    const isBest = bestSecs !== null && cell.secs === bestSecs;
+    const isBest = !cell.excludedFromBest && bestSecs !== null && cell.secs === bestSecs;
     const sub = cell.sub ? `<span class="bm-sub">${esc(cell.sub)}</span>` : '';
     return `<td class="bm-cell bm-ok${isBest ? ' bm-best' : ''}"><span class="bm-val">${esc(fmtTime(cell.secs))}</span>${sub}</td>`;
   }
@@ -302,7 +308,7 @@ function renderCell(cell: Cell, bestSecs: number | null): string {
 
 function renderRow(row: MatrixRow): string {
   const cells = [row.spock, row.warpspec, row.tlats, row.everystate, row.tlc, row.quint];
-  const okSecs = cells.flatMap((c) => (c.kind === 'ok' ? [c.secs] : []));
+  const okSecs = cells.flatMap((c) => (c.kind === 'ok' && !c.excludedFromBest ? [c.secs] : []));
   const best = okSecs.length > 0 ? Math.min(...okSecs) : null;
   return `<tr>
     <th scope="row"><span class="bm-name">${esc(row.rubric)}</span><span class="bm-detail">${esc(row.detail)}</span></th>
@@ -352,12 +358,12 @@ export function benchmarksPage(): string {
     <div class="container">
       <h1 id="bench-title">Benchmarks</h1>
       <p class="subpage-lede">
-        End-to-end wall time across every rubric and engine on Apple M4 Pro (12 workers, 16-core Metal GPU). Exact-state verification with zero lossy fingerprints, reproduced from <a class="inline-link" href="${REPO}/blob/main/bench/results/2026-12-10-checkers.json"><code>bench/results/2026-12-10-checkers.json</code></a>.
+        End-to-end wall time across every rubric and engine on Apple M4 Pro (12 workers, 16-core Metal GPU, 120 s timeout). Exact-state verification with zero lossy fingerprints, reproduced from <a class="inline-link" href="${REPO}/blob/main/bench/results/2026-12-10-checkers.json"><code>bench/results/2026-12-10-checkers.json</code></a>.
       </p>
       <div class="bm-legend" aria-label="Cell legend">
-        <span class="bm-pill bm-pill-ok">Passed (time)</span>
-        <span class="bm-pill bm-pill-err">OOM / error</span>
-        <span class="bm-pill bm-pill-na">Unsupported / not run</span>
+        <span class="bm-pill bm-pill-ok">Passed (time · exact states)</span>
+        <span class="bm-pill bm-pill-err">Timeout (&gt;2m) / error</span>
+        <span class="bm-pill bm-pill-na">Unsupported / no port</span>
       </div>
     </div>
   </section>
@@ -392,6 +398,7 @@ export function benchmarksPage(): string {
     <p>made with &lt;3 by <a href="https://github.com/leostera">@leostera</a> at <a href="https://cloudflare.com">@cloudflare</a> · v${EXAMPLES_VERSION}</p>
     <p class="footer-links">
       <a href="${REPO}">GitHub</a>
+      <a href="/learn">Learn</a>
       <a href="/features">Features</a>
       <a href="/research">Research</a>
       <a href="/benchmarks">Benchmarks</a>
