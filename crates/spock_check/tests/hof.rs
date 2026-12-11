@@ -220,3 +220,24 @@ model m { init = State::init; next = State::next; invariants = [State::ok]; }
     let err = spock_types::load("hof.spock", option_fn, Some("m")).unwrap_err();
     assert!(err.render("hof.spock", option_fn).contains("cannot be enumerated"));
 }
+
+#[test]
+fn shadowed_outer_locals_are_not_overcaptured_by_closures() {
+    let src = r#"
+fn make(x: Int) -> fn(Int) -> Int {
+    |y| {
+        let x = y + 1;
+        x * 2
+    }
+}
+struct State { f0: fn(Int) -> Int, f1: fn(Int) -> Int }
+impl State {
+    action init() -> State { State { f0: make(0), f1: make(1) } }
+    action next(self) -> State { self }
+    fn ok(self) -> Bool { self.f0 == self.f1 && self.f0(4) == 10 }
+}
+model m { init = State::init; next = State::next; invariants = [State::ok]; }
+"#;
+    let report = check_ok(src, "m");
+    assert_eq!(report.distinct, 1);
+}

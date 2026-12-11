@@ -247,3 +247,27 @@ model m { init = State::init; next = State::next; invariants = [State::ok]; }
         assert_eq!(prove_with(&p, s), ProveOutcome::Proved, "solver={s:?}");
     }
 }
+
+#[test]
+fn f32_from_int_avoids_double_rounding_and_matches_smt() {
+    let src = r#"
+struct State { x: f32 }
+impl State {
+    action init() -> State {
+        // (1 << 54) + (1 << 31) + (1 << 30) - 1 = 18014401730707455:
+        // exact i64 -> f32 rounds down to 18014400656965632.0f32;
+        // double rounding i64 -> f64 -> f32 would round up.
+        State { x: f32::from_int(18014401730707455) }
+    }
+    action next(self) -> State { self }
+    fn ok(self) -> Bool { self.x == 18014400656965632.0f32 }
+}
+model m { init = State::init; next = State::next; invariants = [State::ok]; }
+"#;
+    let p = load(src);
+    assert!(matches!(check(&p, &Options::default()).outcome, Outcome::Ok));
+    for s in solvers() {
+        assert_eq!(prove_with(&p, s), ProveOutcome::Proved, "solver={s:?}");
+        assert_eq!(symbolic_with(&p, s), SymbolicOutcome::Ok, "solver={s:?}");
+    }
+}

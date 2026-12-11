@@ -118,6 +118,16 @@ impl FloatVal {
         v
     }
 
+    /// Converts an `i64` to the target `FloatType` with a single IEEE 754 RNE rounding step,
+    /// avoiding `i64 -> f64 -> f32` double rounding.
+    pub fn from_i64(ty: FloatType, n: i64) -> Self {
+        match ty {
+            FloatType::F32 => Self::from_bits(FloatType::F32, (n as f32).to_bits() as u64),
+            FloatType::F64 => Self::from_bits(FloatType::F64, (n as f64).to_bits()),
+            FloatType::F8 | FloatType::F16 => Self::from_f64(ty, n as f64),
+        }
+    }
+
     pub fn from_f64(ty: FloatType, x: f64) -> Self {
         let bits = match ty {
             FloatType::F8 => f64_to_f8e4m3fn(x) as u64,

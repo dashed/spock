@@ -144,3 +144,49 @@ model m { init = State::init; next = State::next; }
         "unexpected: {report:?}"
     );
 }
+
+#[test]
+fn float_text_and_json_trace_specials_and_single_rounding() {
+    // 1. Text trace reads back printed negative, -0.0, Inf, -Inf, and NaN floats.
+    let src = r#"
+struct State { a: f64, b: f64, c: f64, d: f64, e: f64 }
+impl State {
+    action init() -> State {
+        State { a: -1.5, b: -0.0, c: f64::inf(), d: f64::neg_inf(), e: f64::nan() }
+    }
+    action next(self) -> State { self }
+}
+model m { init = State::init; next = State::next; }
+"#;
+    let program = load(src, "m");
+    for text in [
+        "a = -1.5f64, b = -0.0f64, c = Inff64, d = -Inff64, e = NaNf64\n",
+        "a = - 1.5f64, b = - 0.0f64, c = Inf, d = -Inf, e = NaN\n",
+    ] {
+        let trace = spock_types::trace(&program, "t.trace", text).unwrap_or_else(|e| {
+            panic!("trace parse failed: {}", e[0].render("t.trace", text))
+        });
+        let report = spock_engine::validate(&program, &trace, &spock_engine::trace::Options::default());
+        assert!(matches!(report.outcome, spock_engine::trace::Outcome::Matches { .. }), "{report:?}");
+    }
+
+    // 2. JSON trace rejects Infinity for f8 (OCP E4M3FN has no infinity).
+    let f8_src = r#"
+struct State { x: f8 }
+impl State { action init() -> State { State { x: f8::nan() } } action next(self) -> State { self } }
+model m { init = State::init; next = State::next; }
+"#;
+    let f8_prog = load(f8_src, "m");
+    assert!(spock_types::trace(&f8_prog, "t.json", r#"{"state": {"x": "Infinity"}}"#).is_err());
+
+    // 3. JSON trace avoids f32 double rounding on large integer literals.
+    let f32_src = r#"
+struct State { x: f32 }
+impl State { action init() -> State { State { x: 18014400656965632.0f32 } } action next(self) -> State { self } }
+model m { init = State::init; next = State::next; }
+"#;
+    let f32_prog = load(f32_src, "m");
+    let trace = spock_types::trace(&f32_prog, "t.json", r#"{"state": {"x": 18014401730707455}}"#).unwrap();
+    let report = spock_engine::validate(&f32_prog, &trace, &spock_engine::trace::Options::default());
+    assert!(matches!(report.outcome, spock_engine::trace::Outcome::Matches { .. }), "{report:?}");
+}

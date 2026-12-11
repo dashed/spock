@@ -91,7 +91,7 @@ pub(crate) fn eval(heap: &mut Heap, op: FloatOp, a: Word, b: Option<Word>) -> Re
         }
         F::FromInt(ft) => {
             let n = heap.as_int(a);
-            Ok(heap.float(FloatVal::from_f64(ft, n as f64)))
+            Ok(heap.float(FloatVal::from_i64(ft, n)))
         }
         F::ToInt => {
             let v = read(heap.store, a);

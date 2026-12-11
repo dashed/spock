@@ -225,7 +225,7 @@ impl<'a> Lowerer<'a> {
         }
 
         let want_ret = want_sig.as_ref().map(|s| s.ret);
-        let lowered_body = self.expr(&mut inner, body, want_ret)?;
+        let mut lowered_body = self.expr(&mut inner, body, want_ret)?;
         let ret_ty = match want_ret {
             Some(expected) => {
                 self.expect_ty(lowered_body.ty, expected, body.span)?;
@@ -233,6 +233,38 @@ impl<'a> Lowerer<'a> {
             }
             None => lowered_body.ty,
         };
+
+        // Prune candidate captures that were shadowed inside the body (e.g. `let x = ...`,
+        // `match`, quantifiers, or nested closures) and never referenced in `lowered_body`.
+        if !capture_tys.is_empty() {
+            let mut used = std::collections::HashSet::new();
+            collect_used_locals(&lowered_body, &mut used);
+            let p_cnt = params.len();
+            let c_cnt = capture_tys.len();
+            if (0..c_cnt).any(|j| !used.contains(&LocalId((p_cnt + j) as u32))) {
+                let old_locals = std::mem::take(&mut inner.locals);
+                let mut new_locals = Vec::with_capacity(old_locals.len());
+                let mut new_cap_tys = Vec::with_capacity(c_cnt);
+                let mut new_cap_args = Vec::with_capacity(c_cnt);
+                let mut map = vec![LocalId(0); old_locals.len()];
+                for (old_idx, loc) in old_locals.into_iter().enumerate() {
+                    if old_idx >= p_cnt && old_idx < p_cnt + c_cnt {
+                        let j = old_idx - p_cnt;
+                        if !used.contains(&LocalId(old_idx as u32)) {
+                            continue;
+                        }
+                        new_cap_tys.push(capture_tys[j]);
+                        new_cap_args.push(capture_args[j].clone());
+                    }
+                    map[old_idx] = LocalId(new_locals.len() as u32);
+                    new_locals.push(loc);
+                }
+                inner.locals = new_locals;
+                capture_tys = new_cap_tys;
+                capture_args = new_cap_args;
+                remap_expr(&mut lowered_body, &map);
+            }
+        }
 
         let fn_ty = self.intern_fn_type(param_tys, ret_ty, span);
         let idx = self.fn_type_index(fn_ty).expect("interned fn type");
@@ -416,6 +448,14 @@ impl<'a> Lowerer<'a> {
             };
         }
     }
+}
+
+fn collect_used_locals(e: &ir::Expr, out: &mut std::collections::HashSet<LocalId>) {
+    e.visit(&mut |node| {
+        if let ir::ExprKind::Local(id) = node.kind {
+            out.insert(id);
+        }
+    });
 }
 
 fn remap_expr(e: &mut ir::Expr, map: &[LocalId]) {
