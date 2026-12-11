@@ -457,6 +457,16 @@ impl Reader<'_> {
                 }
                 whole(Value::BitVec(bits))
             }
+            (ExprKind::Char(c), Type::Char) => whole(Value::Char(*c)),
+            (ExprKind::Str(s), Type::String) => whole(Value::String(s.clone())),
+            (ExprKind::Float(raw), Type::Float(ft)) => {
+                let v = spock_ir::float::parse_literal(raw, *ft)
+                    .map_err(|err| at.error(e.span, err))?;
+                if v.ty != *ft {
+                    return Err(expected(&format!("`{raw}` of type {}", v.ty)));
+                }
+                whole(Value::Float(v))
+            }
             (ExprKind::Unary { op: UnaryOp::Neg, operand }, Type::Int | Type::Range { .. }) => {
                 match operand.kind {
                     ExprKind::Int(n) => whole(Value::Int(-n)),
@@ -630,7 +640,9 @@ impl Reader<'_> {
     fn text_of(&self, e: &Expr) -> String {
         match &e.kind {
             ExprKind::Int(n) => n.to_string(),
-            ExprKind::BitVec(raw) => raw.clone(),
+            ExprKind::BitVec(raw) | ExprKind::Float(raw) => raw.clone(),
+            ExprKind::Char(c) => format!("{c:?}"),
+            ExprKind::Str(s) => format!("{s:?}"),
             ExprKind::Bool(b) => b.to_string(),
             ExprKind::Path(p) => p.last().text.clone(),
             ExprKind::Set(_) | ExprKind::Map(_) => "a set or a map".to_owned(),
@@ -765,6 +777,26 @@ impl Reader<'_> {
                 whole(Value::BitVec(bits))
             }
             (J::Bool(b), Type::Bool) => whole(Value::Bool(*b)),
+            (J::Number(n), Type::Float(ft)) => match n.as_f64() {
+                Some(f) => whole(Value::Float(spock_ir::float::FloatVal::from_f64(*ft, f))),
+                None => Err(format!("{path}: expected {ft}, found {n}")),
+            },
+            (J::String(s), Type::Float(ft)) => match s.as_str() {
+                "NaN" => whole(Value::Float(spock_ir::float::FloatVal::nan(*ft))),
+                "Infinity" | "Inf" => whole(Value::Float(spock_ir::float::FloatVal::inf(*ft))),
+                "-Infinity" | "-Inf" => {
+                    whole(Value::Float(spock_ir::float::FloatVal::neg_inf(*ft)))
+                }
+                _ => Err(format!("{path}: expected {ft}, found {s:?}")),
+            },
+            (J::String(s), Type::String) => whole(Value::String(s.clone())),
+            (J::String(s), Type::Char) => {
+                let mut chars = s.chars();
+                match (chars.next(), chars.next()) {
+                    (Some(c), None) => whole(Value::Char(c)),
+                    _ => Err(format!("{path}: expected a single Unicode scalar Char, found {s:?}")),
+                }
+            }
             (J::Number(n), Type::Int | Type::Range { .. }) => match n.as_i64() {
                 Some(n) => whole(Value::Int(n)),
                 None => Err(expected()),

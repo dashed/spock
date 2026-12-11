@@ -277,6 +277,9 @@ fn walk_expr(expr: &Expr, spans: &mut HashSet<(u32, u32)>) {
         ast::ExprKind::Bool(_)
         | ast::ExprKind::Int(_)
         | ast::ExprKind::BitVec(_)
+        | ast::ExprKind::Float(_)
+        | ast::ExprKind::Char(_)
+        | ast::ExprKind::Str(_)
         | ast::ExprKind::Path(_)
         | ast::ExprKind::SelfValue
         | ast::ExprKind::Hole => {}
@@ -305,6 +308,10 @@ fn walk_type(ty: &ast::TypeExpr, spans: &mut HashSet<(u32, u32)>) {
         ast::TypeExprKind::Range { lo, hi, .. } => {
             walk_expr(lo, spans);
             walk_expr(hi, spans);
+        }
+        ast::TypeExprKind::Fn { params, ret } => {
+            params.iter().for_each(|p| walk_type(p, spans));
+            walk_type(ret, spans);
         }
     }
 }

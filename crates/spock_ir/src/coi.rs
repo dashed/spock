@@ -224,7 +224,10 @@ impl<'p> CoiAnalyzer<'p> {
             | ExprKind::Atom(_, _)
             | ExprKind::Const(_)
             | ExprKind::Local(_)
-            | ExprKind::BitVec(_) => {}
+            | ExprKind::BitVec(_)
+            | ExprKind::Float(_)
+            | ExprKind::Char(_)
+            | ExprKind::Str(_) => {}
             ExprKind::Unary(_, e) | ExprKind::Field(e, _) | ExprKind::Component(e, _) => {
                 self.mark_expr_reads(e, state_locals, seen_fns);
             }
@@ -844,7 +847,10 @@ impl<'p> CoiAnalyzer<'p> {
             | ExprKind::Int(_)
             | ExprKind::Atom(_, _)
             | ExprKind::Const(_)
-            | ExprKind::BitVec(_) => {}
+            | ExprKind::BitVec(_)
+            | ExprKind::Float(_)
+            | ExprKind::Char(_)
+            | ExprKind::Str(_) => {}
             ExprKind::Unary(_, e) | ExprKind::Field(e, _) | ExprKind::Component(e, _) => {
                 self.collect_expr_deps_inner(e, state_locals, let_deps, seen_fns, out);
             }
@@ -1560,7 +1566,10 @@ fn rewrite_expr(
         | ExprKind::Atom(_, _)
         | ExprKind::Const(_)
         | ExprKind::Local(_)
-        | ExprKind::BitVec(_) => {}
+        | ExprKind::BitVec(_)
+        | ExprKind::Float(_)
+        | ExprKind::Char(_)
+        | ExprKind::Str(_) => {}
         ExprKind::Unary(_, e) | ExprKind::Field(e, _) | ExprKind::Component(e, _) => {
             rewrite_expr(p, e, state_ty, state_ty_id, live_fields, old_to_new, ok);
         }

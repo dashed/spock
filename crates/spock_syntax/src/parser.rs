@@ -897,6 +897,14 @@ impl Parser {
                 kind: TypeExprKind::AnyTrait(path, args),
             });
         }
+        if self.eat_kw(Keyword::Fn) {
+            self.expect(Punct::LParen)?;
+            let params = self.list(Punct::Comma, Punct::RParen, |p| p.type_expr())?;
+            self.expect(Punct::Arrow)?;
+            let ret = self.type_expr()?;
+            let span = start.to(ret.span);
+            return Ok(TypeExpr { kind: TypeExprKind::Fn { params, ret: Box::new(ret) }, span });
+        }
         if let Some(range) = self.try_range_type()? {
             return Ok(range);
         }
@@ -1153,7 +1161,7 @@ impl Parser {
 
     fn negative_bitvec(&self) -> bool {
         self.at(Punct::Minus)
-            && matches!(self.peek_at(1), Tok::BitVec(_))
+            && matches!(self.peek_at(1), Tok::BitVec(_) | Tok::Float(_))
             && self.span().hi == self.tokens[self.pos + 1].span.lo
     }
 
@@ -1205,6 +1213,28 @@ impl Parser {
                 let index = fit_u32(index, index_span)?;
                 let kind = ExprKind::Component { base: Box::new(expr), index, index_span };
                 return Ok(Expr { kind, span: start.to(index_span) });
+            }
+            if let Tok::Float(raw) = self.peek().clone()
+                && let Some((first, first_span, second, second_span)) =
+                    split_tuple_pair(&raw, self.span())
+            {
+                self.bump();
+                let inner = Expr {
+                    kind: ExprKind::Component {
+                        base: Box::new(expr),
+                        index: first,
+                        index_span: first_span,
+                    },
+                    span: start.to(first_span),
+                };
+                return Ok(Expr {
+                    kind: ExprKind::Component {
+                        base: Box::new(inner),
+                        index: second,
+                        index_span: second_span,
+                    },
+                    span: start.to(second_span),
+                });
             }
             let name = self.ident("a field or a method")?;
             if self.eat(Punct::LParen) {
@@ -1293,6 +1323,12 @@ impl Parser {
                         let span = self.bump().span;
                         path.push(PathStep::Component(fit_u32(i, span)?, span));
                     }
+                    Tok::Float(raw) if split_tuple_pair(&raw, self.span()).is_some() => {
+                        let span = self.bump().span;
+                        let (a, sa, b, sb) = split_tuple_pair(&raw, span).unwrap();
+                        path.push(PathStep::Component(a, sa));
+                        path.push(PathStep::Component(b, sb));
+                    }
                     _ => path.push(PathStep::Field(self.ident("a field")?)),
                 }
             } else if self.eat(Punct::LBracket) {
@@ -1313,12 +1349,20 @@ impl Parser {
                 Ok(expr(ExprKind::Int(fit_i64(n, span)?), span))
             }
             Tok::BitVec(raw) => Ok(expr(ExprKind::BitVec(raw), self.bump().span)),
+            Tok::Float(raw) => Ok(expr(ExprKind::Float(raw), self.bump().span)),
+            Tok::Char(ch) => Ok(expr(ExprKind::Char(ch), self.bump().span)),
+            Tok::Str(s) => Ok(expr(ExprKind::Str(s), self.bump().span)),
             Tok::Punct(Punct::Minus) if self.negative_bitvec() => {
                 self.bump();
-                let Token { tok: Tok::BitVec(raw), span } = self.bump() else {
-                    unreachable!("a fixed-width literal follows the minus");
-                };
-                Ok(expr(ExprKind::BitVec(format!("-{raw}")), span))
+                match self.bump() {
+                    Token { tok: Tok::BitVec(raw), span } => {
+                        Ok(expr(ExprKind::BitVec(format!("-{raw}")), span))
+                    }
+                    Token { tok: Tok::Float(raw), span } => {
+                        Ok(expr(ExprKind::Float(format!("-{raw}")), span))
+                    }
+                    _ => unreachable!("a fixed-width or float literal follows the minus"),
+                }
             }
             Tok::Keyword(Keyword::True) => Ok(expr(ExprKind::Bool(true), self.bump().span)),
             Tok::Keyword(Keyword::False) => Ok(expr(ExprKind::Bool(false), self.bump().span)),
@@ -1386,6 +1430,7 @@ impl Parser {
                 self.braces(start)
             }
             Tok::Punct(Punct::Pipe) => self.closure(),
+            Tok::Punct(Punct::OrOr) => self.empty_closure(),
             Tok::Keyword(Keyword::If) => self.if_expr(),
             Tok::Keyword(Keyword::Match) => self.match_expr(),
             Tok::Keyword(Keyword::All) => {
@@ -1518,13 +1563,34 @@ impl Parser {
         Ok(Expr { kind: ExprKind::Struct { path, type_args, fields, base }, span })
     }
 
+    fn closure_param(&mut self) -> Result<ClosureParam> {
+        let name = self.ident("a parameter")?;
+        if self.eat(Punct::Colon) {
+            let ty = self.type_expr()?;
+            let span = name.span.to(ty.span);
+            Ok(ClosureParam { name, ty: Some(ty), span })
+        } else {
+            let span = name.span;
+            Ok(ClosureParam { name, ty: None, span })
+        }
+    }
+
     fn closure(&mut self) -> Result<Expr> {
         let start = self.expect(Punct::Pipe)?;
-        let params = self.list(Punct::Comma, Punct::Pipe, |p| p.param())?;
+        let params = self.list(Punct::Comma, Punct::Pipe, |p| p.closure_param())?;
         let body = self.expr()?;
         Ok(Expr {
             span: start.to(body.span),
             kind: ExprKind::Closure { params, body: Box::new(body) },
+        })
+    }
+
+    fn empty_closure(&mut self) -> Result<Expr> {
+        let start = self.expect(Punct::OrOr)?;
+        let body = self.expr()?;
+        Ok(Expr {
+            span: start.to(body.span),
+            kind: ExprKind::Closure { params: Vec::new(), body: Box::new(body) },
         })
     }
 
@@ -1707,11 +1773,17 @@ impl Parser {
                 Ok(pattern(PatternKind::Int(fit_i64(n, span)?), span))
             }
             Tok::BitVec(raw) => Ok(pattern(PatternKind::BitVec(raw), self.bump().span)),
+            Tok::Float(raw) => Ok(pattern(PatternKind::Float(raw), self.bump().span)),
+            Tok::Char(ch) => Ok(pattern(PatternKind::Char(ch), self.bump().span)),
+            Tok::Str(s) => Ok(pattern(PatternKind::Str(s), self.bump().span)),
             Tok::Punct(Punct::Minus) => {
                 self.bump();
                 match self.peek().clone() {
                     Tok::BitVec(raw) => {
                         Ok(pattern(PatternKind::BitVec(format!("-{raw}")), self.bump().span))
+                    }
+                    Tok::Float(raw) => {
+                        Ok(pattern(PatternKind::Float(format!("-{raw}")), self.bump().span))
                     }
                     Tok::Int(n) => {
                         let span = self.bump().span;
@@ -1788,4 +1860,21 @@ fn fit_i64(n: u64, span: Span) -> Result<i64> {
 
 fn fit_u32(n: u64, span: Span) -> Result<u32> {
     u32::try_from(n).map_err(|_| Diagnostic::new(span, "this tuple index is too large"))
+}
+
+/// Splits a lexer `Tok::Float` like `0.1` into two tuple indices `(0, span0, 1, span1)` so
+/// nested tuple accesses `t.0.1` parse identically to Rust.
+fn split_tuple_pair(raw: &str, span: Span) -> Option<(u32, Span, u32, Span)> {
+    let (a, b) = raw.split_once('.')?;
+    if a.is_empty()
+        || b.is_empty()
+        || !a.bytes().all(|c| c.is_ascii_digit())
+        || !b.bytes().all(|c| c.is_ascii_digit())
+    {
+        return None;
+    }
+    let first: u32 = a.parse().ok()?;
+    let second: u32 = b.parse().ok()?;
+    let dot = span.lo as usize + a.len();
+    Some((first, Span::new(span.lo as usize, dot), second, Span::new(dot + 1, span.hi as usize)))
 }

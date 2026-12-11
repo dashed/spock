@@ -353,6 +353,8 @@ fn builtin_name(builtin: &ir::Builtin) -> &str {
         B::Max => "max",
         B::ToNat => "to_nat",
         B::BitVec(_) => "fixed-width",
+        B::Float(_) => "float",
+        B::Text(_) => "text",
     }
 }
 
@@ -584,6 +586,12 @@ fn consider_type(ty: &ast::TypeExpr, offset: u32, found: &mut Option<Hit>) {
             consider_expr(lo, offset, found);
             consider_expr(hi, offset, found);
         }
+        ast::TypeExprKind::Fn { params, ret } => {
+            for p in params {
+                consider_type(p, offset, found);
+            }
+            consider_type(ret, offset, found);
+        }
     }
 }
 
@@ -697,7 +705,9 @@ fn consider_expr(expr: &Expr, offset: u32, found: &mut Option<Hit>) {
         }
         ast::ExprKind::Closure { params, body } => {
             for param in params {
-                consider_type(&param.ty, offset, found);
+                if let Some(ty) = &param.ty {
+                    consider_type(ty, offset, found);
+                }
             }
             consider_expr(body, offset, found);
         }

@@ -205,7 +205,8 @@ impl Generator<'_> {
         let program = self.program;
         Ok(match program.ty(ty) {
             Type::Bool => "boolean".into(),
-            Type::Int | Type::Nat | Type::Range { .. } => "number".into(),
+            Type::Int | Type::Nat | Type::Range { .. } | Type::Float(_) => "number".into(),
+            Type::Char | Type::String => "string".into(),
             Type::BitVec(ty) => format!(
                 "{{ readonly \"type\": {}; readonly \"value\": `${{bigint}}` }}",
                 quote(&ty.to_string())

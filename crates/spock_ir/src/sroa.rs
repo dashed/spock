@@ -239,7 +239,14 @@ fn state_used_as_domain_type(program: &Program) -> bool {
                     stack.push(*v);
                 }
                 Type::Tuple(ts) => stack.extend(ts.iter().copied()),
-                Type::Bool | Type::Int | Type::Nat | Type::Range { .. } | Type::BitVec(_) => {}
+                Type::Bool
+                | Type::Int
+                | Type::Nat
+                | Type::Range { .. }
+                | Type::BitVec(_)
+                | Type::Float(_)
+                | Type::Char
+                | Type::String => {}
             }
         }
         false
@@ -884,6 +891,9 @@ impl<'a> StateRewriteCtx<'a> {
             ExprKind::Bool(_)
             | ExprKind::Int(_)
             | ExprKind::BitVec(_)
+            | ExprKind::Float(_)
+            | ExprKind::Char(_)
+            | ExprKind::Str(_)
             | ExprKind::Atom(..)
             | ExprKind::Const(_)
             | ExprKind::Local(_) => Expr { kind: e.kind, ty, span },
@@ -1600,7 +1610,10 @@ fn collect_bound_locals_pat(p: &Pattern, out: &mut Vec<LocalId>) {
         | Pattern::Bool(_)
         | Pattern::Int(_)
         | Pattern::Atom(..)
-        | Pattern::BitVec(_) => {}
+        | Pattern::BitVec(_)
+        | Pattern::Float(_)
+        | Pattern::Char(_)
+        | Pattern::Str(_) => {}
     }
 }
 
@@ -2439,6 +2452,9 @@ impl<'a> Reducer<'a> {
             ExprKind::Bool(_)
             | ExprKind::Int(_)
             | ExprKind::BitVec(_)
+            | ExprKind::Float(_)
+            | ExprKind::Char(_)
+            | ExprKind::Str(_)
             | ExprKind::Atom(..)
             | ExprKind::Const(_) => Expr { kind: e.kind, ty, span },
         }
@@ -2537,6 +2553,9 @@ fn expr_is_pure(e: &Expr) -> bool {
         ExprKind::Bool(_)
         | ExprKind::Int(_)
         | ExprKind::BitVec(_)
+        | ExprKind::Float(_)
+        | ExprKind::Char(_)
+        | ExprKind::Str(_)
         | ExprKind::Atom(..)
         | ExprKind::Const(_)
         | ExprKind::Local(_) => true,

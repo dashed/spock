@@ -187,6 +187,9 @@ fn expr_has_index(e: &Expr) -> bool {
         ExprKind::Bool(_)
         | ExprKind::Int(_)
         | ExprKind::BitVec(_)
+        | ExprKind::Float(_)
+        | ExprKind::Char(_)
+        | ExprKind::Str(_)
         | ExprKind::Atom(..)
         | ExprKind::Const(_)
         | ExprKind::Local(_) => false,
@@ -261,6 +264,9 @@ fn all_map_indices_proved_total(program: &Program, proved_total_indices: &[usize
             | spock_ir::Pattern::Bool(_)
             | spock_ir::Pattern::Int(_)
             | spock_ir::Pattern::BitVec(_)
+            | spock_ir::Pattern::Float(_)
+            | spock_ir::Pattern::Char(_)
+            | spock_ir::Pattern::Str(_)
             | spock_ir::Pattern::Atom(..) => {}
             spock_ir::Pattern::Bind(lid) => out.push(*lid),
             spock_ir::Pattern::Tuple(ps)
@@ -283,7 +289,9 @@ fn all_map_indices_proved_total(program: &Program, proved_total_indices: &[usize
             return false;
         }
         match &e.kind {
-            ExprKind::BitVec(_) => false,
+            ExprKind::BitVec(_) | ExprKind::Float(_) | ExprKind::Char(_) | ExprKind::Str(_) => {
+                false
+            }
             ExprKind::Bool(_)
             | ExprKind::Int(_)
             | ExprKind::Atom(..)
@@ -643,7 +651,14 @@ fn ty_in_epr(
 ) -> bool {
     match &program.tys[ty.index()] {
         Type::Bool => true,
-        Type::Int | Type::Nat | Type::BitVec(_) | Type::Range { .. } | Type::Seq(_) => false,
+        Type::Int
+        | Type::Nat
+        | Type::BitVec(_)
+        | Type::Float(_)
+        | Type::Char
+        | Type::String
+        | Type::Range { .. }
+        | Type::Seq(_) => false,
         Type::Tuple(tys) => tys.iter().all(|&t| ty_in_epr(program, t, forbid_abstract, visiting)),
         Type::Set(et) => key_ty_in_epr(program, *et, visiting),
         Type::Map(kt, vt) => {
@@ -681,6 +696,9 @@ fn key_ty_in_epr(program: &Program, ty: Ty, visiting: &mut FxHashSet<TypeId>) ->
         Type::Int
         | Type::Nat
         | Type::BitVec(_)
+        | Type::Float(_)
+        | Type::Char
+        | Type::String
         | Type::Range { .. }
         | Type::Seq(_)
         | Type::Set(_)
@@ -746,7 +764,11 @@ fn domain_in_epr(program: &Program, dom: &Domain) -> bool {
 fn pattern_in_epr(p: &Pattern) -> bool {
     match p {
         Pattern::Wild | Pattern::Bind(_) | Pattern::Bool(_) | Pattern::Atom(_, _) => true,
-        Pattern::Int(_) | Pattern::BitVec(_) => false,
+        Pattern::Int(_)
+        | Pattern::BitVec(_)
+        | Pattern::Float(_)
+        | Pattern::Char(_)
+        | Pattern::Str(_) => false,
         Pattern::Ctor(_, _, pats) | Pattern::Tuple(pats) | Pattern::Or(pats) => {
             pats.iter().all(pattern_in_epr)
         }
@@ -761,6 +783,9 @@ fn expr_in_epr(program: &Program, e: &Expr) -> bool {
         ExprKind::Bool(_) | ExprKind::Atom(_, _) | ExprKind::Const(_) | ExprKind::Local(_) => true,
         ExprKind::Int(_)
         | ExprKind::BitVec(_)
+        | ExprKind::Float(_)
+        | ExprKind::Char(_)
+        | ExprKind::Str(_)
         | ExprKind::Seq(_)
         | ExprKind::Choose { .. }
         | ExprKind::Enabled(_, _) => false,
@@ -1359,6 +1384,9 @@ fn ty_contains_abstract(program: &Program, ty: Ty) -> bool {
         | Type::Int
         | Type::Nat
         | Type::BitVec(_)
+        | Type::Float(_)
+        | Type::Char
+        | Type::String
         | Type::Range { .. }
         | Type::Seq(_) => false,
         Type::Tuple(tys) => tys.iter().any(|&t| ty_contains_abstract(program, t)),
@@ -2342,7 +2370,11 @@ impl<'a> EprCtx<'a> {
                 }
                 Some(self.or_all(&hits))
             }
-            Pattern::Int(_) | Pattern::BitVec(_) => None,
+            Pattern::Int(_)
+            | Pattern::BitVec(_)
+            | Pattern::Float(_)
+            | Pattern::Char(_)
+            | Pattern::Str(_) => None,
         }
     }
 
