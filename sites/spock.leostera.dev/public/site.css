@@ -138,6 +138,7 @@ code, pre { font-family: var(--font-mono); font-variant-ligatures: none; }
   text-decoration: none;
 }
 .mark-sm { display: block; }
+.mark-canvas { display: block; width: 28px; height: 28px; flex: 0 0 auto; }
 .topnav {
   display: flex;
   align-items: center;
@@ -1839,7 +1840,7 @@ body:not(.play) > main {
 @media (max-width: 720px) {
   .topbar-inner { gap: 8px; }
   .wordmark { gap: 6px; font-size: 16px; }
-  .mark-sm { width: 24px; height: 24px; }
+  .mark-sm, .mark-canvas { width: 24px; height: 24px; }
   .topnav { gap: 8px; }
   .topnav a { font-size: 12px; }
   .topnav a[href='/benchmarks'] { display: none; }
