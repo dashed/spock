@@ -19,7 +19,7 @@
       "protocol": "TCommit (14 RMs)",
       "distinct_states": 4799352,
       "wall_s": {
-        "spock": 0.153,
+        "spock": 0.088,
         "warpspec": 0.268,
         "tla-ts": 12.987,
         "Quint": 36.986,

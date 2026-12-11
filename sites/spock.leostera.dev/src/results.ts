@@ -85,7 +85,7 @@ const HERO_TABS: HeroTab[] = [
     title: 'Transaction Commit (14 RMs)',
     states: '4,799,352 states',
     bars: [
-      { checker: 'spock', secs: 0.153, kind: 'spock' },
+      { checker: 'spock', secs: 0.088, kind: 'spock' },
       { checker: 'warpspec', secs: 0.268, kind: 'other' },
       { checker: 'tla-ts', secs: 12.987, kind: 'other' },
       { checker: 'Quint', secs: 36.986, kind: 'other' },
