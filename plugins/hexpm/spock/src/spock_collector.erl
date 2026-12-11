@@ -289,27 +289,36 @@ maybe_detach_telemetry(HandlerId) ->
     end.
 
 resolve_events(Opts) ->
-    case maps:get(telemetry, Opts, undefined) of
-        Events when is_list(Events), Events =/= [] ->
-            case hd(Events) of
-                First when is_list(First) -> Events;
-                Atom when is_atom(Atom) -> [[Atom, init], [Atom, step], [Atom, observe]]
-            end;
-        Prefix when is_atom(Prefix), Prefix =/= undefined ->
-            [[Prefix, init], [Prefix, step], [Prefix, observe]];
-        _ ->
-            Prefix = maps:get(telemetry_prefix, Opts, [spock]),
-            PrefixList =
-                case Prefix of
-                    A when is_atom(A) -> [A];
-                    L when is_list(L) -> L
-                end,
-            [PrefixList ++ [init], PrefixList ++ [step], PrefixList ++ [observe]]
-    end.
+    Builtins = [[spock, init], [spock, step], [spock, observe]],
+    Extra =
+        case maps:get(telemetry, Opts, undefined) of
+            Events when is_list(Events), Events =/= [] ->
+                case hd(Events) of
+                    First when is_list(First) -> Events;
+                    Atom when is_atom(Atom) -> [[Atom, init], [Atom, step], [Atom, observe]]
+                end;
+            Prefix when is_atom(Prefix), Prefix =/= undefined ->
+                [[Prefix, init], [Prefix, step], [Prefix, observe]];
+            _ ->
+                Prefix = maps:get(telemetry_prefix, Opts, [spock]),
+                PrefixList =
+                    case Prefix of
+                        A when is_atom(A) -> [A];
+                        L when is_list(L) -> L
+                    end,
+                [PrefixList ++ [init], PrefixList ++ [step], PrefixList ++ [observe]]
+        end,
+    lists:usort(Builtins ++ Extra).
 
+map_event([spock, Kind], _Measurements, Metadata, _Config)
+  when Kind =:= init; Kind =:= step; Kind =:= observe ->
+    default_map_event([spock, Kind], Metadata);
 map_event(Event, Measurements, Metadata, #{mapper := Mapper}) when is_function(Mapper, 3) ->
     Mapper(Event, Measurements, Metadata);
 map_event(Event, _Measurements, Metadata, _Config) ->
+    default_map_event(Event, Metadata).
+
+default_map_event(Event, Metadata) ->
     case lists:last(Event) of
         init ->
             State = extract_state(Metadata),
