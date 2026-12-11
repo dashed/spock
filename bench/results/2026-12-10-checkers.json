@@ -8,7 +8,7 @@
       "distinct_states": 10340352,
       "wall_s": {
         "warpspec": 0.168,
-        "spock": 0.201,
+        "spock": 0.171,
         "tla-ts": 7.867,
         "everystate": 15.776,
         "TLC": 49.518,
@@ -19,7 +19,7 @@
       "protocol": "TCommit (14 RMs)",
       "distinct_states": 4799352,
       "wall_s": {
-        "spock": 0.167,
+        "spock": 0.153,
         "warpspec": 0.268,
         "tla-ts": 12.987,
         "Quint": 36.986,
@@ -31,7 +31,7 @@
       "protocol": "ReadersWriters (4 actors)",
       "distinct_states": 2192020,
       "wall_s": {
-        "spock": 0.176,
+        "spock": 0.214,
         "warpspec": 0.254,
         "tla-ts": 1.179,
         "TLC": 6.33,
@@ -43,7 +43,7 @@
       "protocol": "EWD426 TokenRing (7 nodes)",
       "distinct_states": 823543,
       "wall_s": {
-        "spock": 0.134,
+        "spock": 0.115,
         "everystate": 0.426,
         "tla-ts": 0.803,
         "TLC": 1.745,
@@ -55,7 +55,7 @@
       "protocol": "EWD998 (N = 4, safety)",
       "distinct_states": 248006200,
       "wall_s": {
-        "spock": 2.085,
+        "spock": 1.65,
         "warpspec": 37.745,
         "TLC": 401.5
       }
@@ -64,7 +64,7 @@
       "protocol": "LamportMutex (N = 4, C = 5)",
       "distinct_states": 561679480,
       "wall_s": {
-        "spock": 18.056,
+        "spock": 17.86,
         "warpspec": 72.329,
         "TLC": 1824
       }

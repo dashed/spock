@@ -15,13 +15,13 @@ interface Compared {
 }
 
 const COMPARED: Compared[] = [
-  { name: 'bakery', model: 'two_procs', states: '655,200', secs: [5.33, 2.23, 0.247, null] },
-  { name: 'lamport_mutex', model: 'three_procs', states: '724,274', secs: [4.15, 1.14, 0.334, 0.135] },
-  { name: 'paxos_commit', model: 'two_rms', states: '1,321,761', secs: [21.56, 4.84, 0.983, 0.138] },
-  { name: 'cf1s_folklore', model: 'four_procs', states: '2,057,174', secs: [30.9, 6.52, 1.032, null] },
-  { name: 'boulanger', model: 'three_procs', states: '7,866,982', secs: [34.87, 29.11, 2.559, null] },
-  { name: 'slush', model: 'medium', states: '9,886,336', secs: [45.02, 18.03, 3.67, null] },
-  { name: 'dijkstra_mutex', model: 'four', states: '33,288,512', secs: [null, 36.27, 8.071, 0.319] },
+  { name: 'bakery', model: 'two_procs', states: '655,200', secs: [5.33, 2.23, 0.239, null] },
+  { name: 'lamport_mutex', model: 'three_procs', states: '724,274', secs: [4.15, 1.14, 0.37, 0.108] },
+  { name: 'paxos_commit', model: 'two_rms', states: '1,321,761', secs: [21.56, 4.84, 1.093, 0.14] },
+  { name: 'cf1s_folklore', model: 'four_procs', states: '2,057,174', secs: [30.9, 6.52, 1.01, null] },
+  { name: 'boulanger', model: 'three_procs', states: '7,866,982', secs: [34.87, 29.11, 2.328, null] },
+  { name: 'slush', model: 'medium', states: '9,886,336', secs: [45.02, 18.03, 3.475, null] },
+  { name: 'dijkstra_mutex', model: 'four', states: '33,288,512', secs: [null, 36.27, 7.745, 0.298] },
 ];
 
 const fmtTime = (secs: number): string => {
@@ -72,7 +72,7 @@ const HERO_TABS: HeroTab[] = [
     states: '10,340,352 states',
     bars: [
       { checker: 'warpspec', secs: 0.168, kind: 'other' },
-      { checker: 'spock', secs: 0.201, kind: 'spock' },
+      { checker: 'spock', secs: 0.171, kind: 'spock' },
       { checker: 'tla-ts', secs: 7.867, kind: 'other' },
       { checker: 'everystate', secs: 15.776, kind: 'other' },
       { checker: 'TLC', secs: 49.518, kind: 'other' },
@@ -85,7 +85,7 @@ const HERO_TABS: HeroTab[] = [
     title: 'Transaction Commit (14 RMs)',
     states: '4,799,352 states',
     bars: [
-      { checker: 'spock', secs: 0.167, kind: 'spock' },
+      { checker: 'spock', secs: 0.153, kind: 'spock' },
       { checker: 'warpspec', secs: 0.268, kind: 'other' },
       { checker: 'tla-ts', secs: 12.987, kind: 'other' },
       { checker: 'Quint', secs: 36.986, kind: 'other' },
@@ -99,7 +99,7 @@ const HERO_TABS: HeroTab[] = [
     title: 'Readers-Writers (4 actors)',
     states: '2,192,020 states',
     bars: [
-      { checker: 'spock', secs: 0.176, kind: 'spock' },
+      { checker: 'spock', secs: 0.214, kind: 'spock' },
       { checker: 'warpspec', secs: 0.254, kind: 'other' },
       { checker: 'tla-ts', secs: 1.179, kind: 'other' },
       { checker: 'TLC', secs: 6.33, kind: 'other' },
@@ -113,7 +113,7 @@ const HERO_TABS: HeroTab[] = [
     title: 'EWD426 Token Ring (7 nodes)',
     states: '823,543 states',
     bars: [
-      { checker: 'spock', secs: 0.134, kind: 'spock' },
+      { checker: 'spock', secs: 0.115, kind: 'spock' },
       { checker: 'everystate', secs: 0.426, kind: 'other' },
       { checker: 'tla-ts', secs: 0.803, kind: 'other' },
       { checker: 'TLC', secs: 1.745, kind: 'other' },
@@ -263,10 +263,10 @@ export const gpuTable = (): string =>
     [4, 5],
     [
       { name: 'paxos_commit', detail: 'two_rms', cells: ['1,321,761', '21.56 s', '0.27 s', '0.14 s', '0.39 s'] },
-      { name: 'two_phase', detail: '9 RMs', cells: ['10,340,352', '49.52 s', '0.17 s', '0.20 s', '—'] },
-      { name: 'ewd998', detail: 'N = 4', cells: ['248,006,200', '401.5 s', '37.75 s', '2.09 s', '1.24 s'] },
-      { name: 'key_value_store', detail: 'k2v2t4', cells: ['343,576,953', '—', '—', '4.00 s', '3.21 s'] },
-      { name: 'lamport_mutex', detail: 'N = 4', cells: ['561,679,480', '1,824 s', '72.33 s', '18.06 s', 'OOM'] },
+      { name: 'two_phase', detail: '9 RMs', cells: ['10,340,352', '49.52 s', '0.17 s', '0.17 s', '—'] },
+      { name: 'ewd998', detail: 'N = 4', cells: ['248,006,200', '401.5 s', '37.75 s', '1.65 s', '1.24 s'] },
+      { name: 'key_value_store', detail: 'k2v2t4', cells: ['343,576,953', '—', '—', '4.54 s', '3.21 s'] },
+      { name: 'lamport_mutex', detail: 'N = 4', cells: ['561,679,480', '1,824 s', '72.33 s', '17.86 s', 'OOM'] },
     ],
     'GPU breadth-first search time',
   );
@@ -277,11 +277,11 @@ export const proveTable = (): string =>
     ['Model', 'Obligations', 'Cold', 'Cached'],
     [2, 3],
     [
-      { name: 'tcommit', detail: 'three_rms', cells: ['5', '0.00 s', '0.00 s'] },
-      { name: 'lock_hs', detail: 'two_procs', cells: ['134', '0.12 s', '0.01 s'] },
-      { name: 'simple', detail: 'five', cells: ['48', '0.16 s', '0.03 s'] },
-      { name: 'crdt', detail: 'mc', cells: ['116', '0.36 s', '0.01 s'] },
-      { name: 'bakery', detail: 'two_procs', cells: ['777', '0.49 s', '0.03 s'] },
+      { name: 'tcommit', detail: 'three_rms', cells: ['5', '0.02 s', '0.01 s'] },
+      { name: 'lock_hs', detail: 'two_procs', cells: ['115', '0.13 s', '0.01 s'] },
+      { name: 'simple', detail: 'five', cells: ['48', '0.11 s', '0.03 s'] },
+      { name: 'crdt', detail: 'mc', cells: ['116', '0.37 s', '0.01 s'] },
+      { name: 'bakery', detail: 'two_procs', cells: ['777', '0.33 s', '0.04 s'] },
     ],
     'spock prove time',
   );
