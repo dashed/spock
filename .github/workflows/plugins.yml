@@ -127,7 +127,6 @@ jobs:
         working-directory: plugins/go/spocktest
         env:
           SPOCK_BIN: ${{ runner.temp }}/spock-bin/spock
-          CGO_ENABLED: "0"
           GOPROXY: "off"
           GOSUMDB: "off"
           GOFLAGS: "-mod=readonly"

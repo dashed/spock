@@ -3,6 +3,7 @@ package spocktest_test
 import (
 	"context"
 	"errors"
+	"log/slog"
 	"path/filepath"
 	"testing"
 
@@ -161,4 +162,82 @@ func TestSnapshotImmunityAndMissingBinary(t *testing.T) {
 	if !errors.As(err, &protoErr) {
 		t.Fatalf("expected ProtocolError for missing binary, got %T: %v", err, err)
 	}
+}
+
+func TestExpectWithSlogLogger(t *testing.T) {
+	t.Parallel()
+	rec := spocktest.Expect(t, stockLedgerSpec(t), "conserved")
+	log := rec.Logger()
+
+	log.Info("init", "free", 2, "held", 0, "ignored_fn", func() {})
+	log.Info("reserve", "free", 1, "held", 1)
+	log.Info("cancel", "free", 2, "held", 0)
+}
+
+func TestExpectWithInitAndStructs(t *testing.T) {
+	t.Parallel()
+	rec := spocktest.Expect(
+		t,
+		stockLedgerSpec(t),
+		"conserved",
+		spocktest.WithInit(warehouseState{Free: 2, Held: 0}),
+	)
+
+	rec.Step("reserve", warehouseState{Free: 1, Held: 1})
+	rec.Step("cancel", warehouseState{Free: 2, Held: 0})
+}
+
+func TestExpectActionOnlyFieldsFalse(t *testing.T) {
+	t.Parallel()
+	rec := spocktest.Expect(
+		t,
+		stockLedgerSpec(t),
+		"conserved",
+		spocktest.WithFields(false),
+	)
+	log := rec.Logger()
+
+	log.Info("start", "extra", "ignored")
+	log.Info("reserve", "extra", 123)
+	log.Info("cancel", "extra", true)
+}
+
+func TestExpectPartialOptOut(t *testing.T) {
+	t.Parallel()
+	rec := spocktest.Expect(t, stockLedgerSpec(t), "conserved", spocktest.Partial())
+
+	rec.Init(warehouseState{Free: 2, Held: 0})
+	rec.Step("reserve", warehouseState{Free: 1, Held: 1})
+}
+
+func TestExpectWithSlogMapper(t *testing.T) {
+	t.Parallel()
+	rec := spocktest.Expect(
+		t,
+		stockLedgerSpec(t),
+		"conserved",
+		spocktest.WithInit(warehouseState{Free: 2, Held: 0}),
+		spocktest.WithSlogMapper(func(r slog.Record) (string, string, any, bool) {
+			switch r.Message {
+			case "reserved a unit":
+				return "step", "reserve", warehouseState{Free: 1, Held: 1}, true
+			case "cancelled reservation":
+				return "step", "cancel", warehouseState{Free: 2, Held: 0}, true
+			default:
+				return "", "", nil, false
+			}
+		}),
+	)
+	log := rec.Logger()
+	log.Info("unrelated startup noise")
+	log.Info("reserved a unit")
+	log.Info("cancelled reservation")
+}
+
+func TestExpectWithDefaultLogger(t *testing.T) {
+	spocktest.Expect(t, stockLedgerSpec(t), "conserved", spocktest.WithDefaultLogger())
+
+	slog.Info("init", "free", 2, "held", 0)
+	slog.Info("reserve", "free", 1, "held", 1)
+	slog.Info("cancel", "free", 2, "held", 0)
 }
