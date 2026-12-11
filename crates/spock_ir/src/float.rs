@@ -268,8 +268,20 @@ impl FloatVal {
                 return Self::from_f64(self.ty, if neg { -0.0 } else { 0.0 });
             }
             return match op {
-                FloatOp::Min => if a < b { self } else { rhs },
-                FloatOp::Max => if a > b { self } else { rhs },
+                FloatOp::Min => {
+                    if a < b {
+                        self
+                    } else {
+                        rhs
+                    }
+                }
+                FloatOp::Max => {
+                    if a > b {
+                        self
+                    } else {
+                        rhs
+                    }
+                }
                 _ => unreachable!(),
             };
         }

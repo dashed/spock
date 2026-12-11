@@ -662,6 +662,9 @@ fn consider_expr(expr: &Expr, offset: u32, found: &mut Option<Hit>) {
         ast::ExprKind::Match { scrutinee, arms } => {
             consider_expr(scrutinee, offset, found);
             for arm in arms {
+                if let Some(guard) = &arm.guard {
+                    consider_expr(guard, offset, found);
+                }
                 consider_expr(&arm.body, offset, found);
             }
         }
@@ -703,14 +706,18 @@ fn consider_expr(expr: &Expr, offset: u32, found: &mut Option<Hit>) {
             consider_expr(set, offset, found);
             consider_block(outcome, offset, found);
         }
-        ast::ExprKind::Closure { params, body } => {
+        ast::ExprKind::Closure { params, ret, body } => {
             for param in params {
                 if let Some(ty) = &param.ty {
                     consider_type(ty, offset, found);
                 }
             }
+            if let Some(r) = ret {
+                consider_type(r, offset, found);
+            }
             consider_expr(body, offset, found);
         }
+        ast::ExprKind::Try(inner) => consider_expr(inner, offset, found),
         _ => {}
     }
 }

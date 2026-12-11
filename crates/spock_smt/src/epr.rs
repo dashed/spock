@@ -269,7 +269,8 @@ fn all_map_indices_proved_total(program: &Program, proved_total_indices: &[usize
             | spock_ir::Pattern::Str(_)
             | spock_ir::Pattern::Atom(..) => {}
             spock_ir::Pattern::Bind(lid) => out.push(*lid),
-            spock_ir::Pattern::Tuple(ps)
+            spock_ir::Pattern::Struct(_, ps)
+            | spock_ir::Pattern::Tuple(ps)
             | spock_ir::Pattern::Ctor(_, _, ps)
             | spock_ir::Pattern::Or(ps) => {
                 for p in ps {
@@ -769,9 +770,10 @@ fn pattern_in_epr(p: &Pattern) -> bool {
         | Pattern::Float(_)
         | Pattern::Char(_)
         | Pattern::Str(_) => false,
-        Pattern::Ctor(_, _, pats) | Pattern::Tuple(pats) | Pattern::Or(pats) => {
-            pats.iter().all(pattern_in_epr)
-        }
+        Pattern::Ctor(_, _, pats)
+        | Pattern::Struct(_, pats)
+        | Pattern::Tuple(pats)
+        | Pattern::Or(pats) => pats.iter().all(pattern_in_epr),
     }
 }
 
@@ -2343,6 +2345,14 @@ impl<'a> EprCtx<'a> {
             Pattern::Atom(_, idx) => {
                 let Val::Atom(_, bits) = val else { return None };
                 Some(bits[*idx as usize])
+            }
+            Pattern::Struct(_, pats) => {
+                let Val::Struct(_, vs) = val else { return None };
+                let mut parts = Vec::with_capacity(pats.len());
+                for (p, v) in pats.iter().zip(vs.iter()) {
+                    parts.push(self.match_pattern(p, v, env)?);
+                }
+                Some(self.and_all(&parts))
             }
             Pattern::Tuple(pats) => {
                 let Val::Tuple(vs) = val else { return None };

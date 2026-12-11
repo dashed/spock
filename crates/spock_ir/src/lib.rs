@@ -215,6 +215,13 @@ pub struct Field {
     pub span: Span,
 }
 
+impl Field {
+    /// Returns `true` if this is a `#field` ghost field.
+    pub fn is_ghost(&self) -> bool {
+        self.name.starts_with('#')
+    }
+}
+
 /// A constructor of a variant. Its payload is its fields, in order. A positional payload
 /// (`Some(T)`) has fields named `0`, `1`, and so on; a constructor without a payload has none.
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Eq)]
@@ -573,6 +580,8 @@ pub enum Pattern {
     Atom(TypeId, u32),
     /// A constructor and patterns for its payload, in order.
     Ctor(TypeId, u32, Vec<Pattern>),
+    /// A struct pattern: `State { a, b: p, .. }`, fields in declaration order.
+    Struct(TypeId, Vec<Pattern>),
     Tuple(Vec<Pattern>),
     /// Alternatives, which bind the same locals.
     Or(Vec<Pattern>),
@@ -1394,7 +1403,10 @@ fn drain(mut work: Vec<DropItem>) {
                 | Pattern::Str(_)
                 | Pattern::Bind(_)
                 | Pattern::Atom(..) => {}
-                Pattern::Ctor(_, _, items) | Pattern::Tuple(items) | Pattern::Or(items) => {
+                Pattern::Ctor(_, _, items)
+                | Pattern::Struct(_, items)
+                | Pattern::Tuple(items)
+                | Pattern::Or(items) => {
                     work.extend(items.into_iter().map(DropItem::Pattern));
                 }
             },

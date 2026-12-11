@@ -7482,6 +7482,9 @@ impl<'a> LowerCtx<'a> {
                     _ => Err(Ineligible::new("complex variant pattern not supported on GPU yet")),
                 }
             }
+            Pattern::Struct(_, _) => {
+                Err(Ineligible::new("struct destructuring pattern requires CPU checking"))
+            }
             Pattern::Tuple(ps) => {
                 let mut has_int = false;
                 let mut has_seq = false;
@@ -7790,6 +7793,9 @@ fn match_const_pat(pat: &Pattern, val: &Value, env: &mut [Binding]) -> bool {
         (Pattern::Int(a), Value::Int(b)) => a == b,
         (Pattern::Atom(t1, i1), Value::Atom(t2, i2)) => t1 == t2 && i1 == i2,
         (Pattern::Ctor(t1, c1, ps), Value::Ctor(t2, c2, vs)) if t1 == t2 && c1 == c2 => {
+            ps.iter().zip(vs).all(|(p, v)| match_const_pat(p, v, env))
+        }
+        (Pattern::Struct(t1, ps), Value::Struct(t2, vs)) if t1 == t2 => {
             ps.iter().zip(vs).all(|(p, v)| match_const_pat(p, v, env))
         }
         (Pattern::Tuple(ps), Value::Tuple(vs)) => {

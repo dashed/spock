@@ -1338,11 +1338,15 @@ impl<'p> Encoder<'p> {
         // placeholder self-call for exhaustiveness. Emit it as an uninterpreted function so
         // unreachable arms (e.g. `Option<fn(...)>` always `None`) do not abort SMT proving.
         if f.recursive && is_uninhabited_apply_fn(self.p, f) {
-            let param_sorts: Vec<String> = (0..f.params)
-                .map(|i| self.sort(f.locals[i as usize].ty))
-                .collect();
+            let param_sorts: Vec<String> =
+                (0..f.params).map(|i| self.sort(f.locals[i as usize].ty)).collect();
             let ret_sort = self.sort(f.ret);
-            writeln!(self.preamble, "(declare-fun fn_{} ({}) {ret_sort})", fid.0, param_sorts.join(" "));
+            writeln!(
+                self.preamble,
+                "(declare-fun fn_{} ({}) {ret_sort})",
+                fid.0,
+                param_sorts.join(" ")
+            );
             self.fn_defined.insert(fid);
             return Ok(());
         }
@@ -2094,6 +2098,20 @@ impl<'p> Encoder<'p> {
                 let fields = &ctors[*ci as usize].fields;
                 for (fi, (p, f)) in pats.iter().zip(fields.iter()).enumerate() {
                     let access = format!("(T_{}_c{ci}_f{fi} {scr})", tid.0);
+                    let c = self.pattern_match(p, &access, f.ty, bindings)?;
+                    if c != "true" {
+                        conds.push(c);
+                    }
+                }
+                smt_and(&conds)
+            }
+            Pattern::Struct(tid, pats) => {
+                let TypeDefKind::Struct(fields) = &self.p.types[tid.index()].kind else {
+                    unreachable!()
+                };
+                let mut conds = Vec::new();
+                for (fi, (p, f)) in pats.iter().zip(fields.iter()).enumerate() {
+                    let access = format!("(T_{}_f{fi} {scr})", tid.0);
                     let c = self.pattern_match(p, &access, f.ty, bindings)?;
                     if c != "true" {
                         conds.push(c);
@@ -5004,19 +5022,14 @@ impl<'a, 'p> ExprCtx<'a, 'p> {
             F::Neg => Ok(format!("(fp.neg {})", self.expr(&args[0])?)),
             F::Abs => Ok(format!("(fp.abs {})", self.expr(&args[0])?)),
             F::Min | F::Max => {
-                let Type::Float(ft) = self.enc.p.tys[args[0].ty.index()] else {
-                    unreachable!()
-                };
+                let Type::Float(ft) = self.enc.p.tys[args[0].ty.index()] else { unreachable!() };
                 let (eb, sb) = fp_dims(ft)?;
                 let a = self.expr(&args[0])?;
                 let b = self.expr(&args[1])?;
                 let va = self.enc.fresh("fa");
                 let vb = self.enc.fresh("fb");
-                let (op_name, zero_comb) = if op == F::Min {
-                    ("fp.min", "or")
-                } else {
-                    ("fp.max", "and")
-                };
+                let (op_name, zero_comb) =
+                    if op == F::Min { ("fp.min", "or") } else { ("fp.max", "and") };
                 Ok(format!(
                     "(let (({va} {a}) ({vb} {b})) (ite (and (fp.isZero {va}) (fp.isZero {vb})) (ite ({zero_comb} (fp.isNegative {va}) (fp.isNegative {vb})) (_ -zero {eb} {sb}) (_ +zero {eb} {sb})) ({op_name} {va} {vb})))"
                 ))

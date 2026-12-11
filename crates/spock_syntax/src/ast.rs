@@ -278,12 +278,22 @@ pub enum FnKind {
     Action,
 }
 
-/// A closure parameter: `x` or `x: T`.
+/// A closure parameter: `x`, `x: T`, `(a, b)`, or `State { x, .. }: State`.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ClosureParam {
-    pub name: Ident,
+    pub pattern: Pattern,
     pub ty: Option<TypeExpr>,
     pub span: Span,
+}
+
+impl ClosureParam {
+    /// If this parameter is a simple identifier `x`, returns that identifier.
+    pub fn as_ident(&self) -> Option<&Ident> {
+        match &self.pattern.kind {
+            PatternKind::Path(p) if p.segments.len() == 1 => Some(&p.segments[0]),
+            _ => None,
+        }
+    }
 }
 
 /// `fn f(self, x: T) -> R { .. }` or `action a(self, x: T) -> State { .. }`.
@@ -292,6 +302,7 @@ pub struct FnItem {
     pub is_spec: bool,
     pub kind: FnKind,
     pub name: Ident,
+    pub type_params: Vec<Ident>,
     /// Where `self` or `&self` is written, if it is.
     pub self_param: Option<SelfParam>,
     pub params: Vec<Param>,
@@ -507,11 +518,14 @@ pub enum ExprKind {
         set: Box<Expr>,
         outcome: Block,
     },
-    /// `|s: State, t: State| body`.
+    /// `|s: State| body` or `fn(x: Int) -> Int { body }`.
     Closure {
         params: Vec<ClosureParam>,
+        ret: Option<TypeExpr>,
         body: Box<Expr>,
     },
+    /// `expr?`: propagates `Err(e)` / `None` from `Result` or `Option`.
+    Try(Box<Expr>),
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -573,6 +587,7 @@ pub enum PathStep {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Arm {
     pub pattern: Pattern,
+    pub guard: Option<Expr>,
     pub body: Expr,
     pub span: Span,
 }
@@ -790,7 +805,8 @@ fn drain_expr(work: &mut Vec<DropNode>, kind: ExprKind) {
         }
         ExprKind::Field { base, .. }
         | ExprKind::Component { base, .. }
-        | ExprKind::Unary { operand: base, .. } => push_expr(work, *base),
+        | ExprKind::Unary { operand: base, .. }
+        | ExprKind::Try(base) => push_expr(work, *base),
         ExprKind::Index { base: a, index: b }
         | ExprKind::Binary { lhs: a, rhs: b, .. }
         | ExprKind::Range { lo: a, hi: b, .. } => {
@@ -806,6 +822,7 @@ fn drain_expr(work: &mut Vec<DropNode>, kind: ExprKind) {
             push_expr(work, *scrutinee);
             for arm in arms {
                 push_pattern(work, arm.pattern);
+                push_opt_expr(work, arm.guard.map(Box::new));
                 push_expr(work, arm.body);
             }
         }
@@ -818,11 +835,15 @@ fn drain_expr(work: &mut Vec<DropNode>, kind: ExprKind) {
             push_binders(work, binders);
             push_block(work, body);
         }
-        ExprKind::Closure { params, body } => {
+        ExprKind::Closure { params, ret, body } => {
             for p in params {
+                push_pattern(work, p.pattern);
                 if let Some(ty) = p.ty {
                     push_type(work, ty);
                 }
+            }
+            if let Some(r) = ret {
+                push_type(work, r);
             }
             push_expr(work, *body);
         }

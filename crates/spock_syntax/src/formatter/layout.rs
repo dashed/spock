@@ -243,6 +243,8 @@ impl<'a> Annotator<'a> {
                     | Punct::Star
                     | Punct::Slash
                     | Punct::Percent
+                    | Punct::Question
+                    | Punct::Hash
                     | Punct::Underscore => None,
                 };
                 if let Some(group) = kind {
@@ -636,7 +638,13 @@ impl<'a> Annotator<'a> {
                 self.work.push(Visit::Expr(target));
                 self.work.extend(args.iter().map(|a| Visit::Expr(&a.value)));
             }
-            ExprKind::Method { receiver, args, .. } => {
+            ExprKind::Method { receiver, method, args } => {
+                if matches!(method.text.as_str(), "any" | "all")
+                    && let Ok(paren) =
+                        self.punct(Span { lo: method.span.hi, hi: e.span.hi }, Punct::LParen)
+                {
+                    self.layout.tokens[paren].glue_left = true;
+                }
                 self.record_receiver(receiver);
                 self.work.push(Visit::Expr(receiver));
                 self.work.extend(args.iter().map(|a| Visit::Expr(&a.value)));
@@ -672,7 +680,10 @@ impl<'a> Annotator<'a> {
                 self.work.push(Visit::Expr(set));
                 self.work.push(Visit::Block(outcome));
             }
-            ExprKind::Closure { params, body } => self.closure(e.span, params, body)?,
+            ExprKind::Closure { params, ret, body } => {
+                self.closure(e.span, params, ret.as_ref(), body)?
+            }
+            ExprKind::Try(inner) => self.work.push(Visit::Expr(inner)),
         }
         Ok(())
     }
@@ -821,6 +832,9 @@ impl<'a> Annotator<'a> {
         for arm in arms {
             self.boundary(arm.pattern.span.lo, Break::Line);
             self.work.push(Visit::Pattern(&arm.pattern));
+            if let Some(guard) = &arm.guard {
+                self.work.push(Visit::Expr(guard));
+            }
             self.work.push(Visit::Expr(&arm.body));
         }
         Ok(())
@@ -830,6 +844,7 @@ impl<'a> Annotator<'a> {
         &mut self,
         span: Span,
         params: &'a [crate::ast::ClosureParam],
+        ret: Option<&'a TypeExpr>,
         body: &'a Expr,
     ) -> Result<(), Diagnostic> {
         if let Ok(open) = self.punct(Span { lo: span.lo, hi: body.span.lo }, Punct::Pipe) {
@@ -844,9 +859,13 @@ impl<'a> Annotator<'a> {
             self.layout.tokens[close].closure = Some(ClosurePipe::Close);
         }
         for p in params {
+            self.work.push(Visit::Pattern(&p.pattern));
             if let Some(ty) = &p.ty {
                 self.work.push(Visit::Type(ty));
             }
+        }
+        if let Some(ret) = ret {
+            self.work.push(Visit::Type(ret));
         }
         self.work.push(Visit::Expr(body));
         Ok(())
@@ -860,6 +879,11 @@ impl<'a> Annotator<'a> {
             Visit::Pattern(p) => self.pattern(p),
             Visit::Block(b) => self.block(b),
             Visit::Function(f) => {
+                if !f.type_params.is_empty() {
+                    let paren =
+                        self.punct(Span { lo: f.name.span.hi, hi: f.body.span.lo }, Punct::LParen)?;
+                    self.angle_group(Span { lo: f.name.span.hi, hi: self.tokens[paren].span.lo })?;
+                }
                 if let Some(sp) = f.self_param
                     && sp.mode == crate::ast::SelfMode::Borrow
                 {

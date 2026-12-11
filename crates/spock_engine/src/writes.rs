@@ -378,7 +378,7 @@ fn renumber_pattern(p: &mut spock_ir::Pattern, offset: u32) {
     use spock_ir::Pattern;
     match p {
         Pattern::Bind(l) => l.0 += offset,
-        Pattern::Ctor(_, _, ps) | Pattern::Tuple(ps) | Pattern::Or(ps) => {
+        Pattern::Ctor(_, _, ps) | Pattern::Struct(_, ps) | Pattern::Tuple(ps) | Pattern::Or(ps) => {
             ps.iter_mut().for_each(|p| renumber_pattern(p, offset))
         }
         _ => {}

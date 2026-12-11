@@ -123,9 +123,9 @@ impl<'a> Lowerer<'a> {
                 Type::Tuple(es) => es.into_iter().any(|e| go(this, e, seen)),
                 Type::Def(id) => match this.program.types[id.index()].kind.clone() {
                     TypeDefKind::Struct(fields) => fields.into_iter().any(|f| go(this, f.ty, seen)),
-                    TypeDefKind::Variant(ctors) => {
-                        ctors.into_iter().any(|c| c.fields.into_iter().any(|f| go(this, f.ty, seen)))
-                    }
+                    TypeDefKind::Variant(ctors) => ctors
+                        .into_iter()
+                        .any(|c| c.fields.into_iter().any(|f| go(this, f.ty, seen))),
                     TypeDefKind::Atoms(_) | TypeDefKind::Abstract => false,
                 },
                 _ => false,
@@ -134,36 +134,54 @@ impl<'a> Lowerer<'a> {
         go(self, ty, &mut std::collections::HashSet::new())
     }
 
-    /// Lowers a first-class closure expression `|p0, p1| body` (or `|p0: T| body`, `|| body`)
+    /// Lowers a first-class closure expression `|p0, p1| body` or `fn(p0: T) -> R { body }`
     /// into a constructor of its defunctionalized variant `__Fn_N`.
     pub(super) fn lower_closure_expr(
         &mut self,
         b: &mut Body,
         params: &[ast::ClosureParam],
+        ret: Option<&ast::TypeExpr>,
         body: &Expr,
         want: Option<Ty>,
         span: Span,
     ) -> R<ir::Expr> {
         let want_sig =
             want.and_then(|w| self.fn_type_index(w)).map(|i| self.fn_types[i].sig.clone());
+        let param_hints = want_sig.as_ref().map(|s| s.params.as_slice());
+        let ret_hint = want_sig.as_ref().map(|s| s.ret);
+        self.lower_closure_expr_hints(b, params, ret, body, param_hints, ret_hint, span)
+    }
 
-        if let Some(ref sig) = want_sig
-            && sig.params.len() != params.len()
+    /// Lowers a closure with optional parameter-type hints (even when the return type is not yet
+    /// known, as in `xs.map(fn(x) { x + 1 })` or generic `fn` inference).
+    #[allow(clippy::too_many_arguments)]
+    pub(super) fn lower_closure_expr_hints(
+        &mut self,
+        b: &mut Body,
+        params: &[ast::ClosureParam],
+        ret: Option<&ast::TypeExpr>,
+        body: &Expr,
+        param_hints: Option<&[Ty]>,
+        ret_hint: Option<Ty>,
+        span: Span,
+    ) -> R<ir::Expr> {
+        if let Some(hints) = param_hints
+            && hints.len() != params.len()
         {
             return err(
                 span,
                 format!(
                     "expected a function of {} parameter(s), found {}",
-                    sig.params.len(),
+                    hints.len(),
                     params.len()
                 ),
             );
         }
 
-        // Resolve each closure parameter's type from its explicit annotation or `want`.
+        // Resolve each closure parameter's type from its explicit annotation or `param_hints`.
         let mut param_tys = Vec::with_capacity(params.len());
         for (i, p) in params.iter().enumerate() {
-            let pty = match (&p.ty, want_sig.as_ref().and_then(|s| s.params.get(i).copied())) {
+            let pty = match (&p.ty, param_hints.and_then(|s| s.get(i).copied())) {
                 (Some(ann), Some(expected)) => {
                     let t = self.ty(ann)?;
                     self.expect_ty(t, expected, ann.span)?;
@@ -172,11 +190,14 @@ impl<'a> Lowerer<'a> {
                 (Some(ann), None) => self.ty(ann)?,
                 (None, Some(expected)) => expected,
                 (None, None) => {
+                    let hint = p
+                        .as_ident()
+                        .map(|id| format!("parameter `{}`", id.text))
+                        .unwrap_or_else(|| "this closure parameter".to_owned());
                     return err(
                         p.span,
                         format!(
-                            "closure parameter `{}` needs a type annotation here (e.g. `|{}: Int| ...`)",
-                            p.name.text, p.name.text
+                            "{hint} needs a type annotation here (e.g. `fn(x: Int) {{ ... }}`)"
                         ),
                     );
                 }
@@ -185,8 +206,10 @@ impl<'a> Lowerer<'a> {
         }
 
         // Collect captured outer locals, excluding names shadowed by the closure's own parameters.
-        let param_names: std::collections::HashSet<&str> =
-            params.iter().map(|p| p.name.text.as_str()).collect();
+        let mut param_names: std::collections::HashSet<&str> = std::collections::HashSet::new();
+        for p in params {
+            pattern_bound_names(&p.pattern, &mut param_names);
+        }
         let mut raw_captures: Vec<(String, LocalId)> = self
             .captures(b, body)
             .into_iter()
@@ -206,8 +229,14 @@ impl<'a> Lowerer<'a> {
         // Build inner Body: [p0, .., pk, cap0, .., capm]
         let mut inner = self.body(Ctx::Fn);
         inner.owner = b.owner;
-        for (p, &pty) in params.iter().zip(&param_tys) {
-            inner.bind(&p.name.text, pty, p.name.span);
+        let mut destructure_params: Vec<(usize, LocalId, Ty)> = Vec::new();
+        for (i, (p, &pty)) in params.iter().zip(&param_tys).enumerate() {
+            if let Some(id) = p.as_ident() {
+                inner.bind(&id.text, pty, id.span);
+            } else {
+                let raw = inner.bind(&format!("__arg_{i}"), pty, p.span);
+                destructure_params.push((i, raw, pty));
+            }
         }
         let mut capture_tys = Vec::with_capacity(raw_captures.len());
         let mut capture_args = Vec::with_capacity(raw_captures.len());
@@ -215,17 +244,44 @@ impl<'a> Lowerer<'a> {
             let cap_ty = b.ty(*outer_id);
             let inner_id = inner.bind(cap_name, cap_ty, span);
             if cap_name == "self" {
-                // Keep `inner.has_self` false unless `self` is LocalId(0); instead rewrite
-                // `SelfValue` lookup via `self_local`? Simpler: bind `"self"` in scope and handle
-                // it cleanly in `ExprKind::SelfValue`!
                 inner.self_capture = Some(inner_id);
             }
             capture_tys.push(cap_ty);
             capture_args.push(self.mk(ir::ExprKind::Local(*outer_id), cap_ty, span));
         }
 
-        let want_ret = want_sig.as_ref().map(|s| s.ret);
-        let mut lowered_body = self.expr(&mut inner, body, want_ret)?;
+        let mut param_lets = Vec::new();
+        for (i, raw_id, pty) in destructure_params {
+            let p = &params[i];
+            let val = self.mk(ir::ExprKind::Local(raw_id), pty, p.span);
+            param_lets.extend(self.let_pattern(&mut inner, &p.pattern, val, p.span)?);
+        }
+
+        let explicit_ret = match ret {
+            Some(r) => Some(self.ty(r)?),
+            None => None,
+        };
+        let want_ret = match (explicit_ret, ret_hint) {
+            (Some(exp), Some(expected)) => {
+                self.expect_ty(exp, expected, ret.unwrap().span)?;
+                Some(expected)
+            }
+            (Some(exp), None) => Some(exp),
+            (None, Some(expected)) => Some(expected),
+            (None, None) => None,
+        };
+        let lowered_body = if super::try_op::expr_has_try(body) {
+            let Some(rt) = want_ret else {
+                return err(
+                    body.span,
+                    "`?` in a closure requires an explicit or inferred `Result`/`Option` return type",
+                );
+            };
+            self.lower_try_fn_body(&mut inner, body, rt)?
+        } else {
+            self.expr(&mut inner, body, want_ret)?
+        };
+        let mut lowered_body = super::with_lets(param_lets, lowered_body);
         let ret_ty = match want_ret {
             Some(expected) => {
                 self.expect_ty(lowered_body.ty, expected, body.span)?;
@@ -370,6 +426,95 @@ impl<'a> Lowerer<'a> {
         lowered.push(callee_ir);
         lowered.extend(self.call_args(b, args, &params, "function value", span)?);
         Ok(self.mk(ir::ExprKind::Call(apply_fn, lowered), ret, span))
+    }
+
+    /// Emits `Call(__apply_N, [callee_ir, arg_irs..])` for already-lowered IR arguments.
+    pub(super) fn lower_fn_value_call_ir(
+        &self,
+        callee_ir: ir::Expr,
+        arg_irs: Vec<ir::Expr>,
+        span: Span,
+    ) -> ir::Expr {
+        let idx = self.fn_type_index(callee_ir.ty).expect("fn value");
+        let entry = &self.fn_types[idx];
+        let mut lowered = Vec::with_capacity(1 + arg_irs.len());
+        lowered.push(callee_ir);
+        lowered.extend(arg_irs);
+        self.mk(ir::ExprKind::Call(entry.apply_fn, lowered), entry.sig.ret, span)
+    }
+
+    /// Lowers a callable argument (a closure `fn(x) { ... }` / `|x| ...`, a named function
+    /// `double`, a monomorphized generic function `id::<Int>`, or a local/field of function type)
+    /// given expected parameter types `param_tys` and optional return type `ret_hint`.
+    /// Returns `(fn_value_expr, return_ty)`.
+    pub(super) fn lower_callable_arg(
+        &mut self,
+        b: &mut Body,
+        arg: &Expr,
+        param_tys: &[Ty],
+        ret_hint: Option<Ty>,
+    ) -> R<(ir::Expr, Ty)> {
+        let span = arg.span;
+        let lowered = match &arg.kind {
+            ast::ExprKind::Closure { params, ret, body } => self.lower_closure_expr_hints(
+                b,
+                params,
+                ret.as_ref(),
+                body,
+                Some(param_tys),
+                ret_hint,
+                span,
+            )?,
+            ast::ExprKind::Path(path) => {
+                // First check locals (could hold a `fn(...) -> ...` value).
+                if let [name] = path.segments.as_slice()
+                    && let Some(local) = b.lookup(&name.text)
+                {
+                    let ty = b.ty(local);
+                    self.mk(ir::ExprKind::Local(local), ty, span)
+                } else {
+                    // Check named pure functions even when `ret_hint` is `None`.
+                    let key = self.qualify(path);
+                    if let Some(super::Callable::Fn { id, params, ret }) =
+                        self.callables.get(&key).cloned()
+                    {
+                        self.lower_fn_ref_expr(id, params, ret, span)
+                    } else if self.generic_fns.contains_key(&key) {
+                        // Try to instantiate generic `fn` from `param_tys` + `ret_hint`!
+                        self.instantiate_generic_fn_as_value(&key, param_tys, ret_hint, span)?
+                    } else {
+                        let want =
+                            ret_hint.map(|r| self.intern_fn_type(param_tys.to_vec(), r, span));
+                        self.expr(b, arg, want)?
+                    }
+                }
+            }
+            _ => {
+                let want = ret_hint.map(|r| self.intern_fn_type(param_tys.to_vec(), r, span));
+                self.expr(b, arg, want)?
+            }
+        };
+        let Some(idx) = self.fn_type_index(lowered.ty) else {
+            return err(span, format!("expected a function, found {}", self.show(lowered.ty)));
+        };
+        let sig = self.fn_types[idx].sig.clone();
+        if sig.params.len() != param_tys.len() {
+            return err(
+                span,
+                format!(
+                    "expected a function of {} parameter(s), found {}",
+                    param_tys.len(),
+                    sig.params.len()
+                ),
+            );
+        }
+        for (&got, &want_p) in sig.params.iter().zip(param_tys.iter()) {
+            self.expect_ty(got, want_p, span)?;
+        }
+        if let Some(rh) = ret_hint {
+            self.expect_ty(sig.ret, rh, span)?;
+        }
+        Ok((lowered, sig.ret))
     }
 
     /// Populates every synthetic `__apply_N` function body with a `match` over all lowered
@@ -569,10 +714,43 @@ fn remap_pattern(p: &mut ir::Pattern, map: &[LocalId]) {
         | P::Char(_)
         | P::Str(_) => {}
         P::Bind(id) => *id = map[id.index()],
-        P::Ctor(_, _, ps) | P::Tuple(ps) | P::Or(ps) => {
+        P::Ctor(_, _, ps) | P::Struct(_, ps) | P::Tuple(ps) | P::Or(ps) => {
             for sub in ps {
                 remap_pattern(sub, map);
             }
         }
+    }
+}
+
+/// Collects all identifier names bound by an AST pattern (used to avoid capturing shadowed locals).
+pub(super) fn pattern_bound_names<'a>(
+    p: &'a ast::Pattern,
+    out: &mut std::collections::HashSet<&'a str>,
+) {
+    match &p.kind {
+        ast::PatternKind::Path(path) if path.segments.len() == 1 => {
+            out.insert(path.segments[0].text.as_str());
+        }
+        ast::PatternKind::Tuple(ps) | ast::PatternKind::Or(ps) => {
+            for sub in ps {
+                pattern_bound_names(sub, out);
+            }
+        }
+        ast::PatternKind::Positional(_, items) => {
+            for sub in items {
+                pattern_bound_names(sub, out);
+            }
+        }
+        ast::PatternKind::Named { fields, .. } => {
+            for (ident, sub) in fields {
+                match sub {
+                    Some(sub) => pattern_bound_names(sub, out),
+                    None => {
+                        out.insert(ident.text.strip_prefix('#').unwrap_or(ident.text.as_str()));
+                    }
+                }
+            }
+        }
+        _ => {}
     }
 }

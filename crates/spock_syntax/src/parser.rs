@@ -234,6 +234,7 @@ struct FnHeader {
     is_spec: bool,
     kind: FnKind,
     name: Ident,
+    type_params: Vec<Ident>,
     self_param: Option<SelfParam>,
     params: Vec<Param>,
     ret: TypeExpr,
@@ -622,7 +623,16 @@ impl Parser {
         let payload = if self.eat(Punct::LParen) {
             Payload::Positional(self.list(Punct::Comma, Punct::RParen, |p| p.type_expr())?)
         } else if self.eat(Punct::LBrace) {
-            Payload::Named(self.list(Punct::Comma, Punct::RBrace, |p| p.field_decl())?)
+            let fields = self.list(Punct::Comma, Punct::RBrace, |p| p.field_decl())?;
+            for f in &fields {
+                if f.name.text.starts_with('#') {
+                    return Err(Diagnostic::new(
+                        f.name.span,
+                        "ghost fields (`#field`) are only allowed on structs, not variant constructors",
+                    ));
+                }
+            }
+            Payload::Named(fields)
         } else {
             Payload::None
         };
@@ -630,8 +640,19 @@ impl Parser {
         Ok(CtorDecl { name, payload, span })
     }
 
+    /// Parses a field name, allowing an optional leading `#` for ghost fields (`#history`).
+    fn field_name(&mut self, what: &str) -> Result<Ident> {
+        if self.eat(Punct::Hash) {
+            let h = self.prev_span();
+            let ident = self.ident(what)?;
+            Ok(Ident { text: format!("#{}", ident.text), span: h.to(ident.span) })
+        } else {
+            self.ident(what)
+        }
+    }
+
     fn field_decl(&mut self) -> Result<FieldDecl> {
-        let name = self.ident("a field")?;
+        let name = self.field_name("a field")?;
         self.expect(Punct::Colon).map_err(|_| {
             Diagnostic::new(
                 self.span(),
@@ -737,6 +758,7 @@ impl Parser {
             FnKind::Action
         };
         let name = self.ident("a name")?;
+        let type_params = self.type_params()?;
         self.expect(Punct::LParen)?;
         let mut self_param = None;
         if self.at(Punct::Amp) && *self.peek_at(1) == Tok::Keyword(Keyword::SelfValue) {
@@ -766,7 +788,7 @@ impl Parser {
         }
         self.bump();
         let ret = self.type_expr()?;
-        Ok(FnHeader { is_spec, kind, name, self_param, params, ret })
+        Ok(FnHeader { is_spec, kind, name, type_params, self_param, params, ret })
     }
 
     fn fn_item(&mut self) -> Result<FnItem> {
@@ -777,6 +799,7 @@ impl Parser {
             is_spec: h.is_spec,
             kind: h.kind,
             name: h.name,
+            type_params: h.type_params,
             self_param: h.self_param,
             params: h.params,
             ret: h.ret,
@@ -1192,7 +1215,11 @@ impl Parser {
         let saved_depth = self.depth;
         let res = (|| {
             let mut expr = self.primary(r)?;
-            while self.at(Punct::Dot) || self.at(Punct::LBracket) || self.at(Punct::LParen) {
+            while self.at(Punct::Dot)
+                || self.at(Punct::LBracket)
+                || self.at(Punct::LParen)
+                || self.at(Punct::Question)
+            {
                 if self.depth + COST_EXPR > MAX_EXPR_DEPTH {
                     return Err(self.too_deep(self.span(), "expression"));
                 }
@@ -1236,7 +1263,24 @@ impl Parser {
                     span: start.to(second_span),
                 });
             }
-            let name = self.ident("a field or a method")?;
+            if self.eat(Punct::Hash) {
+                let h = self.prev_span();
+                let ident = self.ident("a ghost field")?;
+                let field = Ident { text: format!("#{}", ident.text), span: h.to(ident.span) };
+                let span = start.to(field.span);
+                return Ok(Expr { kind: ExprKind::Field { base: Box::new(expr), field }, span });
+            }
+            let name = match self.peek() {
+                Tok::Keyword(Keyword::Any) => {
+                    let span = self.bump().span;
+                    Ident { text: "any".to_owned(), span }
+                }
+                Tok::Keyword(Keyword::All) => {
+                    let span = self.bump().span;
+                    Ident { text: "all".to_owned(), span }
+                }
+                _ => self.ident("a field or a method")?,
+            };
             if self.eat(Punct::LParen) {
                 let args = self.args()?;
                 let kind = ExprKind::Method { receiver: Box::new(expr), method: name, args };
@@ -1251,6 +1295,12 @@ impl Parser {
             return Ok(Expr {
                 kind: ExprKind::Index { base: Box::new(expr), index: Box::new(index) },
                 span: start.to(end),
+            });
+        }
+        if self.eat(Punct::Question) {
+            return Ok(Expr {
+                kind: ExprKind::Try(Box::new(expr)),
+                span: start.to(self.prev_span()),
             });
         }
         self.bump();
@@ -1431,6 +1481,7 @@ impl Parser {
             }
             Tok::Punct(Punct::Pipe) => self.closure(),
             Tok::Punct(Punct::OrOr) => self.empty_closure(),
+            Tok::Keyword(Keyword::Fn) => self.fn_closure(),
             Tok::Keyword(Keyword::If) => self.if_expr(),
             Tok::Keyword(Keyword::Match) => self.match_expr(),
             Tok::Keyword(Keyword::All) => {
@@ -1551,7 +1602,7 @@ impl Parser {
                     "`..base` comes first: `S { ..base, f: e }`",
                 ));
             }
-            let name = self.ident("a field")?;
+            let name = self.field_name("a field")?;
             let value = if self.eat(Punct::Colon) { Some(self.expr()?) } else { None };
             fields.push((name, value));
             if !self.eat(Punct::Comma) {
@@ -1564,14 +1615,14 @@ impl Parser {
     }
 
     fn closure_param(&mut self) -> Result<ClosureParam> {
-        let name = self.ident("a parameter")?;
+        let pattern = self.pattern_one()?;
         if self.eat(Punct::Colon) {
             let ty = self.type_expr()?;
-            let span = name.span.to(ty.span);
-            Ok(ClosureParam { name, ty: Some(ty), span })
+            let span = pattern.span.to(ty.span);
+            Ok(ClosureParam { pattern, ty: Some(ty), span })
         } else {
-            let span = name.span;
-            Ok(ClosureParam { name, ty: None, span })
+            let span = pattern.span;
+            Ok(ClosureParam { pattern, ty: None, span })
         }
     }
 
@@ -1581,7 +1632,7 @@ impl Parser {
         let body = self.expr()?;
         Ok(Expr {
             span: start.to(body.span),
-            kind: ExprKind::Closure { params, body: Box::new(body) },
+            kind: ExprKind::Closure { params, ret: None, body: Box::new(body) },
         })
     }
 
@@ -1590,7 +1641,25 @@ impl Parser {
         let body = self.expr()?;
         Ok(Expr {
             span: start.to(body.span),
-            kind: ExprKind::Closure { params: Vec::new(), body: Box::new(body) },
+            kind: ExprKind::Closure { params: Vec::new(), ret: None, body: Box::new(body) },
+        })
+    }
+
+    /// `fn(x, y: Int) -> Int { ... }` anonymous function expression.
+    fn fn_closure(&mut self) -> Result<Expr> {
+        let start = self.expect_kw(Keyword::Fn)?;
+        self.expect(Punct::LParen)?;
+        let params = self.list(Punct::Comma, Punct::RParen, |p| p.closure_param())?;
+        let ret = if self.eat(Punct::Arrow) { Some(self.type_expr()?) } else { None };
+        let block = self.block()?;
+        let end = block.span;
+        Ok(Expr {
+            span: start.to(end),
+            kind: ExprKind::Closure {
+                params,
+                ret,
+                body: Box::new(Expr { kind: ExprKind::Block(block), span: end }),
+            },
         })
     }
 
@@ -1640,11 +1709,12 @@ impl Parser {
             let mut arms = Vec::new();
             while !p.eat(Punct::RBrace) {
                 let pattern = p.pattern()?;
+                let guard = if p.eat_kw(Keyword::If) { Some(p.expr()?) } else { None };
                 p.expect(Punct::FatArrow)?;
                 let block_body = p.at(Punct::LBrace);
                 let body = p.branch()?;
                 let span = pattern.span.to(body.span);
-                arms.push(Arm { pattern, body, span });
+                arms.push(Arm { pattern, guard, body, span });
                 if !p.eat(Punct::Comma) && !block_body && !p.at(Punct::RBrace) {
                     return Err(p.unexpected("`,` or `}`"));
                 }
@@ -1818,7 +1888,7 @@ impl Parser {
                             self.expect(Punct::RBrace)?;
                             break;
                         }
-                        let name = self.ident("a field")?;
+                        let name = self.field_name("a field")?;
                         let sub = if self.eat(Punct::Colon) { Some(self.pattern()?) } else { None };
                         fields.push((name, sub));
                         if !self.eat(Punct::Comma) {

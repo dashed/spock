@@ -2071,6 +2071,19 @@ impl<'p, 'h, 's> Compiler<'p, 'h, 's> {
                     self.pattern(sub, r, decl.fields[j].ty, scope, fail)?;
                 }
             }
+            Pattern::Struct(id, items) => {
+                let TypeDefKind::Struct(fields) = &p.def(*id).kind else {
+                    return Err(self.error("a struct pattern on a non-struct type"));
+                };
+                for (j, sub) in items.iter().enumerate() {
+                    if matches!(sub, Pattern::Wild) {
+                        continue;
+                    }
+                    let r = self.reg();
+                    self.emit(Inst::Field { dst: r, src: v, index: j as u32 });
+                    self.pattern(sub, r, fields[j].ty, scope, fail)?;
+                }
+            }
             Pattern::Tuple(items) => {
                 let Type::Tuple(tys) = p.ty(ty) else {
                     return Err(self.error("a tuple pattern on a value that isn't a tuple"));
@@ -2290,7 +2303,7 @@ fn domain_mentions(d: &Domain, local: LocalId) -> bool {
 fn pattern_binds(p: &Pattern, local: LocalId) -> bool {
     match p {
         Pattern::Bind(l) => *l == local,
-        Pattern::Tuple(ps) | Pattern::Ctor(_, _, ps) | Pattern::Or(ps) => {
+        Pattern::Struct(_, ps) | Pattern::Tuple(ps) | Pattern::Ctor(_, _, ps) | Pattern::Or(ps) => {
             ps.iter().any(|p| pattern_binds(p, local))
         }
         Pattern::Wild
