@@ -105,6 +105,35 @@ impl<'a> Lowerer<'a> {
         self.fn_type_by_ty.get(&ty).copied()
     }
 
+    /// Returns `true` if `ty` is a defunctionalized function type or contains one anywhere inside
+    /// a compound type. Function types cannot be enumerated as unguarded type domains (`all f: T`,
+    /// `any f: T`, etc.) because their synthetic `__Fn_N` variant only holds closure sites present
+    /// in the current program.
+    pub(super) fn ty_contains_fn(&self, ty: Ty) -> bool {
+        fn go(this: &Lowerer<'_>, ty: Ty, seen: &mut std::collections::HashSet<Ty>) -> bool {
+            if !seen.insert(ty) {
+                return false;
+            }
+            if this.fn_type_index(ty).is_some() {
+                return true;
+            }
+            match this.program.ty(ty).clone() {
+                Type::Set(e) | Type::Seq(e) => go(this, e, seen),
+                Type::Map(k, v) => go(this, k, seen) || go(this, v, seen),
+                Type::Tuple(es) => es.into_iter().any(|e| go(this, e, seen)),
+                Type::Def(id) => match this.program.types[id.index()].kind.clone() {
+                    TypeDefKind::Struct(fields) => fields.into_iter().any(|f| go(this, f.ty, seen)),
+                    TypeDefKind::Variant(ctors) => {
+                        ctors.into_iter().any(|c| c.fields.into_iter().any(|f| go(this, f.ty, seen)))
+                    }
+                    TypeDefKind::Atoms(_) | TypeDefKind::Abstract => false,
+                },
+                _ => false,
+            }
+        }
+        go(self, ty, &mut std::collections::HashSet::new())
+    }
+
     /// Lowers a first-class closure expression `|p0, p1| body` (or `|p0: T| body`, `|| body`)
     /// into a constructor of its defunctionalized variant `__Fn_N`.
     pub(super) fn lower_closure_expr(

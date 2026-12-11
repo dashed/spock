@@ -975,12 +975,12 @@ impl<'p> Encoder<'p> {
                     continue;
                 }
                 let need = match &self.p.tys[i] {
-                    Type::Bool | Type::Int | Type::BitVec(_) | Type::Float(_) | Type::String => {
-                        false
-                    }
+                    Type::Bool | Type::Int | Type::BitVec(_) | Type::Float(_) => false,
                     // A `Nat` has no upper bound here: only `0 <= x` (RFD0018).
                     // A `Char` is a Unicode scalar value (`0..=0x10FFFF` excluding surrogates).
-                    Type::Range { .. } | Type::Nat | Type::Char => true,
+                    // A `String` must exclude UTF-16 surrogate code points (`0xD800..=0xDFFF`)
+                    // which SMT-LIB 2.6 string theory otherwise admits.
+                    Type::Range { .. } | Type::Nat | Type::Char | Type::String => true,
                     Type::Set(e) | Type::Seq(e) => flags[e.index()],
                     Type::Map(k, v) => flags[k.index()] || flags[v.index()],
                     Type::Tuple(es) => es.iter().any(|e| flags[e.index()]),
@@ -1088,10 +1088,13 @@ impl<'p> Encoder<'p> {
     fn typeok_expr(&self, ty: Ty, var: &str) -> String {
         match &self.p.tys[ty.index()] {
             Type::BitVec(_) => unreachable!("{BITVEC_UNSUPPORTED}"),
-            Type::Bool | Type::Int | Type::Float(_) | Type::String => "true".to_owned(),
+            Type::Bool | Type::Int | Type::Float(_) => "true".to_owned(),
             Type::Nat => format!("(<= 0 {var})"),
             Type::Char => format!(
                 "(and (<= 0 {var}) (<= {var} 1114111) (not (and (<= 55296 {var}) (<= {var} 57343))))"
+            ),
+            Type::String => format!(
+                "(str.in_re {var} (re.* (re.union (re.range \"\\u{{0}}\" \"\\u{{d7ff}}\") (re.range \"\\u{{e000}}\" \"\\u{{2ffff}}\"))))"
             ),
             Type::Range { lo, hi } => format!("(and (<= c_{} {var}) (<= {var} c_{}))", lo.0, hi.0),
             Type::Set(e) => {
@@ -1331,6 +1334,18 @@ impl<'p> Encoder<'p> {
         }
         visited[fid.index()] = true;
         let f = &self.p.fns[fid.index()];
+        // An uninhabited defunctionalized `__apply_N` (whose only ctor is `__Empty`) has a
+        // placeholder self-call for exhaustiveness. Emit it as an uninterpreted function so
+        // unreachable arms (e.g. `Option<fn(...)>` always `None`) do not abort SMT proving.
+        if f.recursive && is_uninhabited_apply_fn(self.p, f) {
+            let param_sorts: Vec<String> = (0..f.params)
+                .map(|i| self.sort(f.locals[i as usize].ty))
+                .collect();
+            let ret_sort = self.sort(f.ret);
+            writeln!(self.preamble, "(declare-fun fn_{} ({}) {ret_sort})", fid.0, param_sorts.join(" "));
+            self.fn_defined.insert(fid);
+            return Ok(());
+        }
         if f.recursive || expr_needs_skolem(&f.body) {
             return Ok(());
         }
@@ -1935,7 +1950,7 @@ impl<'p> Encoder<'p> {
                 let mut prior_missed = Vec::new();
                 for (pat, body) in arms {
                     let mut arm_env = env.clone();
-                    let cond = self.pattern_match(pat, &sname, scrutinee.ty, &mut arm_env);
+                    let cond = self.pattern_match(pat, &sname, scrutinee.ty, &mut arm_env)?;
                     if !matches!(body, Step::Stop) {
                         let mut arm_st = base.clone();
                         for prev in &prior_missed {
@@ -2057,8 +2072,8 @@ impl<'p> Encoder<'p> {
         scr: &str,
         ty: Ty,
         bindings: &mut FxHashMap<LocalId, String>,
-    ) -> String {
-        match pat {
+    ) -> Result<String, EncodeError> {
+        Ok(match pat {
             Pattern::Wild => "true".to_owned(),
             Pattern::Bind(id) => {
                 bindings.insert(*id, scr.to_owned());
@@ -2068,7 +2083,7 @@ impl<'p> Encoder<'p> {
             Pattern::BitVec(_) => unreachable!("{BITVEC_UNSUPPORTED}"),
             Pattern::Int(n) => format!("(= {scr} {})", smt_int(*n)),
             Pattern::Char(c) => format!("(= {scr} {})", *c as u32),
-            Pattern::Str(s) => format!("(= {scr} {})", smt_string(s)),
+            Pattern::Str(s) => format!("(= {scr} {})", smt_string_checked(s, None)?),
             Pattern::Float(v) => format!("(= {scr} {})", smt_float(*v)),
             Pattern::Atom(tid, a) => format!("(= {scr} T_{}_a{a})", tid.0),
             Pattern::Ctor(tid, ci, pats) => {
@@ -2079,7 +2094,7 @@ impl<'p> Encoder<'p> {
                 let fields = &ctors[*ci as usize].fields;
                 for (fi, (p, f)) in pats.iter().zip(fields.iter()).enumerate() {
                     let access = format!("(T_{}_c{ci}_f{fi} {scr})", tid.0);
-                    let c = self.pattern_match(p, &access, f.ty, bindings);
+                    let c = self.pattern_match(p, &access, f.ty, bindings)?;
                     if c != "true" {
                         conds.push(c);
                     }
@@ -2092,7 +2107,7 @@ impl<'p> Encoder<'p> {
                 let mut conds = Vec::new();
                 for (i, (p, &et)) in pats.iter().zip(elems.iter()).enumerate() {
                     let access = format!("(tup_{ct}_{i} {scr})");
-                    let c = self.pattern_match(p, &access, et, bindings);
+                    let c = self.pattern_match(p, &access, et, bindings)?;
                     if c != "true" {
                         conds.push(c);
                     }
@@ -2105,7 +2120,7 @@ impl<'p> Encoder<'p> {
                 let mut alt_bindings: Vec<(String, FxHashMap<LocalId, String>)> = Vec::new();
                 for p in pats {
                     let mut b = FxHashMap::default();
-                    let c = self.pattern_match(p, scr, ty, &mut b);
+                    let c = self.pattern_match(p, scr, ty, &mut b)?;
                     alts.push(c.clone());
                     alt_bindings.push((c, b));
                 }
@@ -2120,7 +2135,7 @@ impl<'p> Encoder<'p> {
                 }
                 smt_or(&alts)
             }
-        }
+        })
     }
 
     /// Enumerates all values of `ty` ONLY when they cover the entire SMT sort (i.e. NO `Range`
@@ -2310,7 +2325,9 @@ impl<'p> Encoder<'p> {
             Type::Bool => Some(format!("(and (not {a}) {b})")),
             Type::Int | Type::Nat | Type::Range { .. } | Type::Char => Some(format!("(< {a} {b})")),
             Type::String => Some(format!("(str.< {a} {b})")),
-            Type::Float(_) => Some(format!("(fp.lt {a} {b})")),
+            Type::Float(_) => Some(format!(
+                "(or (and (not (fp.isNaN {a})) (fp.isNaN {b})) (fp.lt {a} {b}) (and (fp.isZero {a}) (fp.isZero {b}) (fp.isNegative {a}) (fp.isPositive {b})))"
+            )),
             Type::Tuple(es) => {
                 let ct = self.canon(ty).0;
                 let fields: Vec<(Ty, String, String)> = es
@@ -3238,7 +3255,7 @@ impl<'a, 'p> ExprCtx<'a, 'p> {
             ExprKind::BitVec(_) => Err(bitvec_error(Some(e.span))),
             ExprKind::Int(n) => Ok(smt_int(*n)),
             ExprKind::Char(c) => Ok((*c as u32).to_string()),
-            ExprKind::Str(s) => Ok(smt_string(s)),
+            ExprKind::Str(s) => smt_string_checked(s, Some(e.span)),
             ExprKind::Float(v) => {
                 if v.ty == spock_ir::float::FloatType::F8 {
                     return Err(EncodeError::new(
@@ -3534,7 +3551,7 @@ impl<'a, 'p> ExprCtx<'a, 'p> {
                 let mut prior_missed = Vec::new();
                 for (pat, _) in arms {
                     let mut arm_env = self.env.clone();
-                    let cond = self.enc.pattern_match(pat, &sname, scrutinee.ty, &mut arm_env);
+                    let cond = self.enc.pattern_match(pat, &sname, scrutinee.ty, &mut arm_env)?;
                     let mut reach = prior_missed.clone();
                     if cond != "true" {
                         reach.push(cond.clone());
@@ -4870,6 +4887,10 @@ impl<'a, 'p> ExprCtx<'a, 'p> {
             }
             T::CharToString => {
                 let c = self.expr(&args[0])?;
+                self.emit_eval_check(
+                    "SMT string alphabet is limited to U+0000..=U+2FFFF",
+                    format!("(<= {c} 196607)"),
+                );
                 Ok(format!("(str.from_code {c})"))
             }
             T::StrLen => {
@@ -4976,15 +4997,30 @@ impl<'a, 'p> ExprCtx<'a, 'p> {
                 };
                 Ok(format!("({name} RNE {a} {b})"))
             }
-            F::Rem => {
-                let a = self.expr(&args[0])?;
-                let b = self.expr(&args[1])?;
-                Ok(format!("(fp.rem {a} {b})"))
-            }
+            F::Rem => Err(EncodeError::new(
+                "SMT does not support truncated floating-point remainder (`%`) yet; use `spock check`",
+                Some(span),
+            )),
             F::Neg => Ok(format!("(fp.neg {})", self.expr(&args[0])?)),
             F::Abs => Ok(format!("(fp.abs {})", self.expr(&args[0])?)),
-            F::Min => Ok(format!("(fp.min {} {})", self.expr(&args[0])?, self.expr(&args[1])?)),
-            F::Max => Ok(format!("(fp.max {} {})", self.expr(&args[0])?, self.expr(&args[1])?)),
+            F::Min | F::Max => {
+                let Type::Float(ft) = self.enc.p.tys[args[0].ty.index()] else {
+                    unreachable!()
+                };
+                let (eb, sb) = fp_dims(ft)?;
+                let a = self.expr(&args[0])?;
+                let b = self.expr(&args[1])?;
+                let va = self.enc.fresh("fa");
+                let vb = self.enc.fresh("fb");
+                let (op_name, zero_comb) = if op == F::Min {
+                    ("fp.min", "or")
+                } else {
+                    ("fp.max", "and")
+                };
+                Ok(format!(
+                    "(let (({va} {a}) ({vb} {b})) (ite (and (fp.isZero {va}) (fp.isZero {vb})) (ite ({zero_comb} (fp.isNegative {va}) (fp.isNegative {vb})) (_ -zero {eb} {sb}) (_ +zero {eb} {sb})) ({op_name} {va} {vb})))"
+                ))
+            }
             F::Floor => Ok(format!("(fp.roundToIntegral RTN {})", self.expr(&args[0])?)),
             F::Ceil => Ok(format!("(fp.roundToIntegral RTP {})", self.expr(&args[0])?)),
             F::Round => Ok(format!("(fp.roundToIntegral RNE {})", self.expr(&args[0])?)),
@@ -5866,14 +5902,16 @@ pub fn smt_int(n: i64) -> String {
     if n < 0 { format!("(- {})", (n as i128).unsigned_abs()) } else { n.to_string() }
 }
 
-/// Encodes a Rust UTF-8 string as an SMT-LIB2 2.6 string literal (`""` for quote, `\u{HHHH}` for
-/// non-printable-ASCII Unicode scalars).
+/// Encodes a Rust UTF-8 string as an SMT-LIB2 2.6 string literal (`""` for quote, `\u{5c}` for
+/// backslash so sequences like `\u{41}` are never interpreted as SMT-LIB escapes, and `\u{HHHH}`
+/// for non-printable-ASCII Unicode scalars).
 pub fn smt_string(s: &str) -> String {
     let mut out = String::with_capacity(s.len() + 2);
     out.push('"');
     for ch in s.chars() {
         match ch {
             '"' => out.push_str("\"\""),
+            '\\' => out.push_str("\\u{5c}"),
             c if (' '..='~').contains(&c) => out.push(c),
             c => {
                 use std::fmt::Write as _;
@@ -5883,6 +5921,41 @@ pub fn smt_string(s: &str) -> String {
     }
     out.push('"');
     out
+}
+
+fn smt_string_checked(s: &str, span: Option<Span>) -> Result<String, EncodeError> {
+    if let Some(ch) = s.chars().find(|&c| (c as u32) > 0x2FFFF) {
+        return Err(EncodeError::new(
+            format!(
+                "SMT string theory only supports Unicode scalar values up to U+2FFFF (found U+{:04X}); use `spock check`",
+                ch as u32
+            ),
+            span,
+        ));
+    }
+    Ok(smt_string(s))
+}
+
+fn is_uninhabited_apply_fn(p: &Program, f: &spock_ir::Function) -> bool {
+    if !f.name.starts_with("__apply_") {
+        return false;
+    }
+    let ExprKind::Match { arms, .. } = &f.body.kind else {
+        return false;
+    };
+    if arms.len() != 1 {
+        return false;
+    }
+    let (Pattern::Ctor(tid, 0, pats), _) = &arms[0] else {
+        return false;
+    };
+    if !pats.is_empty() {
+        return false;
+    }
+    matches!(
+        &p.types[tid.index()].kind,
+        TypeDefKind::Variant(ctors) if ctors.len() == 1 && ctors[0].name == "__Empty"
+    )
 }
 
 fn smt_float_sort(ft: spock_ir::float::FloatType) -> &'static str {
@@ -6571,7 +6644,17 @@ fn expr_may_eval_error(p: &Program, e: &Expr, mode: EvalCheckMode) -> bool {
             ExprKind::Choose { .. }
             | ExprKind::Binary(BinOp::Div | BinOp::Rem, ..)
             | ExprKind::Builtin(
-                Builtin::Head | Builtin::Tail | Builtin::Slice | Builtin::Min | Builtin::Max,
+                Builtin::Head
+                | Builtin::Tail
+                | Builtin::Slice
+                | Builtin::Min
+                | Builtin::Max
+                | Builtin::Text(
+                    spock_ir::TextOp::StrIndex
+                    | spock_ir::TextOp::StrSlice
+                    | spock_ir::TextOp::CharToString,
+                )
+                | Builtin::Float(spock_ir::float::FloatOp::ToInt),
                 _,
             ) => true,
             ExprKind::Binary(BinOp::Add | BinOp::Sub | BinOp::Mul, ..)

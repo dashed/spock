@@ -179,3 +179,44 @@ model m { init = State::init; next = State::next; }
     let err = spock_types::load("hof.spock", wrong_arity, Some("m")).unwrap_err();
     assert!(err.render("hof.spock", wrong_arity).contains("expected a function of 1 parameter"));
 }
+
+#[test]
+fn unguarded_enumeration_of_fn_types_is_rejected() {
+    let quant_fn = r#"
+fn inc(x: Int) -> Int { x + 1 }
+struct State { f: fn(Int) -> Int }
+impl State {
+    action init() -> State { State { f: inc } }
+    action next(self) -> State { self }
+    fn ok(self) -> Bool { all f: fn(Int) -> Int { f(0) == 1 } }
+}
+model m { init = State::init; next = State::next; invariants = [State::ok]; }
+"#;
+    let err = spock_types::load("hof.spock", quant_fn, Some("m")).unwrap_err();
+    assert!(err.render("hof.spock", quant_fn).contains("cannot be enumerated"));
+
+    let any_fn = r#"
+fn inc(x: Int) -> Int { x + 1 }
+struct State { f: fn(Int) -> Int }
+impl State {
+    action init() -> State { any f: fn(Int) -> Int { State { f } } }
+    action next(self) -> State { self }
+}
+model m { init = State::init; next = State::next; }
+"#;
+    let err = spock_types::load("hof.spock", any_fn, Some("m")).unwrap_err();
+    assert!(err.render("hof.spock", any_fn).contains("cannot be enumerated"));
+
+    let option_fn = r#"
+fn inc(x: Int) -> Int { x + 1 }
+struct State { f: Option<fn(Int) -> Int> }
+impl State {
+    action init() -> State { State { f: Some(inc) } }
+    action next(self) -> State { self }
+    fn ok(self) -> Bool { all o: Option<fn(Int) -> Int> { true } }
+}
+model m { init = State::init; next = State::next; invariants = [State::ok]; }
+"#;
+    let err = spock_types::load("hof.spock", option_fn, Some("m")).unwrap_err();
+    assert!(err.render("hof.spock", option_fn).contains("cannot be enumerated"));
+}

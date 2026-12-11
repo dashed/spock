@@ -4615,6 +4615,15 @@ impl<'a> Lowerer<'a> {
             ast::Domain::In(set) => self.set_domain(b, set, elem_want),
             ast::Domain::Type(t) => {
                 let ty = self.ty(t)?;
+                if self.ty_contains_fn(ty) {
+                    return err(
+                        t.span,
+                        format!(
+                            "{} contains a function type and cannot be enumerated; bind `x in s` instead",
+                            self.show(ty)
+                        ),
+                    );
+                }
                 if matches!(self.program.ty(ty), Type::BitVec(_)) {
                     return err(
                         t.span,

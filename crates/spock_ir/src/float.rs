@@ -238,6 +238,31 @@ impl FloatVal {
 
     pub fn eval_binary(self, op: FloatOp, rhs: Self) -> Self {
         debug_assert_eq!(self.ty, rhs.ty);
+        // Deterministic NaN-ignoring min/max with canonical signed-zero tie-breaking
+        // (`-0.0 < +0.0`) across all CPU architectures and SMT backends.
+        if matches!(op, FloatOp::Min | FloatOp::Max) {
+            if self.is_nan() {
+                return rhs;
+            }
+            if rhs.is_nan() {
+                return self;
+            }
+            let a = self.to_f64();
+            let b = rhs.to_f64();
+            if a == 0.0 && b == 0.0 {
+                let neg = if op == FloatOp::Min {
+                    a.is_sign_negative() || b.is_sign_negative()
+                } else {
+                    a.is_sign_negative() && b.is_sign_negative()
+                };
+                return Self::from_f64(self.ty, if neg { -0.0 } else { 0.0 });
+            }
+            return match op {
+                FloatOp::Min => if a < b { self } else { rhs },
+                FloatOp::Max => if a > b { self } else { rhs },
+                _ => unreachable!(),
+            };
+        }
         match self.ty {
             FloatType::F32 => {
                 let a = f32::from_bits(self.bits as u32);
@@ -248,8 +273,6 @@ impl FloatVal {
                     FloatOp::Mul => a * b,
                     FloatOp::Div => a / b,
                     FloatOp::Rem => a % b,
-                    FloatOp::Min => a.min(b),
-                    FloatOp::Max => a.max(b),
                     _ => unreachable!(),
                 };
                 Self::from_bits(FloatType::F32, r.to_bits() as u64)
@@ -263,8 +286,6 @@ impl FloatVal {
                     FloatOp::Mul => a * b,
                     FloatOp::Div => a / b,
                     FloatOp::Rem => a % b,
-                    FloatOp::Min => a.min(b),
-                    FloatOp::Max => a.max(b),
                     _ => unreachable!(),
                 };
                 Self::from_bits(FloatType::F64, r.to_bits())
@@ -280,8 +301,6 @@ impl FloatVal {
                     FloatOp::Mul => a * b,
                     FloatOp::Div => a / b,
                     FloatOp::Rem => a % b,
-                    FloatOp::Min => a.min(b),
-                    FloatOp::Max => a.max(b),
                     _ => unreachable!(),
                 };
                 Self::from_f64(self.ty, r)
@@ -605,5 +624,23 @@ mod tests {
         assert_eq!(FloatVal::from_f64(FloatType::F16, 65504.0).to_f64(), 65504.0);
         assert!(FloatVal::from_f64(FloatType::F16, 100000.0).is_infinite());
         assert_eq!(FloatVal::from_bits(FloatType::F16, 0x0001).to_f64(), 2.0f64.powi(-24));
+    }
+
+    #[test]
+    fn min_max_signed_zero_and_nan_are_deterministic() {
+        for ty in [FloatType::F8, FloatType::F16, FloatType::F32, FloatType::F64] {
+            let pos0 = FloatVal::from_f64(ty, 0.0);
+            let neg0 = FloatVal::from_f64(ty, -0.0);
+            let one = FloatVal::from_f64(ty, 1.0);
+            let nan = FloatVal::nan(ty);
+            assert_eq!(pos0.eval_binary(FloatOp::Min, neg0), neg0);
+            assert_eq!(neg0.eval_binary(FloatOp::Min, pos0), neg0);
+            assert_eq!(pos0.eval_binary(FloatOp::Max, neg0), pos0);
+            assert_eq!(neg0.eval_binary(FloatOp::Max, pos0), pos0);
+            assert_eq!(nan.eval_binary(FloatOp::Min, one), one);
+            assert_eq!(one.eval_binary(FloatOp::Min, nan), one);
+            assert_eq!(nan.eval_binary(FloatOp::Max, one), one);
+            assert_eq!(one.eval_binary(FloatOp::Max, nan), one);
+        }
     }
 }
