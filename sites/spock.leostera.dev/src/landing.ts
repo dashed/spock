@@ -259,12 +259,12 @@ function languageMatrix(): string {
             <tr>
               <th scope="col">Capability</th>
               <th scope="col" class="cmp-ours">Spock</th>
-              <th scope="col">TLA+</th>
-              <th scope="col">Quint</th>
-              <th scope="col">warpspec</th>
-              <th scope="col">everystate</th>
-              <th scope="col">tla-ts</th>
-              <th scope="col">LemmaScript</th>
+              <th scope="col"><a class="cmp-col-link" href="/compare/tla">TLA+</a></th>
+              <th scope="col"><a class="cmp-col-link" href="/compare/quint">Quint</a></th>
+              <th scope="col"><a class="cmp-col-link" href="/compare/tla">warpspec</a></th>
+              <th scope="col"><a class="cmp-col-link" href="/compare/tla">everystate</a></th>
+              <th scope="col"><a class="cmp-col-link" href="/compare/tla">tla-ts</a></th>
+              <th scope="col"><a class="cmp-col-link" href="/compare/lemmascript">LemmaScript</a></th>
             </tr>
           </thead>
           <tbody>
@@ -272,6 +272,12 @@ function languageMatrix(): string {
           </tbody>
         </table>
       </div>
+      <p class="cmp-deep-links">
+        Deep dives:
+        <a class="inline-link" href="/compare/tla">Spock vs TLA+ (TLC, warpspec, everystate, tla-ts)</a> ·
+        <a class="inline-link" href="/compare/quint">Spock vs Quint</a> ·
+        <a class="inline-link" href="/compare/lemmascript">Spock vs LemmaScript</a>
+      </p>
     </div>
   </section>`;
 }
@@ -350,6 +356,7 @@ ${worksWithStrip()}
       <a href="https://crates.io/crates/spock-cli">crates.io</a>
       <a href="https://www.npmjs.com/package/spock-cli">npm</a>
       <a href="/features">Features</a>
+      <a href="/compare">Compare</a>
       <a href="/research">Research</a>
       <a href="/benchmarks">Benchmarks</a>
       <a href="/book">The Little Checker</a>

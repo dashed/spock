@@ -210,6 +210,25 @@ describe('spock.leostera.dev worker', () => {
     expect(handle(new Request('https://spock.leostera.dev/benchmarks', { method: 'POST' }))?.status).toBe(405);
   });
 
+  test('serves /compare index and deep comparison pages (/compare/tla, /compare/quint, /compare/lemmascript)', async () => {
+    for (const [route, needle] of [
+      ['/compare', 'Compare Spock'],
+      ['/compare/tla', 'Spock vs TLA+'],
+      ['/compare/quint', 'Spock vs Quint'],
+      ['/compare/lemmascript', 'Spock vs LemmaScript'],
+    ] as const) {
+      const res = handle(new Request(`https://spock.leostera.dev${route}`));
+      expect(res?.status).toBe(200);
+      expect(res?.headers.get('content-security-policy')).toContain("default-src 'none'");
+      const html = await res!.text();
+      expect(html).toContain(needle);
+      expect(handle(new Request(`https://spock.leostera.dev${route}/`))?.status).toBe(301);
+      expect(handle(new Request(`https://spock.leostera.dev${route}`, { method: 'POST' }))?.status).toBe(405);
+    }
+    expect(handle(new Request('https://spock.leostera.dev/compare/tlaplus'))?.status).toBe(301);
+    expect(handle(new Request('https://spock.leostera.dev/compare/tlc'))?.status).toBe(301);
+  });
+
   test('serves /research with strict CSP, companion papers, BibTeX, and Lean 4 index', async () => {
     const res = handle(new Request('https://spock.leostera.dev/research'));
     expect(res?.status).toBe(200);
