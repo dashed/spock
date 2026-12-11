@@ -43,8 +43,8 @@
       "protocol": "EWD426 TokenRing (7 nodes)",
       "distinct_states": 823543,
       "wall_s": {
+        "spock": 0.134,
         "everystate": 0.426,
-        "spock": 0.526,
         "tla-ts": 0.803,
         "TLC": 1.745,
         "warpspec": 3.577,

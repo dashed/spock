@@ -113,8 +113,8 @@ const HERO_TABS: HeroTab[] = [
     title: 'EWD426 Token Ring (7 nodes)',
     states: '823,543 states',
     bars: [
+      { checker: 'spock', secs: 0.134, kind: 'spock' },
       { checker: 'everystate', secs: 0.426, kind: 'other' },
-      { checker: 'spock', secs: 0.526, kind: 'spock' },
       { checker: 'tla-ts', secs: 0.803, kind: 'other' },
       { checker: 'TLC', secs: 1.745, kind: 'other' },
       { checker: 'warpspec', secs: 3.577, kind: 'other' },
