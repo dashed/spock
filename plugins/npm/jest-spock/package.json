@@ -1,7 +1,7 @@
 {
   "name": "jest-spock",
   "version": "0.15.0",
-  "description": "Jest matchers, trace recorder, and coverage tracker for spock trace conformance",
+  "description": "Jest matchers and lifecycle hooks for spock trace conformance (powered by spock-trace)",
   "license": "MIT",
   "type": "module",
   "repository": {
@@ -54,8 +54,11 @@
   "scripts": {
     "build": "tsc -p tsconfig.esm.json && tsc -p tsconfig.cjs.json && node scripts/write-pkg-types.mjs",
     "prepack": "npm run build",
-    "typecheck": "tsc -p tsconfig.esm.json --noEmit",
+    "typecheck": "tsc -p tsconfig.esm.json --noEmit && tsc -p tsconfig.cjs.json --noEmit",
     "test": "npm run build && jest --runInBand"
+  },
+  "dependencies": {
+    "spock-trace": "file:../spock-trace"
   },
   "devDependencies": {
     "@types/node": "^22.0.0",

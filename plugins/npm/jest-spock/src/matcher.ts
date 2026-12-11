@@ -1,14 +1,30 @@
-import { checkTrace, formatReportFailure } from "./runner.js";
-import type { ConformOptions, TraceInput } from "./types.js";
+import {
+  checkTrace,
+  formatReportSummary,
+  type ConformOptions,
+  type TraceInput,
+} from "spock-trace";
 
 let defaultOptions: ConformOptions = {};
 
-/** Configure package-wide default options (e.g. `rootDir`, `spockBin`, `timeoutMs`) for `toConformTo`. */
+/** Configure package-wide default options (e.g. `rootDir`, `spockBin`, `timeoutMs`) for `jest-spock`. */
 export function configureJestSpock(options: ConformOptions): void {
   defaultOptions = { ...options };
 }
 
-/** Jest custom matcher: `await expect(trace).toConformTo("specs/ledger.spock", { model: "conserved" })`. */
+/** Read current default options configured via {@link configureJestSpock}. */
+export function getJestSpockDefaults(): ConformOptions {
+  return defaultOptions;
+}
+
+/**
+ * Jest custom matcher:
+ * `await expect(trace).toConformTo("specs/ledger.spock", { model: "conserved" })`
+ *
+ * Accepts a `Trace`, `Recorder`, `TraceLine[]`, or NDJSON string.
+ * Enforces strict coverage defaults (`requireAllActions`, `requireAllFields`, `maxStutters: 0`)
+ * unless `{ partial: true }` or `{ fields: false }` is passed.
+ */
 export async function toConformTo(
   received: TraceInput,
   spec: string,
@@ -22,7 +38,7 @@ export async function toConformTo(
     message: () =>
       pass
         ? `expected trace NOT to conform to ${spec}${merged.model ? ` (model ${merged.model})` : ""}, but it matched all ${report.states} states`
-        : formatReportFailure(report),
+        : formatReportSummary(report),
   };
 }
 

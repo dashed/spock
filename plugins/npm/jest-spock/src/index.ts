@@ -1,19 +1,56 @@
-export { findSpockBinary } from "./binary.js";
-export { createCoverageTracker } from "./coverage.js";
-export { configureJestSpock, registerJestSpock, toConformTo } from "./matcher.js";
-export { assertConforms, checkTrace, formatReportFailure } from "./runner.js";
-export { createTrace, isTraceBuilder, normalizeTraceInput, toNdjson, validateTraceLine } from "./trace.js";
+import type { ConformOptions } from "spock-trace";
+
 export {
+  SKIP,
   SpockConformanceError,
   SpockProtocolError,
+  applyStrictDefaults,
+  assertConforms,
+  captureConsole,
+  checkTrace,
+  createCoverageTracker,
+  createOtelSpanProcessor,
+  createRecorder,
+  createTrace,
+  defaultRecordMapper,
+  findSpockBinary,
+  formatReportFailure,
+  formatReportSummary,
+  getActiveRecorder,
+  isPlainObject,
+  isRecorder,
+  isTraceBuilder,
+  normalizeTraceInput,
+  sanitizeState,
+  sanitizeValue,
+  toNdjson,
+  validateTraceLine,
+  type AsyncIsolationMode,
+  type ChannelMapper,
+  type ChannelSubscription,
   type ConformOptions,
+  type ConsoleCapture,
+  type ConsoleCaptureOptions,
   type CoverageRequirement,
   type CoverageResult,
   type CoverageSnapshot,
   type CoverageTracker,
+  type EventLineHandler,
+  type EventSourceLike,
+  type ExpectOptions,
   type FindBinaryOptions,
+  type LogRecord,
   type MatchedStep,
+  type OtelProcessorOptions,
+  type OtelReadableSpan,
+  type OtelSpanEvent,
+  type OtelSpanProcessor,
+  type RecordMapper,
+  type Recorder,
+  type RecorderLoggerOptions,
+  type RecorderOptions,
   type SpockLocation,
+  type StructuredLogger,
   type Trace,
   type TraceArgs,
   type TraceCoverageSummary,
@@ -25,5 +62,23 @@ export {
   type TraceReport,
   type TraceState,
   type TraceStep,
+  type TraceTarget,
   type TraceWhy,
-} from "./types.js";
+} from "spock-trace";
+
+export { expectConforms, spockTest, type SpockTestFunction } from "./lifecycle.js";
+export {
+  configureJestSpock,
+  getJestSpockDefaults,
+  registerJestSpock,
+  toConformTo,
+} from "./matcher.js";
+
+declare global {
+  // eslint-disable-next-line @typescript-eslint/no-namespace
+  namespace jest {
+    interface Matchers<R> {
+      toConformTo(spec: string, options?: ConformOptions): Promise<R>;
+    }
+  }
+}
