@@ -3,10 +3,7 @@
  * green = passed with wall time, red = timeout (>2m) / OOM / error, gray = unsupported / no port.
  */
 import { esc } from './html.ts';
-import { INSTALL_GUIDE_PATH } from './onboarding.ts';
-import { EXAMPLES_VERSION } from './preview.ts';
-
-const REPO = 'https://github.com/leostera/spock';
+import { pageHero, pageShell, REPO, sectionBand } from './ui.ts';
 
 type Cell =
   | { readonly kind: 'ok'; readonly secs: number; readonly sub?: string; readonly excludedFromBest?: boolean }
@@ -323,54 +320,26 @@ export function benchmarksPage(): string {
     ${g.rows.map(renderRow).join('\n')}`,
   ).join('\n');
 
-  return `<!doctype html>
-<html lang="en">
-<head>
-<meta charset="utf-8">
-<meta name="viewport" content="width=device-width,initial-scale=1">
-<meta name="theme-color" content="#f8f7f3">
-<meta name="description" content="Rubric-by-engine benchmark matrix comparing spock, warpspec, tla-ts, everystate, TLC, and Quint on Apple M4 Pro across finite models, mega-state GPU runs, and unbounded proofs.">
-<link rel="icon" href="/favicon.svg" type="image/svg+xml">
-<link rel="stylesheet" href="/site.css">
-<script src="/site.js" defer></script>
-<title>Benchmarks — spock</title>
-</head>
-<body>
-<header class="topbar">
-  <div class="container topbar-inner">
-    <a class="wordmark" href="/">
-      <img class="mark-sm" src="/spock.svg" width="28" height="28" alt="">
-      <span>spock</span>
-    </a>
-    <nav class="topnav" aria-label="Primary">
-      <a href="/try">Playground</a>
-      <a href="/learn">Learn</a>
-      <a href="/features">Features</a>
-      <a href="/research">Research</a>
-      <a href="/benchmarks" aria-current="page">Benchmarks</a>
-      <a class="topnav-github" href="${REPO}" aria-label="spock on GitHub" title="spock on GitHub"><img src="/github.svg" width="20" height="20" alt=""></a>
-    </nav>
-  </div>
-</header>
-
-<main class="subpage">
-  <section class="subpage-hero" aria-labelledby="bench-title">
-    <div class="container">
-      <h1 id="bench-title">Benchmarks</h1>
-      <p class="subpage-lede">
-        End-to-end wall time across every rubric and engine on Apple M4 Pro (12 workers, 16-core Metal GPU, 120 s timeout). Exact-state verification with zero lossy fingerprints, reproduced from <a class="inline-link" href="${REPO}/blob/main/bench/results/2026-12-10-checkers.json"><code>bench/results/2026-12-10-checkers.json</code></a>.
-      </p>
-      <div class="bm-legend" aria-label="Cell legend">
+  return pageShell({
+    active: 'benchmarks',
+    title: 'Benchmarks — spock',
+    ogUrl: 'https://spock.leostera.dev/benchmarks',
+    description:
+      'Rubric-by-engine benchmark matrix comparing spock, warpspec, tla-ts, everystate, TLC, and Quint on Apple M4 Pro across finite models, mega-state GPU runs, and unbounded proofs.',
+    body: [
+      pageHero({
+        id: 'bench-title',
+        title: 'Benchmarks',
+        ledeHtml: `End-to-end wall time across every rubric and engine on Apple M4 Pro (12 workers, 16-core Metal GPU, 120 s timeout). Exact-state verification with zero lossy fingerprints, reproduced from <a class="inline-link" href="${REPO}/blob/main/bench/results/2026-12-10-checkers.json"><code>bench/results/2026-12-10-checkers.json</code></a>.`,
+        extraHtml: `<div class="bm-legend" aria-label="Cell legend">
         <span class="bm-pill bm-pill-ok">Passed (time · exact states)</span>
         <span class="bm-pill bm-pill-err">Timeout (&gt;2m) / error</span>
         <span class="bm-pill bm-pill-na">Unsupported / no port</span>
-      </div>
-    </div>
-  </section>
-
-  <section class="subpage-band" aria-label="Benchmark matrix">
-    <div class="container">
-      <div class="table-card bm-wrap">
+      </div>`,
+      }),
+      sectionBand({
+        label: 'Benchmark matrix',
+        content: `<div class="table-card bm-wrap">
         <table class="bm-table">
           <thead>
             <tr>
@@ -388,29 +357,8 @@ export function benchmarksPage(): string {
             ${tbody}
           </tbody>
         </table>
-      </div>
-    </div>
-  </section>
-</main>
-
-<footer class="site-footer">
-  <div class="container footer-inner">
-    <p>made with &lt;3 by <a href="https://github.com/leostera">@leostera</a> at <a href="https://cloudflare.com">@cloudflare</a> · v${EXAMPLES_VERSION}</p>
-    <p class="footer-links">
-      <a href="${REPO}">GitHub</a>
-      <a href="/learn">Learn</a>
-      <a href="/features">Features</a>
-      <a href="/research">Research</a>
-      <a href="/benchmarks">Benchmarks</a>
-      <a href="/book">The Little Checker</a>
-      <a href="/try">Playground</a>
-      <a href="${INSTALL_GUIDE_PATH}">install.md</a>
-    </p>
-  </div>
-</footer>
-
-<div class="live-toast" role="status" aria-live="polite" hidden></div>
-</body>
-</html>
-`;
+      </div>`,
+      }),
+    ].join('\n\n'),
+  });
 }

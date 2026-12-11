@@ -3,10 +3,7 @@
  * mechanization index for spock and Typed TLA.
  */
 import { esc } from './html.ts';
-import { INSTALL_GUIDE_PATH } from './onboarding.ts';
-import { EXAMPLES_VERSION } from './preview.ts';
-
-const REPO = 'https://github.com/leostera/spock';
+import { byline, pageHero, pageShell, REPO, sectionBand } from './ui.ts';
 
 export interface ResearchPaper {
   readonly id: string;
@@ -184,15 +181,7 @@ function paperRow(paper: ResearchPaper): string {
       <button type="button" class="paper-btn" data-copy="${esc(paper.bibtex)}" data-toast="Copied BibTeX for ${esc(paper.title)}">bibtex</button>
     </div>
   </div>
-  <div class="paper-row-meta">
-    <span>${esc(paper.date)}</span>
-    <span aria-hidden="true">·</span>
-    <span>${esc(paper.author)}</span>
-    <span aria-hidden="true">·</span>
-    <span>${esc(paper.company)}</span>
-    <span aria-hidden="true">·</span>
-    <span>Artifact <code>${esc(paper.artifact)}</code></span>
-  </div>
+  ${byline([esc(paper.date), esc(paper.author), esc(paper.company), `Artifact <code>${esc(paper.artifact)}</code>`])}
   <p class="paper-row-desc">${esc(paper.description)}</p>
 </article>`;
 }
@@ -206,61 +195,35 @@ export function researchPage(): string {
     </tr>`,
   ).join('\n');
 
-  return `<!doctype html>
-<html lang="en">
-<head>
-<meta charset="utf-8">
-<meta name="viewport" content="width=device-width,initial-scale=1">
-<meta name="theme-color" content="#f8f7f3">
-<meta name="description" content="Technical reports, companion papers, BibTeX citations, and Lean 4 formal proofs behind spock and Typed TLA.">
-<link rel="icon" href="/favicon.svg" type="image/svg+xml">
-<link rel="stylesheet" href="/site.css">
-<script src="/site.js" defer></script>
-<title>Research — spock</title>
-</head>
-<body>
-<header class="topbar">
-  <div class="container topbar-inner">
-    <a class="wordmark" href="/">
-      <img class="mark-sm" src="/spock.svg" width="28" height="28" alt="">
-      <span>spock</span>
-    </a>
-    <nav class="topnav" aria-label="Primary">
-      <a href="/try">Playground</a>
-      <a href="/learn">Learn</a>
-      <a href="/features">Features</a>
-      <a href="/research" aria-current="page">Research</a>
-      <a href="/benchmarks">Benchmarks</a>
-      <a class="topnav-github" href="${REPO}" aria-label="spock on GitHub" title="spock on GitHub"><img src="/github.svg" width="20" height="20" alt=""></a>
-    </nav>
-  </div>
-</header>
-
-<main class="subpage">
-  <section class="subpage-hero" aria-labelledby="research-title">
-    <div class="container subpage-narrow">
-      <h1 id="research-title">Research</h1>
-      <p class="subpage-lede">Technical reports, mechanized Lean 4 proofs, and design documents behind Spock and Typed TLA.</p>
-    </div>
-  </section>
-
-  <section class="subpage-band" aria-label="Papers">
-    <div class="container subpage-narrow">
-      <div class="paper-list">
-        ${RESEARCH_PAPERS.map(paperRow).join('\n')}
-      </div>
-    </div>
-  </section>
-
-  <section class="subpage-band" id="lean" aria-labelledby="lean-heading">
-    <div class="container subpage-narrow">
-      <div class="subpage-sec-head">
+  return pageShell({
+    active: 'research',
+    title: 'Research — spock',
+    ogUrl: 'https://spock.leostera.dev/research',
+    description:
+      'Technical reports, companion papers, BibTeX citations, and Lean 4 formal proofs behind spock and Typed TLA.',
+    body: [
+      pageHero({
+        id: 'research-title',
+        title: 'Research',
+        col: 'prose',
+        ledeHtml: 'Technical reports, mechanized Lean 4 proofs, and design documents behind Spock and Typed TLA.',
+      }),
+      sectionBand({
+        label: 'Papers',
+        col: 'prose',
+        content: `<div class="paper-list">\n${RESEARCH_PAPERS.map(paperRow).join('\n')}\n</div>`,
+      }),
+      sectionBand({
+        id: 'lean',
+        labelledBy: 'lean-heading',
+        col: 'prose',
+        content: `<div class="subpage-sec-head">
         <h2 id="lean-heading">Mechanized in Lean 4</h2>
         <p>
           <a href="${REPO}/tree/main/formal/TypedTLA"><code>formal/TypedTLA</code></a> verifies the core meta-theory of Typed TLA — plus Cone-of-Influence projection and BFS Ample-Set Partial-Order Reduction — in <strong>13,407 lines of pure Lean 4</strong> across 22 modules (zero <code>sorry</code>, zero Mathlib, standard axioms only, checked in CI on every push).
         </p>
       </div>
-      <div class="table-card">
+      <div class="table-card col-breakout cl-table-wrap">
         <table class="lean-table">
           <thead>
             <tr>
@@ -276,27 +239,8 @@ export function researchPage(): string {
       </div>
       <p class="subpage-note">
         Scope: these proofs establish mathematical properties of the calculus, decision procedures, and reduction algorithms. They do not formally verify the Rust implementation, Cranelift/Metal codegen, SMT solver, or application code. For language and engine design records, see <a href="${REPO}/tree/main/docs/rfds"><code>docs/rfds/</code></a> (RFD0001–RFD0023).
-      </p>
-    </div>
-  </section>
-</main>
-
-<footer class="site-footer">
-  <div class="container footer-inner">
-    <p>made with &lt;3 by <a href="https://github.com/leostera">@leostera</a> at <a href="https://cloudflare.com">@cloudflare</a> · v${EXAMPLES_VERSION}</p>
-    <p class="footer-links">
-      <a href="${REPO}">GitHub</a>
-      <a href="/features">Features</a>
-      <a href="/research">Research</a>
-      <a href="/book">The Little Checker</a>
-      <a href="/try">Playground</a>
-      <a href="${INSTALL_GUIDE_PATH}">install.md</a>
-    </p>
-  </div>
-</footer>
-
-<div class="live-toast" role="status" aria-live="polite" hidden></div>
-</body>
-</html>
-`;
+      </p>`,
+      }),
+    ].join('\n\n'),
+  });
 }

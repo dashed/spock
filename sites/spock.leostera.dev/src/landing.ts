@@ -3,10 +3,10 @@
  * official ecosystem strip, and the end-to-end verification loop.
  */
 import { esc } from './html.ts';
-import { INSTALL_GUIDE_PATH, onboardPrompt } from './onboarding.ts';
-import { EXAMPLES_VERSION } from './preview.ts';
+import { onboardPrompt } from './onboarding.ts';
 import { heroBenchChart } from './results.ts';
 import { paintTerminal, STEPS } from './sessions.ts';
+import { pageShell } from './ui.ts';
 
 const AGENTS = ['claude', 'codex', 'opencode', 'pi'];
 
@@ -283,43 +283,17 @@ function languageMatrix(): string {
 }
 
 export function landing(): string {
-  return `<!doctype html>
-<html lang="en">
-<head>
-<meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1">
-<meta name="theme-color" content="#f6f9fa" media="(prefers-color-scheme: light)">
-<meta name="theme-color" content="#0a171b" media="(prefers-color-scheme: dark)">
-<meta name="description" content="Spock is the formal specification and verification toolchain for agents and humans — model check on CPU or GPU, prove invariants for any N, and verify real code inside Vitest, Tear, cargo test, and Tokio Turmoil.">
-<meta property="og:title" content="spock — formal verification for agents &amp; your existing toolchain">
-<meta property="og:description" content="One typed .spock spec checks your design on CPU and GPU, proves invariants for any N, and holds your implementation to the spec inside Vitest, Tear, cargo test, and Tokio Turmoil.">
-<meta property="og:type" content="website">
-<meta property="og:url" content="https://spock.leostera.dev/">
-<link rel="icon" type="image/svg+xml" href="/favicon.svg">
-<link rel="preload" href="/fonts/bricolage.woff2" as="font" type="font/woff2" crossorigin>
-<link rel="stylesheet" href="/site.css">
-<script src="/site.js" defer></script>
-<title>spock — a fast formal verification toolkit for agents</title>
-</head>
-<body>
-<header class="topbar">
-  <div class="container topbar-inner">
-    <a class="wordmark" href="/">
-      <img class="mark-sm" src="/spock.svg" width="28" height="28" alt="">
-      <span>spock</span>
-    </a>
-    <nav class="topnav" aria-label="Primary">
-      <a href="/try">Playground</a>
-      <a href="/learn">Learn</a>
-      <a href="/features">Features</a>
-      <a href="/research">Research</a>
-      <a href="/benchmarks">Benchmarks</a>
-      <a class="topnav-github" href="https://github.com/leostera/spock" aria-label="spock on GitHub" title="spock on GitHub"><img src="/github.svg" width="20" height="20" alt=""></a>
-    </nav>
-  </div>
-</header>
-
-<section class="hero">
+  return pageShell({
+    active: 'home',
+    title: 'spock — a fast formal verification toolkit for agents',
+    ogTitle: 'spock — formal verification for agents & your existing toolchain',
+    description:
+      'Spock is the formal specification and verification toolchain for agents and humans — model check on CPU or GPU, prove invariants for any N, and verify real code inside Vitest, Tear, cargo test, and Tokio Turmoil.',
+    ogDescription:
+      'One typed .spock spec checks your design on CPU and GPU, proves invariants for any N, and holds your implementation to the spec inside Vitest, Tear, cargo test, and Tokio Turmoil.',
+    ogUrl: 'https://spock.leostera.dev/',
+    wrapMain: false,
+    body: `<section class="hero">
   <div class="container hero-grid">
     <div class="hero-copy">
       <h1 id="title">Spock is a <em class="hero-accent">fast</em> formal verification toolkit for agents.</h1>
@@ -346,29 +320,6 @@ ${worksWithStrip()}
   </section>
 
   ${languageMatrix()}
-</main>
-
-<footer class="site-footer">
-  <div class="container footer-inner">
-    <p>made with &lt;3 by <a href="https://github.com/leostera">@leostera</a> at <a href="https://cloudflare.com">@cloudflare</a> · v${EXAMPLES_VERSION}</p>
-    <p class="footer-links">
-      <a href="https://github.com/leostera/spock">GitHub</a>
-      <a href="https://crates.io/crates/spock-cli">crates.io</a>
-      <a href="https://www.npmjs.com/package/spock-cli">npm</a>
-      <a href="/features">Features</a>
-      <a href="/compare">Compare</a>
-      <a href="/research">Research</a>
-      <a href="/benchmarks">Benchmarks</a>
-      <a href="/book">The Little Checker</a>
-      <a href="/paper.pdf">Paper</a>
-      <a href="/typed-tla.pdf">Typed TLA</a>
-      <a href="${INSTALL_GUIDE_PATH}">install.md</a>
-    </p>
-  </div>
-</footer>
-
-<div class="live-toast" role="status" aria-live="polite" hidden></div>
-</body>
-</html>
-`;
+</main>`,
+  });
 }

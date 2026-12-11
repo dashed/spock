@@ -4,11 +4,9 @@
  * and production trace conformance.
  */
 import { esc } from './html.ts';
-import { INSTALL_GUIDE_PATH } from './onboarding.ts';
 import { EXAMPLES_CATALOGUE, EXAMPLES_VERSION, FEATURE_EXAMPLES, exampleSource } from './preview.ts';
 import { paintCode } from './sessions.ts';
-
-const REPO = 'https://github.com/leostera/spock';
+import { pageHero, pageShell, sectionBand } from './ui.ts';
 
 interface FeatureSection {
   readonly id: string;
@@ -395,54 +393,27 @@ export function featuresPage(): string {
     </tr>`,
   ).join('\n');
 
-  return `<!doctype html>
-<html lang="en">
-<head>
-<meta charset="utf-8">
-<meta name="viewport" content="width=device-width,initial-scale=1">
-<meta name="theme-color" content="#f8f7f3">
-<meta name="description" content="Every logic, operator, reduction, proof engine, and trace checker in spock — typed TLA, LTL, past time, within(k), branching CTL, qualitative MDP probability, GPU search, and SMT proofs.">
-<link rel="icon" href="/favicon.svg" type="image/svg+xml">
-<link rel="stylesheet" href="/site.css">
-<script src="/site.js" defer></script>
-<title>Features &amp; Logics — spock</title>
-</head>
-<body>
-<header class="topbar">
-  <div class="container topbar-inner">
-    <a class="wordmark" href="/">
-      <img class="mark-sm" src="/spock.svg" width="28" height="28" alt="">
-      <span>spock</span>
-    </a>
-    <nav class="topnav" aria-label="Primary">
-      <a href="/try">Playground</a>
-      <a href="/learn">Learn</a>
-      <a href="/features" aria-current="page">Features</a>
-      <a href="/research">Research</a>
-      <a href="/benchmarks">Benchmarks</a>
-      <a class="topnav-github" href="${REPO}" aria-label="spock on GitHub" title="spock on GitHub"><img src="/github.svg" width="20" height="20" alt=""></a>
-    </nav>
-  </div>
-</header>
-
-<main class="subpage">
-  <section class="subpage-hero" aria-labelledby="features-title">
-    <div class="container">
-      <h1 id="features-title">Features &amp; Logics</h1>
-      <p class="subpage-lede">
-        One statically typed language covering linear, past-time, bounded, branching-time, and qualitative-probabilistic verification — backed by Cranelift CPU, Metal/CUDA GPU, SMT proofs, and live trace conformance.
-      </p>
-      <nav class="jump-bar" aria-label="Feature sections">${jumpLinks}</nav>
-    </div>
-  </section>
-
-  <section class="subpage-band" aria-labelledby="matrix-heading">
-    <div class="container">
-      <div class="subpage-sec-head">
+  return pageShell({
+    active: 'features',
+    title: 'Features & Logics — spock',
+    ogUrl: 'https://spock.leostera.dev/features',
+    description:
+      'Every logic, operator, reduction, proof engine, and trace checker in spock — typed TLA, LTL, past time, within(k), branching CTL, qualitative MDP probability, GPU search, and SMT proofs.',
+    body: [
+      pageHero({
+        id: 'features-title',
+        title: 'Features & Logics',
+        ledeHtml:
+          'One statically typed language covering linear, past-time, bounded, branching-time, and qualitative-probabilistic verification — backed by Cranelift CPU, Metal/CUDA GPU, SMT proofs, and live trace conformance.',
+        extraHtml: `<nav class="jump-bar" aria-label="Feature sections">${jumpLinks}</nav>`,
+      }),
+      sectionBand({
+        labelledBy: 'matrix-heading',
+        content: `<div class="subpage-sec-head">
         <h2 id="matrix-heading">Logic &amp; Engine Matrix</h2>
         <p>Exact capability boundaries across Spock's engines and <a href="/research#lean">Lean 4 proofs</a>.</p>
       </div>
-      <div class="table-card">
+      <div class="table-card cl-table-wrap">
         <table class="logic-table">
           <thead>
             <tr>
@@ -456,17 +427,12 @@ export function featuresPage(): string {
             ${matrixRows}
           </tbody>
         </table>
-      </div>
-    </div>
-  </section>
-
-  <div class="container feat-stack">
-    ${SECTIONS.map(renderSection).join('\n')}
-  </div>
-
-  <section class="subpage-band" aria-labelledby="examples">
-    <div class="container">
-      <div class="subpage-sec-head">
+      </div>`,
+      }),
+      `<div class="container feat-stack">\n${SECTIONS.map(renderSection).join('\n')}\n</div>`,
+      sectionBand({
+        labelledBy: 'examples',
+        content: `<div class="subpage-sec-head">
         <h2 id="examples">Five questions to ask of a model</h2>
         <p>Run them in the <a class="inline-link" href="/try">browser playground</a> or with the Spock ${EXAMPLES_VERSION} CLI. <a class="inline-link" href="${EXAMPLES_CATALOGUE}">Browse examples →</a></p>
       </div>
@@ -480,11 +446,9 @@ export function featuresPage(): string {
           <span aria-hidden="true"> · </span><a href="${chapter}">${esc(chapterTitle)}</a></p>
       </li>`,
         ).join('')}
-      </ul>
-    </div>
-  </section>
-
-  <section class="subpage-band subpage-cta-band">
+      </ul>`,
+      }),
+      `<section class="subpage-band subpage-cta-band">
     <div class="container subpage-cta-inner">
       <div>
         <h2>Try the logics in your browser or read the book</h2>
@@ -496,25 +460,7 @@ export function featuresPage(): string {
         <a class="paper-btn" href="/research">Read the Papers</a>
       </div>
     </div>
-  </section>
-</main>
-
-<footer class="site-footer">
-  <div class="container footer-inner">
-    <p>made with &lt;3 by <a href="https://github.com/leostera">@leostera</a> at <a href="https://cloudflare.com">@cloudflare</a> · v${EXAMPLES_VERSION}</p>
-    <p class="footer-links">
-      <a href="${REPO}">GitHub</a>
-      <a href="/features">Features</a>
-      <a href="/research">Research</a>
-      <a href="/book">The Little Checker</a>
-      <a href="/try">Playground</a>
-      <a href="${INSTALL_GUIDE_PATH}">install.md</a>
-    </p>
-  </div>
-</footer>
-
-<div class="live-toast" role="status" aria-live="polite" hidden></div>
-</body>
-</html>
-`;
+  </section>`,
+    ].join('\n\n'),
+  });
 }

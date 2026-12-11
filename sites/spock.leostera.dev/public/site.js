@@ -505,22 +505,24 @@ for (const stage of document.querySelectorAll('[data-code-stage]')) {
   let hovered = false;
   let lastTs = 0;
   let holdLeft = 0;
-  let mounted = false;
+  let idleTimer = 0;
 
-  function showCanvas() {
-    if (!mounted) {
-      img.hidden = true;
-      wordmark.insertBefore(canvas, img);
-      mounted = true;
-    }
-  }
+  // Always show the articulated canvas mark (idle at u = 0), falling back to static SVG
+  // only when JavaScript is disabled or prefers-reduced-motion is enabled.
+  img.hidden = true;
+  wordmark.insertBefore(canvas, img);
+  renderHand(0);
 
-  function showStatic() {
-    if (mounted) {
-      canvas.remove();
-      img.hidden = false;
-      mounted = false;
-    }
+  function scheduleNextGesture() {
+    clearTimeout(idleTimer);
+    const delayMs = 13000 + Math.random() * 7000;
+    idleTimer = setTimeout(() => {
+      if (mode === 'idle' && document.visibilityState === 'visible') {
+        playSaluteToThumbsUp();
+      } else {
+        scheduleNextGesture();
+      }
+    }, delayMs);
   }
 
   function step(ts) {
@@ -554,7 +556,8 @@ for (const stage of document.querySelectorAll('[data-code-stage]')) {
         u = 0;
         mode = 'idle';
         raf = 0;
-        showStatic();
+        renderHand(0);
+        scheduleNextGesture();
         return;
       }
       renderHand(u);
@@ -563,7 +566,7 @@ for (const stage of document.querySelectorAll('[data-code-stage]')) {
   }
 
   function playSaluteToThumbsUp() {
-    showCanvas();
+    clearTimeout(idleTimer);
     if (mode === 'idle' || mode === 'return') {
       mode = 'forward';
       lastTs = 0;
@@ -596,13 +599,20 @@ for (const stage of document.querySelectorAll('[data-code-stage]')) {
     }
   });
   darkMQ.addEventListener('change', () => {
-    if (mounted) renderHand(u);
+    renderHand(u);
   });
 
-  // On the landing page, celebrate once right after Spock's first benchmark finishes.
+  // On the landing page, celebrate once right after Spock's first benchmark finishes;
+  // on every page, stay idle and occasionally perform the gesture.
   if (initialHeroPanel) {
-    setTimeout(() => {
-      if (mode === 'idle') playSaluteToThumbsUp();
+    idleTimer = setTimeout(() => {
+      if (mode === 'idle' && document.visibilityState === 'visible') {
+        playSaluteToThumbsUp();
+      } else {
+        scheduleNextGesture();
+      }
     }, 550);
+  } else {
+    scheduleNextGesture();
   }
 })();

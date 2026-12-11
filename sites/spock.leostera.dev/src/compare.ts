@@ -4,10 +4,7 @@
  * TLA+ (TLC, warpspec, everystate, tla-ts), Quint, and LemmaScript.
  */
 import { esc } from './html.ts';
-import { INSTALL_GUIDE_PATH } from './onboarding.ts';
-import { EXAMPLES_VERSION } from './preview.ts';
-
-const REPO = 'https://github.com/leostera/spock';
+import { pageHero, pageShell } from './ui.ts';
 
 type CompareSlug = 'index' | 'tla' | 'quint' | 'lemmascript';
 
@@ -22,73 +19,27 @@ function shell(opts: {
   const pill = (slug: CompareSlug, href: string, label: string): string =>
     `<a class="cmp-pill${opts.slug === slug ? ' is-active' : ''}" href="${href}"${opts.slug === slug ? ' aria-current="page"' : ''}>${esc(label)}</a>`;
 
-  return `<!doctype html>
-<html lang="en">
-<head>
-<meta charset="utf-8">
-<meta name="viewport" content="width=device-width,initial-scale=1">
-<meta name="theme-color" content="#f8f7f3">
-<meta name="description" content="${esc(opts.description)}">
-<link rel="icon" href="/favicon.svg" type="image/svg+xml">
-<link rel="stylesheet" href="/site.css">
-<script src="/site.js" defer></script>
-<title>${esc(opts.title)} — spock</title>
-</head>
-<body>
-<header class="topbar">
-  <div class="container topbar-inner">
-    <a class="wordmark" href="/">
-      <img class="mark-sm" src="/spock.svg" width="28" height="28" alt="">
-      <span>spock</span>
-    </a>
-    <nav class="topnav" aria-label="Primary">
-      <a href="/try">Playground</a>
-      <a href="/learn" aria-current="page">Learn</a>
-      <a href="/features">Features</a>
-      <a href="/research">Research</a>
-      <a href="/benchmarks">Benchmarks</a>
-      <a class="topnav-github" href="${REPO}" aria-label="spock on GitHub" title="spock on GitHub"><img src="/github.svg" width="20" height="20" alt=""></a>
-    </nav>
-  </div>
-</header>
-
-<main class="subpage">
-  <section class="subpage-hero" aria-labelledby="compare-title">
-    <div class="container">
-      <nav class="cmp-subnav" aria-label="Comparisons">
+  const url =
+    opts.slug === 'index'
+      ? 'https://spock.leostera.dev/compare'
+      : `https://spock.leostera.dev/compare/${opts.slug}`;
+  return pageShell({
+    active: 'learn',
+    title: `${opts.title} — spock`,
+    ogUrl: url,
+    description: opts.description,
+    body: `${pageHero({
+      id: 'compare-title',
+      title: opts.heading,
+      ledeHtml: opts.lede,
+      subnavHtml: `<nav class="cmp-subnav" aria-label="Comparisons">
         ${pill('index', '/compare', 'Overview')}
         ${pill('tla', '/compare/tla', 'vs TLA+')}
         ${pill('quint', '/compare/quint', 'vs Quint')}
         ${pill('lemmascript', '/compare/lemmascript', 'vs LemmaScript')}
-      </nav>
-      <h1 id="compare-title">${esc(opts.heading)}</h1>
-      <p class="subpage-lede">${opts.lede}</p>
-    </div>
-  </section>
-
-  ${opts.body}
-</main>
-
-<footer class="site-footer">
-  <div class="container footer-inner">
-    <p>made with &lt;3 by <a href="https://github.com/leostera">@leostera</a> at <a href="https://cloudflare.com">@cloudflare</a> · v${EXAMPLES_VERSION}</p>
-    <p class="footer-links">
-      <a href="${REPO}">GitHub</a>
-      <a href="/features">Features</a>
-      <a href="/compare">Compare</a>
-      <a href="/research">Research</a>
-      <a href="/benchmarks">Benchmarks</a>
-      <a href="/book">The Little Checker</a>
-      <a href="/try">Playground</a>
-      <a href="${INSTALL_GUIDE_PATH}">install.md</a>
-    </p>
-  </div>
-</footer>
-
-<div class="live-toast" role="status" aria-live="polite" hidden></div>
-</body>
-</html>
-`;
+      </nav>`,
+    })}\n\n${opts.body}`,
+  });
 }
 
 const SPOCK_2PC = `type RM;

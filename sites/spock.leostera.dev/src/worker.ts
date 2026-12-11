@@ -5,6 +5,7 @@
  */
 import { benchmarksPage } from './benchmarks.ts';
 import { resolveBook } from './book/index.ts';
+import { resolveChangelog } from './changelog/index.ts';
 import {
   compareIndexPage,
   compareLemmaScriptPage,
@@ -82,6 +83,18 @@ export function handle(request: Request): Response | null {
     // Prompts copied before the rename should still reach the guide.
     if (!page) return new Response(null, { status: 308, headers: { location: INSTALL_GUIDE_PATH } });
     return new Response(request.method === 'HEAD' ? null : page.body(), { headers: page.headers });
+  }
+  const changelog = resolveChangelog(pathname);
+  if (changelog) {
+    if (request.method !== 'GET' && request.method !== 'HEAD')
+      return new Response('Method not allowed', { status: 405, headers: { allow: 'GET, HEAD' } });
+    if (changelog.redirect) {
+      return new Response(null, { status: changelog.status, headers: { location: changelog.redirect } });
+    }
+    return new Response(request.method === 'HEAD' ? null : changelog.html ?? '', {
+      status: changelog.status,
+      headers: HTML,
+    });
   }
   const book = resolveBook(pathname);
   if (!book) return null;

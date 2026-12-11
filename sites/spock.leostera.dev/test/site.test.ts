@@ -188,14 +188,67 @@ describe('spock.leostera.dev worker', () => {
     expect(handle(new Request('https://spock.leostera.dev/try', { method: 'POST' }))!.status).toBe(405);
   });
 
-  test('the landing page links to learn, features, research, benchmarks, book, and playground', async () => {
+  test('the landing page links to learn, features, research, benchmarks, changelog, book, and playground', async () => {
     const html = await handle(new Request('https://spock.leostera.dev/'))!.text();
     expect(html).toContain('href="/learn"');
     expect(html).toContain('href="/features"');
     expect(html).toContain('href="/research"');
     expect(html).toContain('href="/benchmarks"');
+    expect(html).toContain('href="/changelog"');
     expect(html).toContain('href="/book"');
     expect(html).toContain('href="/try"');
+  });
+
+  test('serves /changelog index and /changelog/:slug release blog posts with strict CSP', async () => {
+    const idx = handle(new Request('https://spock.leostera.dev/changelog'));
+    expect(idx?.status).toBe(200);
+    expect(idx?.headers.get('content-security-policy')).toContain("default-src 'none'");
+    const idxHtml = await idx!.text();
+    expect(idxHtml).toContain('<h1 id="changelog-title">Changelog</h1>');
+    for (const slug of ['v0.16', 'v0.15', 'v0.14', 'v0.13']) {
+      expect(idxHtml).toContain(`id="${slug}"`);
+      expect(idxHtml).toContain(`href="/changelog/${slug}"`);
+      const postRes = handle(new Request(`https://spock.leostera.dev/changelog/${slug}`));
+      expect(postRes?.status).toBe(200);
+      expect(postRes?.headers.get('content-security-policy')).toContain("default-src 'none'");
+      const postHtml = await postRes!.text();
+      expect(postHtml).toContain('<h1 id="post-title">');
+      expect(postHtml).not.toContain('← All releases');
+      expect(handle(new Request(`https://spock.leostera.dev/changelog/${slug}/`))?.status).toBe(301);
+      expect(handle(new Request(`https://spock.leostera.dev/changelog/${slug}.0`))?.status).toBe(301);
+    }
+
+    const v16Html = await handle(new Request('https://spock.leostera.dev/changelog/v0.16'))!.text();
+    expect(v16Html).toContain(
+      '<h1 id="post-title">Faster Metal search, automatic state reduction, and better spec composition</h1>',
+    );
+    for (const needle of [
+      'MTLBinaryArchive',
+      'https://x.com/praveenperera',
+      'https://github.com/praveenperera/warpspec',
+      'TwoPhase (9 RMs)',
+      '136 ms',
+      'TCommit (14 RMs)',
+      '88 ms',
+      'EWD426 TokenRing',
+      '115 ms',
+      'Cone-of-Influence',
+      'Partial-Order Reduction',
+      'TypedTLA/COI.lean',
+      'TypedTLA/POR.lean',
+      'data-viz="coi"',
+      '/changelog-viz.js',
+      'turmoil',
+      'tear_spock',
+      'tear-spock',
+      '--json-out',
+      '--exact',
+    ]) expect(v16Html).toContain(needle);
+
+    expect(handle(new Request('https://spock.leostera.dev/changelog/'))?.status).toBe(301);
+    expect(handle(new Request('https://spock.leostera.dev/changelog', { method: 'POST' }))?.status).toBe(405);
+    expect(handle(new Request('https://spock.leostera.dev/changelog/v0.16', { method: 'POST' }))?.status).toBe(405);
+    expect(handle(new Request('https://spock.leostera.dev/changelog/v9.99'))?.status).toBe(404);
   });
 
   test('serves /learn hub with strict CSP, The Little Checker, and /compare links', async () => {
@@ -320,6 +373,29 @@ describe('spock.leostera.dev worker', () => {
     expect(readFileSync(OUT, 'utf8')).toBe(render());
     expect(new Set(EXAMPLES.map((e) => e.id)).size).toBe(EXAMPLES.length);
     expect(EXAMPLES[0]!.source).not.toContain('&& self.not_committed();');
+  });
+
+  test('all pages share consistent shell, prose column width, strict CSP, and defined CSS tokens', async () => {
+    const pages = ['/', '/learn', '/features', '/research', '/benchmarks', '/compare', '/changelog', '/changelog/v0.16'];
+    for (const path of pages) {
+      const res = handle(new Request(`https://spock.leostera.dev${path}`));
+      expect(res?.status).toBe(200);
+      expect(res?.headers.get('content-security-policy')).toContain("default-src 'none'");
+      const html = await res!.text();
+      expect(html).toContain('media="(prefers-color-scheme: dark)"');
+      expect(html).toContain('href="/fonts/bricolage.woff2"');
+      expect(html).toContain('href="/changelog/v0.16"');
+      expect(html).toContain('href="/changelog"');
+      expect(html).not.toMatch(/ style=/);
+    }
+    for (const prosePath of ['/research', '/changelog', '/changelog/v0.16']) {
+      const html = await handle(new Request(`https://spock.leostera.dev${prosePath}`))!.text();
+      expect(html).toContain('class="container col-prose"');
+    }
+    const css = readFileSync(resolve(import.meta.dir, '../public/site.css'), 'utf8');
+    const defs = new Set([...css.matchAll(/(--[a-z0-9-]+)\s*:/g)].map((m) => m[1]!));
+    const uses = [...new Set([...css.matchAll(/var\((--[a-z0-9-]+)\)/g)].map((m) => m[1]!))];
+    expect(uses.filter((v) => !defs.has(v))).toEqual([]);
   });
 
   test('rejects POST with 405 and delegates static assets to ASSETS', () => {
