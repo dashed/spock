@@ -103,7 +103,7 @@ export function createCoverageTracker(): CoverageTracker {
       if (missingFields.length > 0) {
         problems.push(`missing fields: ${missingFields.sort().join(", ")}`);
       }
-      if (req.maxStutters !== undefined && stutters > req.maxStutters) {
+      if (req.maxStutters !== undefined && req.maxStutters !== null && stutters > req.maxStutters) {
         problems.push(`stutters ${stutters} exceeded maxStutters ${req.maxStutters}`);
       }
 

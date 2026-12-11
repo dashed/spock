@@ -1,18 +1,19 @@
 # jest-spock
 
-Jest matchers, trace recorder, and coverage tracker for [`spock`](https://github.com/leostera/spock) runtime trace conformance (`spock trace`).
+Thin Jest matcher and lifecycle adapter for [`spock trace`](https://github.com/leostera/spock) conformance checking, powered by [`spock-trace`](../spock-trace/).
+
+- **Custom matcher**: `await expect(traceOrRecorder).toConformTo(spec, { model })`
+- **Scoped test helpers**: `spockTest(...)` and `expectConforms(...)` with automatic hook cleanup
+- **Zero-annotation hooks**: `node:diagnostics_channel`, `EventEmitter` / `ObservableV2` / `EventTarget`, structured logger, `console`, and OTel `SpanProcessor`
+- **Strict coverage by default**: `requireAllActions: true`, `requireAllFields: true`, `maxStutters: 0` (opt out with `{ partial: true }` or `{ fields: false }`)
 
 ## Install
 
 ```sh
 npm install --save-dev jest-spock spock-cli
-# or
-bun add --dev jest-spock spock-cli
 ```
 
-## Setup
-
-Add `jest-spock/setup` to `setupFilesAfterEnv` in `jest.config.js`:
+Register the matcher in `jest.config.cjs`:
 
 ```js
 module.exports = {
@@ -20,46 +21,41 @@ module.exports = {
 };
 ```
 
-Or register explicitly with `@jest/globals`:
-
-```ts
-import { expect } from "@jest/globals";
-import { registerJestSpock } from "jest-spock";
-
-registerJestSpock(expect);
-```
-
 ## Usage
 
-```ts
-import { createTrace, createCoverageTracker } from "jest-spock";
+```js
+const { spockTest, createRecorder } = require("jest-spock");
 
-const coverage = createCoverageTracker();
+spockTest(
+  "stock ledger conforms via diagnostics_channel",
+  "spec/stock_ledger.spock",
+  { model: "conserved", channel: "stock_ledger:transitions" },
+  () => {
+    const ledger = new StockLedger(2);
+    ledger.reserve();
+    ledger.cancel();
+  },
+);
 
-test("warehouse conforms to stock_ledger.spock", async () => {
-  const trace = createTrace({ free: 2, held: 0 });
-  trace.step("reserve", { free: 1, held: 1 }, []);
-  trace.step("cancel", { free: 2, held: 0 }, []);
+test("conforms via EventEmitter + matcher", async () => {
+  const ledger = new StockLedger(2);
+  const rec = createRecorder({ init: ledger.snapshot() });
+  rec.observeEmitter(ledger, ["reserve", "cancel"]);
+  ledger.reserve();
+  ledger.cancel();
+  rec.close();
 
-  await expect(trace).toConformTo("specs/stock_ledger.spock", {
-    model: "conserved",
-    requireAllActions: true,
-    requireAllFields: true,
-    maxStutters: 0,
-    coverage,
-  });
-});
-
-afterAll(() => {
-  coverage.assertCoverage({ requireAllActions: true, requireAllFields: true });
+  await expect(rec).toConformTo("spec/stock_ledger.spock", { model: "conserved" });
 });
 ```
 
-## Binary resolution
+## Example
 
-`jest-spock` resolves the native `spock` executable in order:
+See [`examples/stock_ledger`](examples/stock_ledger/) for a standalone Jest example with passing and intentionally failing tests:
 
-1. `options.spockBin`
-2. `process.env.SPOCK_BIN`
-3. Native binary vendored inside `spock-cli`
-4. `spock` on `PATH`
+```sh
+cd examples/stock_ledger
+npm install --package-lock=false --no-audit --no-fund
+npm test
+npm run test:failing
+```
