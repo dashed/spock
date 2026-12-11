@@ -424,15 +424,6 @@ function onboardBlock(): string {
           <span class="marks" aria-hidden="true">${marks}</span>
         </button>
       </div>
-      <p class="hero-sublinks">
-        <a href="/try">Try in browser</a>
-        <span aria-hidden="true">·</span>
-        <a href="/book">The Little Checker</a>
-        <span aria-hidden="true">·</span>
-        <a href="${INSTALL_GUIDE_PATH}">install.md</a>
-        <span aria-hidden="true">·</span>
-        <a href="/paper.pdf">Paper</a>
-      </p>
     </div>`;
 }
 

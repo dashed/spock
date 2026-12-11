@@ -239,23 +239,6 @@ code, pre { font-family: var(--font-mono); font-variant-ligatures: none; }
   .marks img[src$='claude.svg'], .marks img[src$='codex.svg'], .marks img[src$='opencode.svg'] { filter: invert(1); }
 }
 
-.hero-sublinks {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 8px;
-  margin: 2px 0 0;
-  font-size: 13.5px;
-  color: var(--ink-3);
-}
-.hero-sublinks a {
-  color: var(--teal);
-  font-weight: 600;
-  text-decoration: underline;
-  text-decoration-color: color-mix(in srgb, var(--teal) 40%, transparent);
-}
-.hero-sublinks a:hover { text-decoration-color: var(--teal); }
-
 /* ── Hero Chart Card (AlloyKit-style shared-scale animated benchmark) ──── */
 
 .hero-chart-col {
