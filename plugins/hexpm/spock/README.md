@@ -63,6 +63,16 @@ Pass a map as the 3rd argument to `?SPOCK(Spec, Model, Opts, Fun)` or `spock:exp
 | `spock_bin` | `$SPOCK_BIN` / `PATH` | Explicit path to the `spock` executable |
 | `timeout` | `30000` | Subprocess timeout in ms |
 
+## Options
+
+Pass an options map to `?SPOCK/4`, `spock:expect/4`, or `spock:assert_conforms/3`:
+
+- `init => StateMap` — pre-seed initial state when the system only emits transition events
+- `telemetry => [[app, event], ...]` — subscribe to domain `:telemetry` events (auto-sanitizes PIDs/refs/structs; treats `start` on line 1 as `init`)
+- `gen_event => MgrRef` — attach a scoped `spock_gen_event` handler for classic Erlang `gen_event` buses (e.g. RabbitMQ's `rabbit_event`)
+- `fields => false` — action-only mode (disables `require_all_fields` and emits empty `{}` states)
+- `partial => true` — relax strict coverage defaults (`require_all_actions`, `require_all_fields`, `max_stutters => 0`)
+
 ## Example
 
 See [`examples/stock_ledger`](examples/stock_ledger/) for a complete runnable Erlang project checked against `stock_ledger.spock`:

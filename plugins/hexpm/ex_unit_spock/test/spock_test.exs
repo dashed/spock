@@ -131,4 +131,34 @@ defmodule SpockTest do
                spock_bin: "/nonexistent/spock-binary"
              )
   end
+
+  @spock "../../../examples/stock_ledger.spock",
+    model: "conserved",
+    init: %{free: 2, held: 0},
+    telemetry: [[:raw_app, :reserve], [:raw_app, :cancel]]
+  test "init: seeds initial state and auto-sanitizes non-JSON telemetry metadata" do
+    :telemetry.execute([:raw_app, :reserve], %{}, %{
+      free: 1,
+      held: 1,
+      pid: self(),
+      ref: make_ref(),
+      conf: %URI{host: "ignored"}
+    })
+
+    :telemetry.execute([:raw_app, :cancel], %{}, %{
+      free: 2,
+      held: 0,
+      pid: self()
+    })
+  end
+
+  @spock "../../../examples/stock_ledger.spock",
+    model: "conserved",
+    fields: false,
+    telemetry: [[:conn, :start], [:conn, :reserve], [:conn, :cancel]]
+  test "fields: false treats :start as :init and checks action-only telemetry protocols" do
+    :telemetry.execute([:conn, :start], %{}, %{handler: __MODULE__, span: make_ref()})
+    :telemetry.execute([:conn, :reserve], %{}, %{data: "ignored"})
+    :telemetry.execute([:conn, :cancel], %{}, %{reason: :closed})
+  end
 end

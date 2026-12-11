@@ -11,6 +11,8 @@
     emit/2,
     emit/3,
     emit/4,
+    push_init/2,
+    push_step/4,
     handle_telemetry/4,
     find_collector/1
 ]).
@@ -21,7 +23,8 @@
 -type handle() :: #{
     owner := pid(),
     collector := pid(),
-    handler_id := term() | undefined
+    handler_id := term() | undefined,
+    gen_event := {term(), term()} | undefined
 }.
 
 %% Start a process-scoped collector for the current test process.
@@ -31,25 +34,33 @@
 start(Opts) when is_map(Opts) ->
     ensure_table(),
     Owner = self(),
+    InitLines =
+        case maps:get(init, Opts, undefined) of
+            InitMap when is_map(InitMap) -> [encode_state(InitMap)];
+            _ -> []
+        end,
     Collector = spawn(fun() ->
         OwnerMon = monitor(process, Owner),
-        loop([], OwnerMon, false)
+        loop(InitLines, OwnerMon, false)
     end),
     put('$spock_collector', Collector),
     ets:insert(?TABLE, {Owner, Collector}),
     HandlerId = maybe_attach_telemetry(Collector, Opts),
+    GenEventRef = maybe_attach_gen_event(Collector, Opts),
     #{
         owner => Owner,
         collector => Collector,
-        handler_id => HandlerId
+        handler_id => HandlerId,
+        gen_event => GenEventRef
     }.
 
-%% Detach telemetry, unregister the collector, and return collected lines
+%% Detach telemetry / gen_event, unregister the collector, and return collected lines
 %% in chronological order. If the owning test crashed and terminated the
 %% collector process, returns `aborted` immediately.
 -spec finish(handle()) -> [binary()] | aborted.
-finish(#{owner := Owner, collector := Collector, handler_id := HandlerId}) ->
+finish(#{owner := Owner, collector := Collector, handler_id := HandlerId} = Handle) ->
     maybe_detach_telemetry(HandlerId),
+    maybe_detach_gen_event(maps:get(gen_event, Handle, undefined)),
     erase('$spock_collector'),
     try ets:delete(?TABLE, Owner) catch _:_ -> ok end,
     MRef = monitor(process, Collector),
@@ -66,6 +77,15 @@ finish(#{owner := Owner, collector := Collector, handler_id := HandlerId}) ->
         exit(Collector, kill),
         []
     end.
+
+%% Direct collector push helpers (used by `spock_gen_event` and internal bridges).
+-spec push_init(pid(), map()) -> ok.
+push_init(Collector, State) when is_pid(Collector), is_map(State) ->
+    push(Collector, encode_state(State)).
+
+-spec push_step(pid(), binary() | string() | atom(), [term()] | undefined, map()) -> ok.
+push_step(Collector, Action, Args, State) when is_pid(Collector), is_map(State) ->
+    push(Collector, encode_step(to_bin(Action), Args, State)).
 
 %% Emit a trace observation from production or test code.
 %% When the `:telemetry` application is running, emits via `telemetry:execute/3`
@@ -113,6 +133,9 @@ handle_telemetry(Event, Measurements, Metadata, #{collector := Collector} = Conf
                     ok;
                 {init, State} when is_map(State) ->
                     push(Collector, encode_state(State));
+                {start, State} when is_map(State) ->
+                    Collector ! {push_start, State},
+                    ok;
                 {observe, State} when is_map(State) ->
                     push(Collector, encode_state(State));
                 {step, Action, State} when is_map(State) ->
@@ -163,6 +186,15 @@ loop(Acc, OwnerMon, OwnerDown) ->
         end,
     receive
         {push, Line} ->
+            loop([Line | Acc], OwnerMon, OwnerDown);
+        {push_start, State} ->
+            %% Treat `:start` (e.g. `:telemetry.span` or `connection:start`) as `:init`
+            %% when it is the very first observation in the trace; otherwise as a step.
+            Line =
+                case Acc of
+                    [] -> encode_state(State);
+                    _ -> encode_step(<<"start">>, undefined, State)
+                end,
             loop([Line | Acc], OwnerMon, OwnerDown);
         {finish, From, Ref} ->
             demonitor(OwnerMon, [flush]),
@@ -271,7 +303,8 @@ maybe_attach_telemetry(Collector, Opts) ->
             HandlerId = {spock_collector, Collector, make_ref()},
             Config = #{
                 collector => Collector,
-                mapper => maps:get(map, Opts, undefined)
+                mapper => maps:get(map, Opts, undefined),
+                fields => maps:get(fields, Opts, true)
             },
             ok = telemetry:attach_many(HandlerId, Events, fun ?MODULE:handle_telemetry/4, Config),
             HandlerId
@@ -286,6 +319,26 @@ maybe_detach_telemetry(HandlerId) ->
             ok;
         false ->
             ok
+    end.
+
+maybe_attach_gen_event(Collector, Opts) ->
+    case maps:get(gen_event, Opts, undefined) of
+        undefined ->
+            undefined;
+        Mgr ->
+            Handler = {spock_gen_event, make_ref()},
+            ok = gen_event:add_handler(Mgr, Handler, #{collector => Collector}),
+            {Mgr, Handler}
+    end.
+
+maybe_detach_gen_event(undefined) ->
+    ok;
+maybe_detach_gen_event({Mgr, Handler}) ->
+    try
+        _ = gen_event:delete_handler(Mgr, Handler, spock_finish),
+        ok
+    catch
+        _:_ -> ok
     end.
 
 resolve_events(Opts) ->
@@ -310,55 +363,118 @@ resolve_events(Opts) ->
         end,
     lists:usort(Builtins ++ Extra).
 
-map_event([spock, Kind], _Measurements, Metadata, _Config)
+map_event([spock, Kind], _Measurements, Metadata, Config)
   when Kind =:= init; Kind =:= step; Kind =:= observe ->
-    default_map_event([spock, Kind], Metadata);
+    default_map_event([spock, Kind], Metadata, Config);
 map_event(Event, Measurements, Metadata, #{mapper := Mapper}) when is_function(Mapper, 3) ->
     Mapper(Event, Measurements, Metadata);
-map_event(Event, _Measurements, Metadata, _Config) ->
-    default_map_event(Event, Metadata).
+map_event(Event, _Measurements, Metadata, Config) ->
+    default_map_event(Event, Metadata, Config).
 
-default_map_event(Event, Metadata) ->
+default_map_event(Event, Metadata, Config) ->
+    ActionOnly = maps:get(fields, Config, true) =:= false,
     case lists:last(Event) of
         init ->
-            State = extract_state(Metadata),
+            State = state_or_empty(ActionOnly, extract_state(Metadata)),
             {init, State};
+        start ->
+            State = state_or_empty(ActionOnly, extract_state(Metadata)),
+            {start, State};
         observe ->
-            State = extract_state(Metadata),
+            State = state_or_empty(ActionOnly, extract_state(Metadata)),
             {observe, State};
         step ->
             Action = get_key(action, <<"action">>, Metadata),
-            State = extract_step_state(Metadata),
+            State = state_or_empty(ActionOnly, extract_step_state(Metadata)),
             Args = get_key(args, <<"args">>, Metadata),
             case Action of
                 undefined -> {observe, State};
                 _ -> {step, Action, Args, State}
             end;
         ActionAtom when is_atom(ActionAtom) ->
-            State = extract_state(Metadata),
+            State = state_or_empty(ActionOnly, extract_state(Metadata)),
             Args = get_key(args, <<"args">>, Metadata),
             {step, ActionAtom, Args, State}
     end.
 
+state_or_empty(true, _State) -> #{};
+state_or_empty(false, State) -> State.
+
 extract_state(Metadata) ->
     case get_key(state, <<"state">>, Metadata) of
-        S when is_map(S) -> strip_struct(S);
-        _ -> strip_struct(Metadata)
+        S when is_map(S) -> sanitize_top_state(S);
+        _ -> sanitize_top_state(Metadata)
     end.
 
 extract_step_state(Metadata) ->
     case get_key(state, <<"state">>, Metadata) of
         S when is_map(S) ->
-            strip_struct(S);
+            sanitize_top_state(S);
         _ ->
             Clean = maps:without([action, <<"action">>, args, <<"args">>], Metadata),
-            strip_struct(Clean)
+            sanitize_top_state(Clean)
     end.
 
-strip_struct(#{'__struct__' := _} = Map) ->
-    maps:remove('__struct__', Map);
-strip_struct(Map) ->
-    Map.
+%% Sanitize a state map so raw `:telemetry` metadata (containing PIDs, refs,
+%% functions, or nested Elixir structs like `%Oban.Config{}` / `%Plug.Conn{}`)
+%% never crashes JSON encoding. Non-JSON-encodable fields are safely dropped.
+sanitize_top_state(#{'__struct__' := _} = Map) ->
+    sanitize_map(maps:remove('__struct__', Map));
+sanitize_top_state(Map) when is_map(Map) ->
+    sanitize_map(Map);
+sanitize_top_state(_) ->
+    #{}.
+
+sanitize_map(Map) ->
+    maps:fold(
+        fun(K, V, Acc) ->
+            case sanitize_key(K) of
+                {ok, KeyBin} ->
+                    case sanitize_value(V) of
+                        {ok, CleanV} -> Acc#{KeyBin => CleanV};
+                        skip -> Acc
+                    end;
+                skip ->
+                    Acc
+            end
+        end,
+        #{},
+        Map
+    ).
+
+sanitize_key(K) when is_binary(K) -> {ok, K};
+sanitize_key(K) when is_atom(K) -> {ok, atom_to_binary(K, utf8)};
+sanitize_key(_) -> skip.
+
+sanitize_value(null) -> {ok, null};
+sanitize_value(nil) -> {ok, null};
+sanitize_value(V) when is_boolean(V) -> {ok, V};
+sanitize_value(V) when is_integer(V) -> {ok, V};
+sanitize_value(V) when is_float(V) -> {ok, V};
+sanitize_value(V) when is_binary(V) ->
+    case unicode:characters_to_binary(V) of
+        Bin when is_binary(Bin) -> {ok, Bin};
+        _ -> skip
+    end;
+sanitize_value(V) when is_atom(V) -> {ok, atom_to_binary(V, utf8)};
+sanitize_value(#{'__struct__' := _}) ->
+    %% Nested structs (e.g. %Oban.Config{}, %Plug.Conn{}, %Socket{}) are runtime
+    %% framework objects, not JSON primitives — drop them cleanly.
+    skip;
+sanitize_value(V) when is_map(V) -> {ok, sanitize_map(V)};
+sanitize_value(V) when is_list(V) ->
+    sanitize_list(V, []);
+sanitize_value(_) ->
+    %% Drop pids, refs, ports, functions, tuples
+    skip.
+
+sanitize_list([], Acc) ->
+    {ok, lists:reverse(Acc)};
+sanitize_list([H | T], Acc) ->
+    case sanitize_value(H) of
+        {ok, CleanH} -> sanitize_list(T, [CleanH | Acc]);
+        skip -> skip
+    end.
 
 get_key(AtomKey, BinKey, Map) ->
     case maps:find(AtomKey, Map) of
@@ -369,18 +485,23 @@ get_key(AtomKey, BinKey, Map) ->
     end.
 
 encode_state(State) ->
-    iolist_to_binary(json:encode(#{<<"state">> => strip_struct(State)})).
+    iolist_to_binary(json:encode(#{<<"state">> => sanitize_top_state(State)})).
 
 encode_step(ActionBin, undefined, State) ->
     iolist_to_binary(json:encode(#{
         <<"action">> => ActionBin,
-        <<"state">> => strip_struct(State)
+        <<"state">> => sanitize_top_state(State)
     }));
 encode_step(ActionBin, Args, State) ->
+    CleanArgs =
+        case sanitize_value(Args) of
+            {ok, L} when is_list(L) -> L;
+            _ -> []
+        end,
     iolist_to_binary(json:encode(#{
         <<"action">> => ActionBin,
-        <<"args">> => Args,
-        <<"state">> => strip_struct(State)
+        <<"args">> => CleanArgs,
+        <<"state">> => sanitize_top_state(State)
     })).
 
 to_bin(B) when is_binary(B) -> B;

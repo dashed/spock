@@ -107,3 +107,40 @@ missing_binary_returns_protocol_error_test() ->
         {error, {protocol_error, _}},
         spock:check(T, spec_path(), #{model => <<"conserved">>, spock_bin => "/nonexistent/spock"})
     ).
+
+init_and_gen_event_bridge_test() ->
+    {ok, Mgr} = gen_event:start_link(),
+    try
+        Report = ?SPOCK(
+            spec_path(),
+            <<"conserved">>,
+            #{init => #{free => 2, held => 0}, gen_event => Mgr},
+            fun() ->
+                %% RabbitMQ-style #event{} record with non-JSON terms (pid, ref)
+                gen_event:sync_notify(
+                    Mgr,
+                    {event, reserve, [{free, 1}, {held, 1}, {pid, self()}, {ref, make_ref()}], none, 0}
+                ),
+                gen_event:sync_notify(
+                    Mgr,
+                    {event, cancel, #{free => 2, held => 0, extra_pid => self()}, none, 0}
+                )
+            end
+        ),
+        ?assertEqual(true, spock:matches(Report)),
+        ?assertEqual(3, maps:get(matched, Report))
+    after
+        gen_event:stop(Mgr)
+    end.
+
+fields_false_action_only_test() ->
+    Report = ?SPOCK(
+        spec_path(),
+        <<"conserved">>,
+        #{init => #{}, fields => false},
+        fun() ->
+            spock:emit_step(<<"reserve">>, #{}),
+            spock:emit_step(<<"cancel">>, #{})
+        end
+    ),
+    ?assertEqual(true, spock:matches(Report)).

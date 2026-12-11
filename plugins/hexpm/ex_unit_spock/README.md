@@ -71,6 +71,18 @@ defmodule LedgerTest do
 end
 ```
 
+## Options
+
+All `@spock` options also work on `Spock.assert_conforms/3`:
+
+- `model:` — target model name in the `.spock` file
+- `init:` — pre-seed the initial state map (for systems that only emit transition events, e.g. `Oban.Sonar`)
+- `telemetry:` — domain `:telemetry` event list to subscribe to alongside built-in `[:spock, ...]`. Raw metadata is auto-sanitized (PIDs, refs, funs, and nested structs like `%Oban.Config{}` are dropped cleanly), and a `:start` event as line 1 is treated as `:init` automatically.
+- `fields: false` — action-only mode (emits `state: {}` and disables `require_all_fields`, ideal for event-only telemetry protocols like `ThousandIsland`)
+- `partial: true` — opt out of strict coverage defaults (`require_all_actions`, `require_all_fields`, `max_stutters: 0`)
+- `gen_event:` — attach to an Erlang `gen_event` manager for the duration of the test
+- `map:` — optional escape hatch `fn event, measurements, metadata -> {:init, state} | {:step, action, state} | :ignore end`
+
 ## Example
 
 See [`examples/stock_ledger`](examples/stock_ledger/) for a standalone Mix project testing both a pure `Ledger` module and a `GenServer` concurrently under `async: true`:

@@ -364,6 +364,7 @@ jobs:
           chmod +x "$SPOCK_BIN"
           rebar3 eunit
           (cd examples/stock_ledger && rebar3 eunit)
+          (cd examples/stock_ledger && ! rebar3 as failing eunit --module=failing_examples)
       - name: Run Elixir ex_unit_spock + example tests
         working-directory: plugins/hexpm/ex_unit_spock
         env:
@@ -374,6 +375,7 @@ jobs:
           mix compile --warnings-as-errors
           mix test
           (cd examples/stock_ledger && mix deps.get && mix test)
+          (cd examples/stock_ledger && ! mix test --only failing_example)
       - name: Install Gleam 1.19.2 and run Gleam gleeunit_spock + example tests
         working-directory: plugins/hexpm/gleeunit_spock
         env:
@@ -390,6 +392,8 @@ jobs:
           gleam test --target javascript
           gleam test --target erlang
           (cd examples/stock_ledger && gleam test --target javascript && gleam test --target erlang)
+          (cd examples/stock_ledger && ! gleam run -m failing_demo --target erlang)
+          (cd examples/stock_ledger && ! gleam run -m failing_demo --target javascript)
 
   integration-kotlin:
     needs: [rust]

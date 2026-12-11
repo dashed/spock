@@ -19,16 +19,26 @@
 %% max_stutters => 0) unless `partial => true` or explicit overrides are given.
 -spec apply_strict_defaults(map()) -> map().
 apply_strict_defaults(Opts) when is_map(Opts) ->
-    case maps:get(partial, Opts, false) of
+    Opts1 =
+        case maps:get(fields, Opts, undefined) of
+            false -> Opts#{require_all_fields => false};
+            _ -> Opts
+        end,
+    Opts2 =
+        case maps:get(actions, Opts1, undefined) of
+            false -> Opts1#{require_all_actions => false};
+            _ -> Opts1
+        end,
+    case maps:get(partial, Opts2, false) of
         true ->
-            Opts;
+            Opts2;
         false ->
             Defaults = #{
                 require_all_actions => true,
                 require_all_fields => true,
                 max_stutters => 0
             },
-            maps:merge(Defaults, Opts)
+            maps:merge(Defaults, Opts2)
     end.
 
 -spec find_binary(string() | binary() | undefined) ->
