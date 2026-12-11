@@ -163,37 +163,88 @@ func (r *Report) Summary() string {
 	case "matches":
 		return fmt.Sprintf("trace conforms to %s (%d/%d states)", label, r.Matched, r.States)
 	case "diverges":
-		var details []string
-		for i, miss := range r.Outcome.Misses {
-			if i >= 3 {
-				break
-			}
-			switch miss.Why.Kind {
-			case "not_enabled":
-				details = append(details, "action is not enabled")
-			case "differs":
-				var parts []string
-				for _, d := range miss.Why.Differences {
-					parts = append(parts, fmt.Sprintf("%s: seen %s, spec %s", d.Path, string(d.Seen), string(d.Spec)))
+		var b strings.Builder
+		fmt.Fprintf(&b, "trace diverges from %s at line %d (%d/%d states matched)", label, line, r.Matched, r.States)
+		if len(r.Outcome.Misses) > 0 {
+			b.WriteString("\n\n  why:")
+			for i, miss := range r.Outcome.Misses {
+				if i >= 5 {
+					break
 				}
-				details = append(details, strings.Join(parts, "; "))
+				switch miss.Why.Kind {
+				case "differs":
+					act := "init"
+					if miss.Why.Step != nil && miss.Why.Step.Action != nil {
+						act = *miss.Why.Step.Action
+					}
+					var parts []string
+					for _, d := range miss.Why.Differences {
+						parts = append(parts, fmt.Sprintf("%s: spec expects %s, observed %s", d.Path, string(d.Spec), string(d.Seen)))
+					}
+					fmt.Fprintf(&b, "\n    %s -> %s", act, strings.Join(parts, ", "))
+				case "not_enabled":
+					from := "init"
+					if miss.From != nil && miss.From.Action != nil {
+						from = *miss.From.Action
+					}
+					fmt.Fprintf(&b, "\n    action is not enabled after %s", from)
+				case "arguments":
+					raw, _ := json.Marshal(miss.Why.Arguments)
+					fmt.Fprintf(&b, "\n    action enabled only with arguments: %s", string(raw))
+				}
 			}
 		}
-		suffix := ""
-		if len(details) > 0 {
-			suffix = " — " + strings.Join(details, " | ")
-		}
-		return fmt.Sprintf("trace diverges from %s at line %d (%d/%d states matched)%s", label, line, r.Matched, r.States, suffix)
+		writeBehavior(&b, r.Behavior, line, "diverges here")
+		return b.String()
 	case "invariant":
-		return fmt.Sprintf("trace violates invariant %q in %s at line %d (%d/%d states)", r.Outcome.Name, label, line, r.Matched, r.States)
+		var b strings.Builder
+		fmt.Fprintf(&b, "trace violates invariant %s in %s at line %d (%d/%d states)", r.Outcome.Name, label, line, r.Matched, r.States)
+		writeBehavior(&b, r.Behavior, line, "invariant violated")
+		return b.String()
 	case "step_property":
-		return fmt.Sprintf("trace violates step property %q in %s at line %d (%d/%d states)", r.Outcome.Name, label, line, r.Matched, r.States)
+		var b strings.Builder
+		fmt.Fprintf(&b, "trace violates step property %s in %s at line %d (%d/%d states)", r.Outcome.Name, label, line, r.Matched, r.States)
+		writeBehavior(&b, r.Behavior, line, "step property violated")
+		return b.String()
 	case "coverage":
-		return fmt.Sprintf("trace failed coverage gates for %s: %s", label, strings.Join(r.Outcome.Errors, "; "))
+		var b strings.Builder
+		fmt.Fprintf(&b, "trace failed coverage gates for %s (%d/%d states matched)\n\n  coverage errors:", label, r.Matched, r.States)
+		for _, e := range r.Outcome.Errors {
+			fmt.Fprintf(&b, "\n    - %s", e)
+		}
+		b.WriteString("\n\n  hint: pass spocktest.Partial() or spocktest.WithFields(false) if a partial scenario is intentional")
+		return b.String()
 	case "error":
 		return fmt.Sprintf("spock trace error for %s: %s", label, r.Outcome.Message)
 	default:
 		return fmt.Sprintf("spock trace outcome %q (exit %d)", r.Outcome.Kind, r.ExitCode)
+	}
+}
+
+func writeBehavior(b *strings.Builder, steps []MatchedStep, failLine int, tag string) {
+	if len(steps) == 0 {
+		return
+	}
+	b.WriteString("\n\n  trace:")
+	hasFail := false
+	for _, s := range steps {
+		ln := 0
+		if s.Line != nil {
+			ln = *s.Line
+		}
+		act := "init"
+		if s.Action != nil {
+			act = *s.Action
+		}
+		marker := ""
+		if ln == failLine {
+			hasFail = true
+			marker = "  <-- " + tag
+		}
+		fmt.Fprintf(b, "\n    %2d  %-18s %s%s", ln, act, string(s.State), marker)
+	}
+	if failLine > 0 && !hasFail {
+		fmt.Fprintf(b, "\n    %2d  x %s", failLine, tag)
 	}
 }
 

@@ -135,7 +135,9 @@ jobs:
           set -euo pipefail
           chmod +x "$SPOCK_BIN"
           go vet ./...
-          go test -count=1 -timeout 60s ./...
+          go test -count=1 -race -timeout 60s ./...
+          (cd examples/stock_ledger && go vet ./... && go test -count=1 -race -timeout 60s ./...)
+          (cd examples/stock_ledger && ! SPOCK_FAILING_EXAMPLES=1 go test -count=1 -run TestFailing ./...)
 
   python:
     needs: [build-spock]
