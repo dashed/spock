@@ -1,6 +1,10 @@
 # minitest-spock (RubyGems)
 
-Minitest plugin, trace recorder, and coverage tracker for [`spock trace`](https://github.com/leostera/spock).
+Thin Minitest adapter for [`spock-trace`](../spock-trace/) and [`spock trace`](https://github.com/leostera/spock).
+
+- **Block-scoped (`assert_spock`) & lifecycle-hook (`expect_spock`) assertions**: automatically detach hooks and check conformance on completion, skipping the check if the test already failed or skipped.
+- **Zero-annotation production code**: works with stdlib `::Logger` (`rec.logger`), `ActiveSupport::Notifications` (`notifications:`), and explicit hooks (`rec.init`, `rec.step`, `rec.observe`).
+- **Strict coverage by default**: `require_all_actions: true`, `require_all_fields: true`, `max_stutters: 0` (opt out with `partial: true` or `fields: false`).
 
 ## Install
 
@@ -16,30 +20,52 @@ group :test do
 end
 ```
 
-Requires the `spock` CLI on `PATH` or configured via `SPOCK_BIN` / `spock_bin:`.
+Requires the `spock` CLI on `PATH`, via `SPOCK_BIN`, or `spock_bin:`.
 
 ## Usage
 
-Requiring `minitest/spock` adds `assert_conforms_to_spec` directly to `Minitest::Assertions`:
+Requiring `minitest/spock` adds `assert_spock`, `expect_spock`, and `assert_conforms_to_spec` to `Minitest::Test`:
 
 ```ruby
 require "minitest/autorun"
 require "minitest/spock"
 
-class WarehouseTest < Minitest::Test
-  def test_conforms_to_spec
-    trace = Minitest::Spock.new({ free: 2, held: 0 })
-    trace.step("reserve", { free: 1, held: 1 }, args: [])
-    trace.step("cancel", { free: 2, held: 0 }, args: [])
+class StockLedgerTest < Minitest::Test
+  SPEC = "spec/stock_ledger.spock"
 
-    assert_conforms_to_spec(
-      trace,
-      "specs/stock_ledger.spock",
-      model: "conserved",
-      require_all_actions: true,
-      require_all_fields: true,
-      max_stutters: 0
-    )
+  # Block-scoped (returns Spock::Trace::Report)
+  def test_reserve_and_cancel_conform
+    assert_spock(SPEC, model: "conserved") do |rec|
+      ledger = StockLedger.new(2, logger: rec.logger)
+      ledger.reserve
+      ledger.cancel
+    end
+  end
+
+  # Lifecycle-hook style (verified automatically in before_teardown)
+  def test_lifecycle_expectation
+    rec = expect_spock(SPEC, model: "conserved")
+    ledger = StockLedger.new(2, logger: rec.logger)
+    ledger.reserve
+    ledger.cancel
+  end
+
+  # Partial scenario opt-out
+  def test_partial_reserve
+    assert_spock(SPEC, model: "conserved", partial: true) do |rec|
+      ledger = StockLedger.new(2, logger: rec.logger)
+      ledger.reserve
+    end
   end
 end
+```
+
+## Example
+
+See [`examples/stock_ledger`](examples/stock_ledger/) for a standalone runnable example with both passing tests and intentionally failing diagnostics (divergence, invariant violation, and strict coverage gate failure):
+
+```sh
+cd examples/stock_ledger
+ruby -I../../../spock-trace/lib -I../../lib test/stock_ledger_test.rb
+SPOCK_FAILING_EXAMPLES=1 ruby -I../../../spock-trace/lib -I../../lib test/failing_examples_test.rb
 ```
