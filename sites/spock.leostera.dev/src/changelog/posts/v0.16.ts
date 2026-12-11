@@ -26,7 +26,7 @@ export const V0_16: ReleasePost = {
         },
         {
           kind: 'p',
-          text: 'When a search only takes a tenth of a second, overhead that used to be invisible dominates the clock: recompiling Metal shaders on every run, probing a hash table for every candidate state, and building large sets of initial states in memory before handing them to the GPU. Three changes remove those bottlenecks:',
+          text: 'We achieved this by learning from [Praveen Perera’s](https://x.com/praveenperera) [WarpSpec](https://github.com/praveenperera/warpspec), and implemented:',
         },
         {
           kind: 'bullets',

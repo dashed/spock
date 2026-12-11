@@ -24,18 +24,23 @@ function paintSpock(text: string): string {
     .join('\n');
 }
 
-/** Render safe inline prose (`code`, **bold**, *italic*), escaping all raw HTML. */
+/** Render safe inline prose (`code`, [label](href), **bold**, *italic*), escaping all raw HTML. */
 export function inline(text: string): string {
-  const codes: string[] = [];
-  const stashed = text.replace(/`([^`]+)`/g, (_m, inner: string) => {
-    const idx = codes.length;
-    codes.push(`<code>${esc(inner)}</code>`);
-    return `\u0000CODE${idx}\u0000`;
-  });
-  const formatted = esc(stashed)
+  const slots: string[] = [];
+  const stash = (html: string): string => {
+    const idx = slots.length;
+    slots.push(html);
+    return `\u0000SLOT${idx}\u0000`;
+  };
+  const withCode = text.replace(/`([^`]+)`/g, (_m, inner: string) => stash(`<code>${esc(inner)}</code>`));
+  const withLinks = withCode.replace(
+    /\[([^\]]+)\]\(((?:https:\/\/|\/)[^)\s]+)\)/g,
+    (_m, label: string, href: string) => stash(`<a class="inline-link" href="${esc(href)}">${esc(label)}</a>`),
+  );
+  const formatted = esc(withLinks)
     .replace(/\*\*([^*]+)\*\*/g, '<strong>$1</strong>')
     .replace(/\*([^*]+)\*/g, '<em>$1</em>');
-  return formatted.replace(/\u0000CODE(\d+)\u0000/g, (_m, idx: string) => codes[Number(idx)] ?? '');
+  return formatted.replace(/\u0000SLOT(\d+)\u0000/g, (_m, idx: string) => slots[Number(idx)] ?? '');
 }
 
 function shell(opts: {

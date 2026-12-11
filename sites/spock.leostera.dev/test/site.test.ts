@@ -224,6 +224,8 @@ describe('spock.leostera.dev worker', () => {
     );
     for (const needle of [
       'MTLBinaryArchive',
+      'https://x.com/praveenperera',
+      'https://github.com/praveenperera/warpspec',
       'TwoPhase (9 RMs)',
       '136 ms',
       'TCommit (14 RMs)',
