@@ -25,6 +25,8 @@ describe('spock.leostera.dev worker', () => {
     const html = await res!.text();
     expect(html).toContain('<h1 id="title">Formal verification');
     expect(html).toContain('The fastest loop from idea to correct programs');
+    expect(html).toContain('How Spock compares');
+    expect(html).toContain('LemmaScript');
     expect(html).not.toContain('id="integrations"');
     expect(html).not.toContain('id="speed"');
     expect(html).not.toContain('id="proofs"');
@@ -194,14 +196,17 @@ describe('spock.leostera.dev worker', () => {
     expect(html).toContain('href="/benchmarks"');
   });
 
-  test('serves /benchmarks with strict CSP and full comparison, GPU, and proof tables', async () => {
+  test('serves /benchmarks with strict CSP and unified rubric x engine matrix', async () => {
     const res = handle(new Request('https://spock.leostera.dev/benchmarks'));
     expect(res?.status).toBe(200);
     expect(res?.headers.get('content-security-policy')).toContain("default-src 'none'");
     const html = await res!.text();
     expect(html).toContain('<h1 id="bench-title">Benchmarks</h1>');
-    expect(html).toContain('On the GPU');
-    expect(html).toContain('Proofs for any N');
+    expect(html).toContain('bm-ok');
+    expect(html).toContain('bm-err');
+    expect(html).toContain('bm-na');
+    expect(html).toContain('OOM (11 GB)');
+    expect(html).not.toContain('Back to spock');
     expect(handle(new Request('https://spock.leostera.dev/benchmarks/'))?.status).toBe(301);
     expect(handle(new Request('https://spock.leostera.dev/benchmarks', { method: 'POST' }))?.status).toBe(405);
   });

@@ -428,7 +428,6 @@ export function featuresPage(): string {
 <main class="subpage">
   <section class="subpage-hero" aria-labelledby="features-title">
     <div class="container">
-      <a class="subpage-back" href="/">← Back to spock</a>
       <h1 id="features-title">Features &amp; Logics</h1>
       <p class="subpage-lede">
         One statically typed language covering linear, past-time, bounded, branching-time, and qualitative-probabilistic verification — backed by Cranelift CPU, Metal/CUDA GPU, SMT proofs, and live trace conformance.

@@ -239,7 +239,6 @@ export function researchPage(): string {
 <main class="subpage">
   <section class="subpage-hero" aria-labelledby="research-title">
     <div class="container subpage-narrow">
-      <a class="subpage-back" href="/">← Back to spock</a>
       <h1 id="research-title">Research</h1>
       <p class="subpage-lede">Technical reports, mechanized Lean 4 proofs, and design documents behind Spock and Typed TLA.</p>
     </div>

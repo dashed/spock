@@ -93,6 +93,189 @@ function verificationLoop(): string {
     </div>`;
 }
 
+interface CompareCell {
+  readonly mark: 'yes' | 'partial' | 'no';
+  readonly note?: string;
+}
+
+interface CompareRow {
+  readonly feature: string;
+  readonly href?: string;
+  readonly spock: CompareCell;
+  readonly tlaplus: CompareCell;
+  readonly quint: CompareCell;
+  readonly warpspec: CompareCell;
+  readonly everystate: CompareCell;
+  readonly tlats: CompareCell;
+  readonly lemmascript: CompareCell;
+}
+
+const COMPARE_ROWS: readonly CompareRow[] = [
+  {
+    feature: 'Static type system',
+    href: '/features#types',
+    spock: { mark: 'yes', note: 'typed TLA' },
+    tlaplus: { mark: 'no', note: 'untyped' },
+    quint: { mark: 'yes' },
+    warpspec: { mark: 'no', note: 'TLA+' },
+    everystate: { mark: 'no', note: 'TLA+' },
+    tlats: { mark: 'yes', note: 'TS' },
+    lemmascript: { mark: 'yes', note: 'TS' },
+  },
+  {
+    feature: 'CPU & GPU model checking',
+    href: '/benchmarks',
+    spock: { mark: 'yes', note: 'JIT + Metal/CUDA' },
+    tlaplus: { mark: 'partial', note: 'CPU (JVM)' },
+    quint: { mark: 'partial', note: 'CPU / Apalache' },
+    warpspec: { mark: 'yes', note: 'JIT + Metal' },
+    everystate: { mark: 'partial', note: 'CPU / WASM' },
+    tlats: { mark: 'partial', note: 'CPU (JS)' },
+    lemmascript: { mark: 'no' },
+  },
+  {
+    feature: 'Linear time (LTL + WF/SF)',
+    href: '/features#ltl',
+    spock: { mark: 'yes' },
+    tlaplus: { mark: 'yes' },
+    quint: { mark: 'partial', note: 'Apalache' },
+    warpspec: { mark: 'partial', note: 'safety' },
+    everystate: { mark: 'yes' },
+    tlats: { mark: 'yes' },
+    lemmascript: { mark: 'no' },
+  },
+  {
+    feature: 'Past time (once, since)',
+    href: '/features#past',
+    spock: { mark: 'yes' },
+    tlaplus: { mark: 'no', note: 'ghost vars' },
+    quint: { mark: 'no' },
+    warpspec: { mark: 'no' },
+    everystate: { mark: 'no' },
+    tlats: { mark: 'no' },
+    lemmascript: { mark: 'no' },
+  },
+  {
+    feature: 'Step-bounded (within(k))',
+    href: '/features#bounded',
+    spock: { mark: 'yes' },
+    tlaplus: { mark: 'no', note: 'ghost vars' },
+    quint: { mark: 'no' },
+    warpspec: { mark: 'no' },
+    everystate: { mark: 'no' },
+    tlats: { mark: 'no' },
+    lemmascript: { mark: 'no' },
+  },
+  {
+    feature: 'Branching time (CTL ∖ X)',
+    href: '/features#branching',
+    spock: { mark: 'yes', note: 'AG EF, AF, EG' },
+    tlaplus: { mark: 'no' },
+    quint: { mark: 'no' },
+    warpspec: { mark: 'no' },
+    everystate: { mark: 'no' },
+    tlats: { mark: 'no' },
+    lemmascript: { mark: 'no' },
+  },
+  {
+    feature: 'Qualitative MDP probability',
+    href: '/features#probability',
+    spock: { mark: 'yes', note: 'random' },
+    tlaplus: { mark: 'no' },
+    quint: { mark: 'no' },
+    warpspec: { mark: 'no' },
+    everystate: { mark: 'no' },
+    tlats: { mark: 'no' },
+    lemmascript: { mark: 'no' },
+  },
+  {
+    feature: 'Unbounded proofs (any N)',
+    href: '/features#proofs',
+    spock: { mark: 'yes', note: 'EPR + Z3/cvc5' },
+    tlaplus: { mark: 'yes', note: 'TLAPM' },
+    quint: { mark: 'partial', note: 'bounded SMT' },
+    warpspec: { mark: 'no' },
+    everystate: { mark: 'no' },
+    tlats: { mark: 'yes', note: 'TLAPM' },
+    lemmascript: { mark: 'yes', note: 'Dafny / Lean' },
+  },
+  {
+    feature: 'Trace / MBT conformance',
+    href: '/features#engines',
+    spock: { mark: 'yes', note: '10+ langs' },
+    tlaplus: { mark: 'no', note: 'external' },
+    quint: { mark: 'yes', note: 'ITF / MBT' },
+    warpspec: { mark: 'no' },
+    everystate: { mark: 'yes', note: 'conform' },
+    tlats: { mark: 'yes', note: 'TS' },
+    lemmascript: { mark: 'yes', note: 'TS code' },
+  },
+  {
+    feature: 'Mechanized meta-theory',
+    href: '/research#lean',
+    spock: { mark: 'yes', note: 'Lean 4' },
+    tlaplus: { mark: 'no' },
+    quint: { mark: 'no' },
+    warpspec: { mark: 'no' },
+    everystate: { mark: 'no' },
+    tlats: { mark: 'no' },
+    lemmascript: { mark: 'partial', note: 'Lean target' },
+  },
+];
+
+function renderCompareCell(cell: CompareCell, ours = false): string {
+  const sym = cell.mark === 'yes' ? '✓' : cell.mark === 'partial' ? '◐' : '—';
+  const cls = `cmp-cell cmp-${cell.mark}${ours ? ' cmp-ours' : ''}`;
+  const note = cell.note ? `<span class="cmp-note">${esc(cell.note)}</span>` : '';
+  return `<td class="${cls}"><span class="cmp-sym" aria-label="${cell.mark}">${sym}</span>${note}</td>`;
+}
+
+function languageMatrix(): string {
+  const rows = COMPARE_ROWS.map((r) => {
+    const label = r.href
+      ? `<a class="cmp-feat-link" href="${r.href}">${esc(r.feature)}</a>`
+      : esc(r.feature);
+    return `<tr>
+      <th scope="row">${label}</th>
+      ${renderCompareCell(r.spock, true)}
+      ${renderCompareCell(r.tlaplus)}
+      ${renderCompareCell(r.quint)}
+      ${renderCompareCell(r.warpspec)}
+      ${renderCompareCell(r.everystate)}
+      ${renderCompareCell(r.tlats)}
+      ${renderCompareCell(r.lemmascript)}
+    </tr>`;
+  }).join('\n');
+
+  return `<section class="band band-tinted" id="compare" aria-labelledby="compare-heading">
+    <div class="container">
+      <div class="band-head">
+        <h2 id="compare-heading">How Spock compares</h2>
+        <p>One typed specification language across temporal, branching, and probabilistic logics — with native CPU/GPU checking, inductive proofs, and live trace conformance. <a class="inline-link" href="/features">Explore all features →</a></p>
+      </div>
+      <div class="table-card cmp-wrap">
+        <table class="cmp-table">
+          <thead>
+            <tr>
+              <th scope="col">Capability</th>
+              <th scope="col" class="cmp-ours">Spock</th>
+              <th scope="col">TLA+</th>
+              <th scope="col">Quint</th>
+              <th scope="col">warpspec</th>
+              <th scope="col">everystate</th>
+              <th scope="col">tla-ts</th>
+              <th scope="col">LemmaScript</th>
+            </tr>
+          </thead>
+          <tbody>
+            ${rows}
+          </tbody>
+        </table>
+      </div>
+    </div>
+  </section>`;
+}
+
 export function landing(): string {
   return `<!doctype html>
 <html lang="en">
@@ -155,6 +338,8 @@ ${worksWithStrip()}
       ${verificationLoop()}
     </div>
   </section>
+
+  ${languageMatrix()}
 </main>
 
 <footer class="site-footer">
