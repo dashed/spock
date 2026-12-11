@@ -1,42 +1,42 @@
 {
   "date": "2026-12-10",
   "machine": "Apple M4 Pro (12 workers, 16-core Metal GPU)",
-  "notes": "Post-COI/POR default spock runs (3-run median, --workers 12 --no-cache) vs everystate 0.4.1, tla-ts 0.0.21, TLC (OpenJDK 27, 12w), Quint 0.33.1 (--backend tlc), and warpspec v0.1.0 Metal (RFD0010/paper M4 Pro Metal BFS).",
+  "notes": "Warm end-to-end wall-clock seconds on Apple M4 Pro: spock (main, COI+POR default, --workers 12 --no-cache), warpspec 0.3.2 (--gpu, default flags), everystate 0.4.1 (-workers 12), tla-ts 0.0.21 (-workers 12), TLC (OpenJDK 27, -workers 12), Quint 0.33.1 (verify --backend tlc, workers=12). Every checker verifies the identical distinct state count per spec.",
   "specs": {
-    "two_phase_7": {
-      "protocol": "TwoPhase (7 RMs)",
-      "distinct_states": 296448,
-      "wall_s": {
-        "spock --gpu": 0.081,
-        "spock": 0.085,
-        "everystate": 1.59,
-        "tla-ts": 3.09,
-        "TLC": 6.61,
-        "Quint": 24.05
-      }
-    },
-    "two_phase_8": {
-      "protocol": "TwoPhase (8 RMs)",
-      "distinct_states": 1745408,
-      "wall_s": {
-        "spock --gpu": 0.147,
-        "spock": 0.939,
-        "tla-ts": 5.991,
-        "everystate": 8.067,
-        "TLC": 13.405,
-        "Quint": 16.641
-      }
-    },
     "two_phase_9": {
       "protocol": "TwoPhase (9 RMs)",
       "distinct_states": 10340352,
       "wall_s": {
+        "warpspec": 0.168,
         "spock --gpu": 0.201,
         "spock": 3.445,
         "tla-ts": 7.867,
         "everystate": 15.776,
         "TLC": 49.518,
         "Quint": 107.958
+      }
+    },
+    "ewd840_9": {
+      "protocol": "EWD840 (N = 9)",
+      "distinct_states": 3539966,
+      "wall_s": {
+        "spock": 1.992,
+        "spock --gpu": 3.893,
+        "everystate": 11.366,
+        "TLC": 32.956,
+        "warpspec": 49.832,
+        "Quint": 51.034
+      }
+    },
+    "paxos_commit": {
+      "protocol": "PaxosCommit (2 RMs)",
+      "distinct_states": 1321761,
+      "wall_s": {
+        "spock --gpu": 0.138,
+        "warpspec": 0.272,
+        "spock": 0.983,
+        "everystate": 4.84,
+        "TLC": 21.56
       }
     },
     "bakery": {
@@ -54,20 +54,10 @@
       "wall_s": {
         "spock --gpu": 0.135,
         "spock": 0.334,
+        "warpspec": 0.428,
         "tla-ts": 1.05,
         "everystate": 1.14,
         "TLC": 4.15
-      }
-    },
-    "paxos_commit": {
-      "protocol": "PaxosCommit (2 RMs)",
-      "distinct_states": 1321761,
-      "wall_s": {
-        "warpspec": 0.03,
-        "spock --gpu": 0.138,
-        "spock": 0.983,
-        "everystate": 4.84,
-        "TLC": 21.56
       }
     },
     "cf1s_folklore": {
@@ -107,20 +97,20 @@
       }
     },
     "ewd998_4": {
-      "protocol": "EWD998 (N = 4)",
+      "protocol": "EWD998 (N = 4, safety)",
       "distinct_states": 248006200,
       "wall_s": {
-        "spock --gpu": 1.33,
-        "warpspec": 1.87,
+        "spock --gpu": 2.085,
+        "warpspec": 37.745,
         "TLC": 401.5
       }
     },
     "lamport_mutex_4": {
-      "protocol": "LamportMutex (N = 4)",
+      "protocol": "LamportMutex (N = 4, C = 5)",
       "distinct_states": 561679480,
       "wall_s": {
-        "spock --gpu": 13.17,
-        "warpspec": 19.18,
+        "spock --gpu": 18.056,
+        "warpspec": 72.329,
         "TLC": 1824
       }
     }
