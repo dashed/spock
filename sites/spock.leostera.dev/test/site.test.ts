@@ -23,12 +23,21 @@ describe('spock.leostera.dev worker', () => {
     expect(res!.headers.get('content-type')).toContain('text/html');
     expect(res!.headers.get('content-security-policy')).toContain("default-src 'none'");
     const html = await res!.text();
-    expect(html).toContain('<h1 id="title">spock</h1>');
+    expect(html).toContain('<h1 id="title">Formal verification');
+    expect(html).toContain('The fastest loop from idea to correct programs');
+    expect(html).toContain('How Spock compares');
+    expect(html).toContain('LemmaScript');
+    expect(html).not.toContain('id="integrations"');
+    expect(html).not.toContain('id="speed"');
+    expect(html).not.toContain('id="proofs"');
     expect(html).toContain('src="/spock.svg"');
-    expect(html).toContain('176/176');
-    expect(html).toContain('179/179');
-    expect(html).toContain('historical transcript');
-    expect(html).toContain('historical figures do not validate the 0.15.0 release');
+    expect(html).toContain('src="/logos/vitest.svg"');
+    expect(html).toContain('src="/logos/rust.svg"');
+    expect(html).toContain('tla-ts');
+    expect(html).toContain('Quint');
+    expect(html).toContain('everystate');
+    expect(html).toContain('warpspec');
+    expect(html).toContain('data-bench-replay');
     expect(html).toContain('href="/book"');
     expect(html).toContain('href="/install.md">install.md</a>');
     expect(html).toContain('data-copy="Fetch and follow the instructions at https://spock.leostera.dev/install.md to set up spock in this project."');
@@ -178,20 +187,114 @@ describe('spock.leostera.dev worker', () => {
     expect(handle(new Request('https://spock.leostera.dev/try', { method: 'POST' }))!.status).toBe(405);
   });
 
-  test('the landing page links to the playground', async () => {
+  test('the landing page links to learn, features, research, benchmarks, book, and playground', async () => {
     const html = await handle(new Request('https://spock.leostera.dev/'))!.text();
+    expect(html).toContain('href="/learn"');
+    expect(html).toContain('href="/features"');
+    expect(html).toContain('href="/research"');
+    expect(html).toContain('href="/benchmarks"');
+    expect(html).toContain('href="/book"');
     expect(html).toContain('href="/try"');
+  });
+
+  test('serves /learn hub with strict CSP, The Little Checker, and /compare links', async () => {
+    const res = handle(new Request('https://spock.leostera.dev/learn'));
+    expect(res?.status).toBe(200);
+    expect(res?.headers.get('content-security-policy')).toContain("default-src 'none'");
+    const html = await res!.text();
+    expect(html).toContain('<h1 id="learn-title">Learn Spock</h1>');
+    expect(html).toContain('href="/book"');
+    expect(html).toContain('href="/compare/tla"');
+    expect(html).toContain('href="/compare/quint"');
+    expect(html).toContain('href="/compare/lemmascript"');
+    expect(handle(new Request('https://spock.leostera.dev/learn/'))?.status).toBe(301);
+    expect(handle(new Request('https://spock.leostera.dev/learn', { method: 'POST' }))?.status).toBe(405);
+  });
+
+  test('serves /benchmarks with strict CSP and unified rubric x engine matrix', async () => {
+    const res = handle(new Request('https://spock.leostera.dev/benchmarks'));
+    expect(res?.status).toBe(200);
+    expect(res?.headers.get('content-security-policy')).toContain("default-src 'none'");
+    const html = await res!.text();
+    expect(html).toContain('<h1 id="bench-title">Benchmarks</h1>');
+    expect(html).toContain('bm-ok');
+    expect(html).toContain('bm-na');
+    expect(html).not.toContain('2080 Ti');
+    expect(html).not.toContain('Back to spock');
+    expect(handle(new Request('https://spock.leostera.dev/benchmarks/'))?.status).toBe(301);
+    expect(handle(new Request('https://spock.leostera.dev/benchmarks', { method: 'POST' }))?.status).toBe(405);
+  });
+
+  test('serves /compare index and deep comparison pages (/compare/tla, /compare/quint, /compare/lemmascript)', async () => {
+    for (const [route, needle] of [
+      ['/compare', 'Compare Spock'],
+      ['/compare/tla', 'Spock vs TLA+'],
+      ['/compare/quint', 'Spock vs Quint'],
+      ['/compare/lemmascript', 'Spock vs LemmaScript'],
+    ] as const) {
+      const res = handle(new Request(`https://spock.leostera.dev${route}`));
+      expect(res?.status).toBe(200);
+      expect(res?.headers.get('content-security-policy')).toContain("default-src 'none'");
+      const html = await res!.text();
+      expect(html).toContain(needle);
+      expect(handle(new Request(`https://spock.leostera.dev${route}/`))?.status).toBe(301);
+      expect(handle(new Request(`https://spock.leostera.dev${route}`, { method: 'POST' }))?.status).toBe(405);
+    }
+    expect(handle(new Request('https://spock.leostera.dev/compare/tlaplus'))?.status).toBe(301);
+    expect(handle(new Request('https://spock.leostera.dev/compare/tlc'))?.status).toBe(301);
+  });
+
+  test('serves /research with strict CSP, companion papers, BibTeX, and Lean 4 index', async () => {
+    const res = handle(new Request('https://spock.leostera.dev/research'));
+    expect(res?.status).toBe(200);
+    expect(res?.headers.get('content-security-policy')).toContain("default-src 'none'");
+    const html = await res!.text();
+    expect(html).toContain('<h1 id="research-title">Research</h1>');
+    expect(html).toContain('/typed-tla.pdf');
+    expect(html).toContain('/paper.pdf');
+    expect(html).toContain('@techreport{ostera2026typedtla');
+    expect(html).toContain('@techreport{ostera2026spock');
+    expect(html).toContain('COI.lean');
+    expect(html).toContain('POR.lean');
+    expect(html).toContain('Probability.lean');
+    expect(handle(new Request('https://spock.leostera.dev/research/'))?.status).toBe(301);
+    expect(handle(new Request('https://spock.leostera.dev/research', { method: 'POST' }))?.status).toBe(405);
+  });
+
+  test('serves /features with strict CSP and all Spock logics and engines', async () => {
+    const res = handle(new Request('https://spock.leostera.dev/features'));
+    expect(res?.status).toBe(200);
+    expect(res?.headers.get('content-security-policy')).toContain("default-src 'none'");
+    const html = await res!.text();
+    expect(html).toContain('<h1 id="features-title">Features &amp; Logics</h1>');
+    for (const token of [
+      'wrapping_add',
+      'weakly_fair',
+      'once',
+      'within',
+      'possibly',
+      'almost_surely',
+      'inductive',
+      'Cone-of-Influence',
+      'Partial-Order Reduction',
+      'vitest-spock',
+      'tear-spock',
+      'tear_spock',
+      'turmoil',
+    ]) expect(html).toContain(token);
+    expect(handle(new Request('https://spock.leostera.dev/features/'))?.status).toBe(301);
+    expect(handle(new Request('https://spock.leostera.dev/features', { method: 'POST' }))?.status).toBe(405);
   });
 
   test('release example links lead to source files and book chapters, not playground inputs', async () => {
     const origin = 'https://spock.leostera.dev';
     const repo = 'https://github.com/leostera/spock';
-    const html = await handle(new Request(origin))!.text();
+    const html = await handle(new Request(`${origin}/features`))!.text();
     const guide = await handle(new Request(`${origin}/install.md`))!.text();
-    expect(html).toContain('Spock 0.15.0 CLI');
-    expect(guide).toContain('## Examples from Spock 0.15.0');
-    expect(html).toContain(`href="${repo}/tree/v0.15.0/examples"`);
-    expect(guide).toContain(`${repo}/tree/v0.15.0/examples`);
+    expect(html).toContain('Spock 0.16.0 CLI');
+    expect(guide).toContain('## Examples from Spock 0.16.0');
+    expect(html).toContain(`href="${repo}/tree/v0.16.0/examples"`);
+    expect(guide).toContain(`${repo}/tree/v0.16.0/examples`);
 
     for (const [file, chapter] of [
       ['recovery_routes.spock', 'paths-and-deadlines'],
@@ -200,7 +303,7 @@ describe('spock.leostera.dev worker', () => {
       ['retry_delivery.spock', 'chance-and-schedulers'],
       ['sequence_window.spock', 'machine-arithmetic'],
     ] as const) {
-      const source = `${repo}/blob/v0.15.0/examples/${file}`;
+      const source = `${repo}/blob/v0.16.0/examples/${file}`;
       expect(html).toContain(`href="${source}"`);
       expect(guide).toContain(source);
       expect(readFileSync(resolve(import.meta.dir, '../../../examples', file), 'utf8').trim()).not.toBe('');

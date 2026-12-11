@@ -216,8 +216,8 @@ function requirePinnedConsumers(root: string): void {
 }
 
 const CURRENT_GUIDES = [
-  "README.md", "crates/spock/SKILL.md", "examples/README.md", "specs/README.md", "integrations/README.md",
-  "npm/spock-cli/README.md", "npm/vitest-spock/README.md", "npm/tear-spock/README.md",
+  "README.md", "crates/spock/SKILL.md", "examples/README.md", "specs/README.md", "plugins/README.md",
+  "crates/tear_spock/README.md", "npm/spock-cli/README.md", "npm/vitest-spock/README.md", "npm/tear-spock/README.md",
   "sites/spock.leostera.dev/src/onboarding.ts", "sites/spock.leostera.dev/src/book/render.ts",
 ];
 export const SITE_PROMOTION_PATHS = [
@@ -251,15 +251,17 @@ export const DOC_FIELDS: DocField[] = [
   { path: "examples/README.md", pattern: /( CLI and `v)(\d+\.\d+\.0)(` examples together\*\*)/g },
   { path: "specs/README.md", pattern: /(Use the )(\d+\.\d+\.0)( CLI with the )/g },
   { path: "specs/README.md", pattern: /( CLI with the `v)(\d+\.\d+\.0)(` corpus)/g },
-  { path: "integrations/README.md", pattern: /(Use the Spock )(\d+\.\d+\.0)( CLI with these ten demos)/g },
-  { path: "integrations/README.md", pattern: /(these ten demos from `v)(\d+\.\d+\.0)(`)/g },
+  { path: "plugins/README.md", pattern: /(Use the Spock )(\d+\.\d+\.0)( CLI with these plugins)/g },
+  { path: "plugins/README.md", pattern: /(these plugins from `v)(\d+\.\d+\.0)(`)/g },
   { path: "crates/spock/SKILL.md", pattern: /(This skill targets Spock )(\d+\.\d+\.0)(\.)/g },
   { path: "npm/spock-cli/README.md", pattern: /(This guide describes \*\*)(\d+\.\d+\.0)(\*\*)/g },
   { path: "npm/vitest-spock/README.md", pattern: /(This guide targets )(\d+\.\d+\.0)(\.)/g },
   { path: "npm/tear-spock/README.md", pattern: /(This guide targets )(\d+\.\d+\.0)(\.)/g },
   { path: "crates/spock_trace/README.md", pattern: /(spock_trace = \{ version = ")(\d+\.\d+)(")/g, count: 3, minor: true },
+  { path: "crates/tear_spock/README.md", pattern: /(tear_spock = \{ version = ")(\d+\.\d+)(")/g, minor: true },
+  { path: "crates/tear_spock/README.md", pattern: /(This guide targets )(\d+\.\d+\.0)(\.)/g },
   { path: "crates/spock/SKILL.md", pattern: /(spock_trace = ")(\d+\.\d+)(")/g, minor: true },
-  ...["sites/spock.leostera.dev/src/onboarding.ts", "sites/spock.leostera.dev/src/landing.ts", "sites/spock.leostera.dev/src/book/chapters/ch8.ts"].map(path => ({
+  ...["sites/spock.leostera.dev/src/onboarding.ts", "sites/spock.leostera.dev/src/book/chapters/ch8.ts"].map(path => ({
     path, pattern: /(spock_trace = \{ version = ")(\d+\.\d+)(")/g, minor: true,
   })),
 ];

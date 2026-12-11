@@ -11,7 +11,7 @@ const roots: string[] = [];
 const paths = [
   "Cargo.toml", "Cargo.lock", "CITATION.cff", "README.md", "crates/spock/SKILL.md",
   "docs/migration.md", "formal/TypedTLA/README.md", "paper/README.md",
-  "crates/spock_trace/README.md", "examples/README.md", "specs/README.md", "integrations/README.md",
+  "crates/spock_trace/README.md", "crates/tear_spock/README.md", "examples/README.md", "specs/README.md", "plugins/README.md",
   "npm/spock-cli/package.json", "npm/vitest-spock/package.json", "npm/tear-spock/package.json",
   "npm/spock-cli/README.md", "npm/vitest-spock/README.md", "npm/tear-spock/README.md",
   "sites/spock.leostera.dev/src/landing.ts", "sites/spock.leostera.dev/src/book/chapters/ch8.ts", ...SITE_PROMOTION_PATHS,
@@ -104,13 +104,13 @@ describe("coordinated release version plans", () => {
     expect(new Set(edits.map(edit => edit.path)).size).toBe(edits.length);
   });
 
-  test("updates all 14 source-less lock packages, including unpublished oracle and wasm", () => {
+  test("updates all 15 source-less lock packages, including unpublished oracle and wasm", () => {
     const root = fixture();
     const original = Bun.TOML.parse(read(root, "Cargo.lock")) as { package: Record<string, unknown>[] };
     apply(root, planVersionEdits(root, "0.14.0", "2026-12-08"));
     const lock = Bun.TOML.parse(read(root, "Cargo.lock")) as { package: Record<string, unknown>[] };
     const workspace = lock.package.filter(pkg => pkg.source === undefined);
-    expect(workspace).toHaveLength(14);
+    expect(workspace).toHaveLength(15);
     expect(workspace.map(pkg => pkg.name)).toContain("spock_oracle");
     expect(workspace.map(pkg => pkg.name)).toContain("spock_wasm");
     expect(workspace.every(pkg => pkg.version === "0.14.0")).toBe(true);
@@ -123,7 +123,6 @@ describe("coordinated release version plans", () => {
 
   test("updates workspace and direct/aliased target-specific trace requirements, preserving unrelated dependencies", () => {
     const root = fixture();
-    replace(root, "Cargo.toml", "[workspace.dependencies]", '[workspace.dependencies]\nspock_trace = { path = "crates/spock_trace", version = "0.13" }');
     write(root, "crates/spock_engine/Cargo.toml", read(root, "crates/spock_engine/Cargo.toml") + '\n[target.\'cfg(test)\'.dev-dependencies]\ntrace_alias = { package = "spock_trace", path = "../spock_trace", version = "0.13", features = ["tracing"] }\n');
     replace(root, "crates/spock_trace/Cargo.toml", "\nversion.workspace = true", '\nversion = "0.13.0"');
     const edits = planVersionEdits(root, "0.14.0", "2026-12-08");
@@ -147,7 +146,7 @@ describe("coordinated release version plans", () => {
       .replaceAll("git clone --branch v0.14.0", "git clone --branch v0.13.0"));
     replace(root, "examples/README.md", "Use the **0.14.0 CLI and `v0.14.0` examples together**", "Use the **0.13.0 CLI and `v0.13.0` examples together**");
     const tracePaths = ["crates/spock_trace/README.md", "crates/spock/SKILL.md", "sites/spock.leostera.dev/src/onboarding.ts",
-      "sites/spock.leostera.dev/src/landing.ts", "sites/spock.leostera.dev/src/book/chapters/ch8.ts"];
+      "sites/spock.leostera.dev/src/book/chapters/ch8.ts"];
     for (const path of tracePaths) write(root, path, read(root, path).replace(/(spock_trace = (?:\{ version = )?")0\.14(".*)/g, "$10.13$2"));
     const edits = planVersionEdits(root, "0.14.0", "2026-12-08");
     expect(edits.map(edit => edit.path)).toContain("README.md");

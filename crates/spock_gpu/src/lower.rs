@@ -416,6 +416,46 @@ pub fn infer_total_map_fields(
         .collect()
 }
 
+/// Like [`infer_total_map_fields`], scanning [`spock_engine::RawSeed`] slots directly without
+/// decoding every initial state into `Vec<Value>`.
+pub fn infer_total_map_fields_raw(
+    program: &Program,
+    consts: &[Value],
+    raw: &spock_engine::RawSeed<'_>,
+) -> Vec<bool> {
+    let TypeDefKind::Struct(state_fields) = &program.def(program.state).kind else {
+        return Vec::new();
+    };
+    if raw.is_empty() {
+        return vec![false; state_fields.len()];
+    }
+    let may_shrink = program_may_shrink_maps(program);
+    state_fields
+        .iter()
+        .enumerate()
+        .map(|(i, f)| {
+            let Type::Map(k, v) = program.ty(f.ty) else {
+                return false;
+            };
+            if may_shrink {
+                return false;
+            }
+            if !matches!(program.ty(*v), Type::Map(..))
+                && let Ok(expected_keys) =
+                    finite_domain(program, consts, *k, crate::layout::MAX_MAP_KEYS)
+                && let Some(slot_keys) = raw.slotted_map_keys(i)
+                && slot_keys.len() == expected_keys.len()
+            {
+                return raw.slotted_map_all_present(i);
+            }
+            (0..raw.len()).all(|s| {
+                let val = raw.decode_state_field(s, i);
+                is_total_map_value(program, consts, f.ty, &val)
+            })
+        })
+        .collect()
+}
+
 fn program_may_shrink_maps(program: &Program) -> bool {
     fn expr_may_shrink(e: &Expr) -> bool {
         match &e.kind {
@@ -553,6 +593,18 @@ pub fn lower(
     seq_cap: u32,
     skip_liveness: bool,
 ) -> Result<PackedProgram, Ineligible> {
+    let total_maps = infer_total_map_fields(program, consts, init_states);
+    lower_with_total_maps(program, consts, total_maps, int_bits, seq_cap, skip_liveness)
+}
+
+pub fn lower_with_total_maps(
+    program: &Program,
+    consts: &[Value],
+    total_maps: Vec<bool>,
+    int_bits: u32,
+    seq_cap: u32,
+    skip_liveness: bool,
+) -> Result<PackedProgram, Ineligible> {
     bitvec_eligibility(program)?;
     nat_eligibility(program)?;
     probability_eligibility(program)?;
@@ -568,8 +620,6 @@ pub fn lower(
     if program.model.view.is_some() {
         return Err(Ineligible::new("model view is not supported on GPU yet"));
     }
-
-    let total_maps = infer_total_map_fields(program, consts, init_states);
     let default_int_hint =
         if int_bits == 3 { IntHint::Unsigned(3) } else { IntHint::Signed(int_bits) };
     let field_int_bits = infer_field_int_bits(program, consts, default_int_hint);
@@ -7691,6 +7741,17 @@ pub fn program_prefers_unsigned3(program: &Program, init_states: &[Vec<Value>]) 
         && init_states.iter().all(|s| s.iter().all(val_fits_u3))
         && !program.fns.iter().any(|f| expr_has_neg_or_sub(&f.body))
         && !program.actions.iter().any(|a| step_has_neg_or_sub(&a.body))
+}
+
+/// Like [`program_prefers_unsigned3`], scanning [`spock_engine::RawSeed`] words directly
+/// without decoding every initial state into `Vec<Value>`.
+pub fn program_prefers_unsigned3_raw(program: &Program, raw: &spock_engine::RawSeed<'_>) -> bool {
+    if raw.is_empty() || !raw.all_ints_in_range(0, 7) {
+        return false;
+    }
+    // Check syntax identically to `program_prefers_unsigned3` using a dummy state that passes
+    // `val_fits_u3`.
+    program_prefers_unsigned3(program, &[Vec::new()])
 }
 
 fn extract_map_keys(sym: &Sym) -> Result<(Ty, Vec<Value>), Ineligible> {

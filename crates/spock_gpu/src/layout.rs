@@ -319,6 +319,61 @@ impl StateLayout {
         Ok(buf)
     }
 
+    /// Precomputes which state fields can be bit-packed straight from `spock_engine::RawSeed`
+    /// slotted map words without decoding into `Value::Map`.
+    pub fn direct_total_map_fields(&self, raw: &spock_engine::RawSeed<'_>) -> Vec<bool> {
+        self.fields
+            .iter()
+            .enumerate()
+            .map(|(i, f)| {
+                let PackedTy::TotalMap { keys, val, .. } = &f.ty else {
+                    return false;
+                };
+                if !is_direct_scalar_ty(val) {
+                    return false;
+                }
+                raw.slotted_map_keys(i).as_ref() == Some(keys)
+            })
+            .collect()
+    }
+
+    /// Packs initial state `state_idx` directly from `raw` into `self.words` `u32` words,
+    /// avoiding `spock_ir::Value` / `BTreeMap` allocations for scalars and slotted total maps.
+    pub fn pack_state_raw(
+        &self,
+        raw: &spock_engine::RawSeed<'_>,
+        state_idx: usize,
+        direct_total_maps: &[bool],
+    ) -> Result<Vec<u32>, PackError> {
+        let mut buf = vec![0u32; self.words];
+        for (i, field) in self.fields.iter().enumerate() {
+            if direct_total_maps.get(i).copied().unwrap_or(false)
+                && let PackedTy::TotalMap { keys, val, stride_bits, .. } = &field.ty
+            {
+                for k_idx in 0..keys.len() {
+                    let s = raw.slotted_map_entry(state_idx, i, k_idx);
+                    pack_scalar(
+                        &mut buf,
+                        field.bit_offset + (k_idx as u32) * *stride_bits,
+                        val,
+                        s,
+                    )?;
+                }
+                continue;
+            }
+            if is_direct_scalar_ty(&field.ty) {
+                let s = raw.scalar_field(state_idx, i);
+                if !matches!(s, spock_engine::RawScalar::Compound) {
+                    pack_scalar(&mut buf, field.bit_offset, &field.ty, s)?;
+                    continue;
+                }
+            }
+            let val = raw.decode_state_field(state_idx, i);
+            pack_value(&mut buf, field.bit_offset, &field.ty, &val)?;
+        }
+        Ok(buf)
+    }
+
     /// Unpacks `self.words` `u32` words back into `spock_ir::Value` fields.
     pub fn unpack_state(&self, words: &[u32]) -> Vec<Value> {
         self.fields.iter().map(|f| unpack_value(words, f.bit_offset, &f.ty)).collect()
@@ -736,6 +791,67 @@ pub fn read_bits(buf: &[u32], bit_offset: u32, width: u32) -> u32 {
         let low = buf[word_idx] >> bit_in_word;
         let high = buf[word_idx + 1] << low_bits;
         (low | high) & mask
+    }
+}
+
+#[inline]
+fn is_direct_scalar_ty(ty: &PackedTy) -> bool {
+    matches!(
+        ty,
+        PackedTy::Bool
+            | PackedTy::Range { .. }
+            | PackedTy::SignedInt { .. }
+            | PackedTy::UnsignedInt { .. }
+            | PackedTy::Enum { .. }
+    )
+}
+
+#[inline]
+fn pack_scalar(
+    buf: &mut [u32],
+    offset: u32,
+    ty: &PackedTy,
+    scalar: spock_engine::RawScalar,
+) -> Result<(), PackError> {
+    use spock_engine::RawScalar;
+    match (ty, scalar) {
+        (PackedTy::Bool, RawScalar::Bool(b)) => {
+            write_bits(buf, offset, 1, u32::from(b));
+            Ok(())
+        }
+        (PackedTy::Range { lo, hi, bits }, RawScalar::Int(n)) => {
+            if n < *lo || n > *hi {
+                return Err(PackError::RangeViolation { value: n, lo: *lo, hi: *hi });
+            }
+            write_bits(buf, offset, *bits, (n - *lo) as u32);
+            Ok(())
+        }
+        (PackedTy::SignedInt { bits }, RawScalar::Int(n)) => {
+            let bias = 1i64 << (*bits - 1);
+            if n < -bias || n >= bias {
+                return Err(PackError::IntOverflow { value: n, bits: *bits });
+            }
+            write_bits(buf, offset, *bits, (n + bias) as u32);
+            Ok(())
+        }
+        (PackedTy::UnsignedInt { bits }, RawScalar::Int(n)) => {
+            let limit = 1i64 << *bits;
+            if n < 0 || n >= limit {
+                return Err(PackError::IntOverflow { value: n, bits: *bits });
+            }
+            write_bits(buf, offset, *bits, n as u32);
+            Ok(())
+        }
+        (PackedTy::Enum { is_variant: false, bits, .. }, RawScalar::Atom(idx)) => {
+            write_bits(buf, offset, *bits, idx);
+            Ok(())
+        }
+        (PackedTy::Enum { is_variant: true, bits, .. }, RawScalar::Ctor(idx)) => {
+            write_bits(buf, offset, *bits, idx);
+            Ok(())
+        }
+        (_, RawScalar::Absent) => Err(PackError::Unsupported("missing key in total map".into())),
+        _ => Err(PackError::Unsupported("scalar type mismatch while packing raw seed".into())),
     }
 }
 

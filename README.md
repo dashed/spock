@@ -145,19 +145,19 @@ See [RFD0024](docs/rfds/RFD0024-project-configuration.md).
 
 ## Install
 
-Install **0.15.0** and keep its examples at the same tag:
+Install **0.16.0** and keep its examples at the same tag:
 
 ```sh
-cargo install --locked spock-cli --version 0.15.0
-# npm alternative: npm install -D spock-cli@0.15.0
-git clone --branch v0.15.0 https://github.com/leostera/spock && cd spock
+cargo install --locked spock-cli --version 0.16.0
+# npm alternative: npm install -D spock-cli@0.16.0
+git clone --branch v0.16.0 https://github.com/leostera/spock && cd spock
 spock examples/
 ```
 
 To build from source, use that same release checkout:
 
 ```sh
-git clone --branch v0.15.0 https://github.com/leostera/spock spock-source && cd spock-source
+git clone --branch v0.16.0 https://github.com/leostera/spock spock-source && cd spock-source
 cargo gc build --release -p spock-cli
 ./target/release/spock check examples/natural_stock.spock
 ./target/release/spock prove examples/natural_stock.spock --model two_units
@@ -176,7 +176,7 @@ See [moving from 0.13.0 to 0.14.0](docs/migration.md) before upgrading syntax or
 - [Ecosystem plugins](plugins/README.md) provide publishable trace-conformance packages
   under `./plugins/<pkg-registry>/<pkg-name>/` for Jest, Go, pytest, Ruby, Elixir,
   Erlang, Gleam, Kotlin, C# and Swift.
-- [Editor support](editors/README.md) includes one-line Neovim installation, a
+- [Editor support](editors/README.md) includes a [Neovim plugin](editors/spock.nvim/README.md), a
   [Tree-sitter grammar](editors/tree-sitter-spock/README.md) with highlighting/fold/indent
   queries for the editor ecosystem, and VS Code. Both start `spock lsp`
   ([RFD0023](docs/rfds/RFD0023-language-server.md)) for the compiler's diagnostics, hover,
