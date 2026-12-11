@@ -134,12 +134,13 @@ impl<'a> Lowerer<'a> {
         go(self, ty, &mut std::collections::HashSet::new())
     }
 
-    /// Lowers a first-class closure expression `|p0, p1| body` (or `|p0: T| body`, `|| body`)
+    /// Lowers a first-class closure expression `|p0, p1| body` or `fn(p0: T) -> R { body }`
     /// into a constructor of its defunctionalized variant `__Fn_N`.
     pub(super) fn lower_closure_expr(
         &mut self,
         b: &mut Body,
         params: &[ast::ClosureParam],
+        ret: Option<&ast::TypeExpr>,
         body: &Expr,
         want: Option<Ty>,
         span: Span,
@@ -172,11 +173,14 @@ impl<'a> Lowerer<'a> {
                 (Some(ann), None) => self.ty(ann)?,
                 (None, Some(expected)) => expected,
                 (None, None) => {
+                    let hint = p
+                        .as_ident()
+                        .map(|id| format!("parameter `{}`", id.text))
+                        .unwrap_or_else(|| "this closure parameter".to_owned());
                     return err(
                         p.span,
                         format!(
-                            "closure parameter `{}` needs a type annotation here (e.g. `|{}: Int| ...`)",
-                            p.name.text, p.name.text
+                            "{hint} needs a type annotation here (e.g. `fn(x: Int) {{ ... }}`)"
                         ),
                     );
                 }
@@ -185,8 +189,10 @@ impl<'a> Lowerer<'a> {
         }
 
         // Collect captured outer locals, excluding names shadowed by the closure's own parameters.
-        let param_names: std::collections::HashSet<&str> =
-            params.iter().map(|p| p.name.text.as_str()).collect();
+        let mut param_names: std::collections::HashSet<&str> = std::collections::HashSet::new();
+        for p in params {
+            pattern_bound_names(&p.pattern, &mut param_names);
+        }
         let mut raw_captures: Vec<(String, LocalId)> = self
             .captures(b, body)
             .into_iter()
@@ -206,8 +212,14 @@ impl<'a> Lowerer<'a> {
         // Build inner Body: [p0, .., pk, cap0, .., capm]
         let mut inner = self.body(Ctx::Fn);
         inner.owner = b.owner;
-        for (p, &pty) in params.iter().zip(&param_tys) {
-            inner.bind(&p.name.text, pty, p.name.span);
+        let mut destructure_params: Vec<(usize, LocalId, Ty)> = Vec::new();
+        for (i, (p, &pty)) in params.iter().zip(&param_tys).enumerate() {
+            if let Some(id) = p.as_ident() {
+                inner.bind(&id.text, pty, id.span);
+            } else {
+                let raw = inner.bind(&format!("__arg_{i}"), pty, p.span);
+                destructure_params.push((i, raw, pty));
+            }
         }
         let mut capture_tys = Vec::with_capacity(raw_captures.len());
         let mut capture_args = Vec::with_capacity(raw_captures.len());
@@ -215,17 +227,44 @@ impl<'a> Lowerer<'a> {
             let cap_ty = b.ty(*outer_id);
             let inner_id = inner.bind(cap_name, cap_ty, span);
             if cap_name == "self" {
-                // Keep `inner.has_self` false unless `self` is LocalId(0); instead rewrite
-                // `SelfValue` lookup via `self_local`? Simpler: bind `"self"` in scope and handle
-                // it cleanly in `ExprKind::SelfValue`!
                 inner.self_capture = Some(inner_id);
             }
             capture_tys.push(cap_ty);
             capture_args.push(self.mk(ir::ExprKind::Local(*outer_id), cap_ty, span));
         }
 
-        let want_ret = want_sig.as_ref().map(|s| s.ret);
-        let mut lowered_body = self.expr(&mut inner, body, want_ret)?;
+        let mut param_lets = Vec::new();
+        for (i, raw_id, pty) in destructure_params {
+            let p = &params[i];
+            let val = self.mk(ir::ExprKind::Local(raw_id), pty, p.span);
+            param_lets.extend(self.let_pattern(&mut inner, &p.pattern, val, p.span)?);
+        }
+
+        let explicit_ret = match ret {
+            Some(r) => Some(self.ty(r)?),
+            None => None,
+        };
+        let want_ret = match (explicit_ret, want_sig.as_ref().map(|s| s.ret)) {
+            (Some(exp), Some(expected)) => {
+                self.expect_ty(exp, expected, ret.unwrap().span)?;
+                Some(expected)
+            }
+            (Some(exp), None) => Some(exp),
+            (None, Some(expected)) => Some(expected),
+            (None, None) => None,
+        };
+        let lowered_body = if super::try_op::expr_has_try(body) {
+            let Some(rt) = want_ret else {
+                return err(
+                    body.span,
+                    "`?` in a closure requires an explicit or inferred `Result`/`Option` return type",
+                );
+            };
+            self.lower_try_fn_body(&mut inner, body, rt)?
+        } else {
+            self.expr(&mut inner, body, want_ret)?
+        };
+        let mut lowered_body = super::with_lets(param_lets, lowered_body);
         let ret_ty = match want_ret {
             Some(expected) => {
                 self.expect_ty(lowered_body.ty, expected, body.span)?;
@@ -569,10 +608,40 @@ fn remap_pattern(p: &mut ir::Pattern, map: &[LocalId]) {
         | P::Char(_)
         | P::Str(_) => {}
         P::Bind(id) => *id = map[id.index()],
-        P::Ctor(_, _, ps) | P::Tuple(ps) | P::Or(ps) => {
+        P::Ctor(_, _, ps) | P::Struct(_, ps) | P::Tuple(ps) | P::Or(ps) => {
             for sub in ps {
                 remap_pattern(sub, map);
             }
         }
+    }
+}
+
+/// Collects all identifier names bound by an AST pattern (used to avoid capturing shadowed locals).
+pub(super) fn pattern_bound_names<'a>(p: &'a ast::Pattern, out: &mut std::collections::HashSet<&'a str>) {
+    match &p.kind {
+        ast::PatternKind::Path(path) if path.segments.len() == 1 => {
+            out.insert(path.segments[0].text.as_str());
+        }
+        ast::PatternKind::Tuple(ps) | ast::PatternKind::Or(ps) => {
+            for sub in ps {
+                pattern_bound_names(sub, out);
+            }
+        }
+        ast::PatternKind::Positional(_, items) => {
+            for sub in items {
+                pattern_bound_names(sub, out);
+            }
+        }
+        ast::PatternKind::Named { fields, .. } => {
+            for (ident, sub) in fields {
+                match sub {
+                    Some(sub) => pattern_bound_names(sub, out),
+                    None => {
+                        out.insert(ident.text.as_str());
+                    }
+                }
+            }
+        }
+        _ => {}
     }
 }

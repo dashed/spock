@@ -573,6 +573,8 @@ pub enum Pattern {
     Atom(TypeId, u32),
     /// A constructor and patterns for its payload, in order.
     Ctor(TypeId, u32, Vec<Pattern>),
+    /// A struct pattern: `State { a, b: p, .. }`, fields in declaration order.
+    Struct(TypeId, Vec<Pattern>),
     Tuple(Vec<Pattern>),
     /// Alternatives, which bind the same locals.
     Or(Vec<Pattern>),
@@ -1394,7 +1396,10 @@ fn drain(mut work: Vec<DropItem>) {
                 | Pattern::Str(_)
                 | Pattern::Bind(_)
                 | Pattern::Atom(..) => {}
-                Pattern::Ctor(_, _, items) | Pattern::Tuple(items) | Pattern::Or(items) => {
+                Pattern::Ctor(_, _, items)
+                | Pattern::Struct(_, items)
+                | Pattern::Tuple(items)
+                | Pattern::Or(items) => {
                     work.extend(items.into_iter().map(DropItem::Pattern));
                 }
             },

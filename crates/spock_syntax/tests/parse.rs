@@ -113,7 +113,8 @@ fn sexp(e: &Expr) -> String {
                 format!("(any {} {body})", binders.join(" "))
             }
         }
-        ExprKind::Closure { params, body } => format!("(closure {} {})", params.len(), sexp(body)),
+        ExprKind::Closure { params, body, .. } => format!("(closure {} {})", params.len(), sexp(body)),
+        ExprKind::Try(inner) => format!("(try {})", sexp(inner)),
     }
 }
 

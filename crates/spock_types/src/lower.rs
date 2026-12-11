@@ -47,6 +47,7 @@ mod make;
 mod nat;
 mod probability;
 mod refine;
+mod try_op;
 pub(crate) mod traits;
 
 use generics::MonoBody;
@@ -211,6 +212,8 @@ fn lower_prepared(
         callables: HashMap::new(),
         options: HashMap::new(),
         option_inner: HashMap::new(),
+        results: HashMap::new(),
+        result_types: HashMap::new(),
         sibling_tys: HashMap::new(),
         bound_consts: Vec::new(),
         closures: 0,
@@ -733,6 +736,8 @@ struct Lowerer<'a> {
     callables: HashMap<String, Callable<'a>>,
     options: HashMap<Ty, TypeId>,
     option_inner: HashMap<TypeId, Ty>,
+    results: HashMap<(Ty, Ty), TypeId>,
+    result_types: HashMap<TypeId, (Ty, Ty)>,
     /// Memoized Nat-to-Int widening for sibling inference, including deep container types.
     sibling_tys: HashMap<Ty, Ty>,
     /// Canonical range bound constants, keyed by span-stripped `(locals, value)` so identical
@@ -900,6 +905,13 @@ impl Body {
         let span = ir::Span { file: self.file, lo: span.lo, hi: span.hi };
         self.locals.push(ir::Local { name: name.to_owned(), ty, span });
         self.scopes.last_mut().expect("a scope").push((name.to_owned(), id));
+        id
+    }
+
+    fn fresh(&mut self, name: &str, ty: Ty, span: Span) -> LocalId {
+        let id = LocalId(self.locals.len() as u32);
+        let span = ir::Span { file: self.file, lo: span.lo, hi: span.hi };
+        self.locals.push(ir::Local { name: name.to_owned(), ty, span });
         id
     }
 
@@ -1687,6 +1699,14 @@ impl<'a> Lowerer<'a> {
                         let v = self.ty(&args[1])?;
                         Ok(self.intern(Type::Map(k, v)))
                     }
+                    "Result" if !self.types.contains_key(&qkey) => {
+                        arity(2)?;
+                        self.forbid_any_trait_nested(&args[0], "`Result`")?;
+                        self.forbid_any_trait_nested(&args[1], "`Result`")?;
+                        let ok = self.ty(&args[0])?;
+                        let err = self.ty(&args[1])?;
+                        Ok(self.result(ok, err))
+                    }
                     "Temporal" | "Fairness" => err(
                         t.span,
                         format!(
@@ -1724,6 +1744,60 @@ impl<'a> Lowerer<'a> {
         self.options.insert(inner, id);
         self.option_inner.insert(id, inner);
         self.intern(Type::Def(id))
+    }
+
+    /// `Result<ok, err>`, a variant made once for each `(ok, err)` pair.
+    /// Constructor 0 is `Ok(ok)`, constructor 1 is `Err(err)`.
+    pub(super) fn result(&mut self, ok: Ty, err_ty: Ty) -> Ty {
+        if let Some(id) = self.results.get(&(ok, err_ty)) {
+            return self.intern(Type::Def(*id));
+        }
+        let id = TypeId(self.program.types.len() as u32);
+        let name = format!("Result<{}, {}>", self.program.show(ok), self.program.show(err_ty));
+        let ok_ctor = ir::Ctor {
+            name: "Ok".into(),
+            fields: vec![ir::Field { name: "0".into(), ty: ok, span: ir::Span::default() }],
+            span: ir::Span::default(),
+        };
+        let err_ctor = ir::Ctor {
+            name: "Err".into(),
+            fields: vec![ir::Field { name: "0".into(), ty: err_ty, span: ir::Span::default() }],
+            span: ir::Span::default(),
+        };
+        self.program.types.push(ir::TypeDef {
+            name,
+            kind: TypeDefKind::Variant(vec![ok_ctor, err_ctor]),
+            span: ir::Span::default(),
+        });
+        self.results.insert((ok, err_ty), id);
+        self.result_types.insert(id, (ok, err_ty));
+        self.intern(Type::Def(id))
+    }
+
+    /// Resolves a struct pattern's type path (`State`, `Self`, `mod::State`, or a generic struct
+    /// name like `Pair` matching a concrete `Pair<Int, Bool>`).
+    fn resolve_struct_pattern_id(&mut self, path: &ast::Path, expected_id: TypeId) -> R<TypeId> {
+        if path.segments.len() == 1 && path.segments[0].text == "Self" {
+            if let Some(self_ty) = self.self_ty
+                && let Type::Def(id) = *self.program.ty(self_ty)
+            {
+                return Ok(id);
+            }
+            return err(path.span, "`Self` is only available inside an `impl` or `trait`");
+        }
+        let qkey = self.qualify(path);
+        if self.generic_structs.contains_key(&qkey) {
+            let expected_name = &self.program.def(expected_id).name;
+            if expected_name.starts_with(&format!("{qkey}<")) {
+                return Ok(expected_id);
+            }
+        }
+        if let Some(def) = self.types.get(&qkey).cloned()
+            && let TypeName::Def(id) = def
+        {
+            return Ok(id);
+        }
+        err(path.span, format!("there's no struct {}", path.text()))
     }
 
     /// A range's bound as a constant, minus `minus`, canonicalized by its lowered expression so
@@ -2424,7 +2498,13 @@ impl<'a> Lowerer<'a> {
         self.self_ty = body.owner;
         let result = match callable {
             Callable::Fn { id, ret, .. } => {
-                let value = self.block(&mut body, &f.body, Some(ret))?;
+                let value = if try_op::block_has_try(&f.body) {
+                    let body_expr =
+                        ast::Expr { kind: ExprKind::Block(f.body.clone()), span: f.body.span };
+                    self.lower_try_fn_body(&mut body, &body_expr, ret)?
+                } else {
+                    self.block(&mut body, &f.body, Some(ret))?
+                };
                 let function = &mut self.program.fns[id.index()];
                 function.body = value;
                 function.locals = body.locals;
@@ -2794,9 +2874,10 @@ impl<'a> Lowerer<'a> {
             ExprKind::If { .. } => self.if_expr(b, e, want),
             ExprKind::Match { scrutinee, arms } => {
                 let scrutinee = self.expr(b, scrutinee, None)?;
-                let mut lowered = Vec::new();
+                let mut lowered: Vec<(usize, ir::Pattern, Option<ir::Expr>, ir::Expr)> = Vec::new();
                 let mut ty = want;
                 let mut first = None;
+                let bool_ty = self.bool_ty();
                 // An arm that needs its type from where it is, such as `None`, takes it from a
                 // later arm, so the first arm that has a type of its own goes first.
                 let mut order: Vec<usize> = (0..arms.len()).collect();
@@ -2812,32 +2893,115 @@ impl<'a> Lowerer<'a> {
                     b.enter();
                     let result = (|| {
                         let pattern = self.pattern(b, &arm.pattern, scrutinee.ty, &mut None)?;
+                        let guard = match &arm.guard {
+                            Some(g) => Some(self.expr(b, g, Some(bool_ty))?),
+                            None => None,
+                        };
                         let body = self.expr(b, &arm.body, ty)?;
-                        Ok((pattern, body))
+                        Ok((pattern, guard, body))
                     })();
                     b.leave();
-                    let (pattern, body) = result?;
+                    let (pattern, guard, body) = result?;
                     if ty.is_none() {
                         first = Some(body.ty);
                         ty = Some(self.sibling_ty(body.ty));
                     }
-                    lowered.push((i, pattern, body));
+                    lowered.push((i, pattern, guard, body));
                 }
                 if let Some(first) = first {
-                    let joined = self.join_siblings(first, lowered.iter().map(|(_, _, e)| e));
+                    let joined = self.join_siblings(first, lowered.iter().map(|(_, _, _, e)| e));
                     ty = Some(joined);
                     lowered = lowered
                         .into_iter()
-                        .map(|(i, pattern, arm)| (i, pattern, self.coerce_expr(b, arm, joined)))
+                        .map(|(i, pattern, guard, arm)| {
+                            (i, pattern, guard, self.coerce_expr(b, arm, joined))
+                        })
                         .collect();
                 }
-                lowered.sort_by_key(|(i, _, _)| *i);
-                let lowered: Vec<(ir::Pattern, ir::Expr)> =
-                    lowered.into_iter().map(|(_, pattern, body)| (pattern, body)).collect();
-                let patterns: Vec<&ir::Pattern> = lowered.iter().map(|(p, _)| p).collect();
-                self.exhaustive(scrutinee.ty, &patterns, span)?;
+                lowered.sort_by_key(|(i, _, _, _)| *i);
+                // Only unguarded arms count toward exhaustiveness (guarded arms may evaluate false).
+                let unguarded_patterns: Vec<&ir::Pattern> = lowered
+                    .iter()
+                    .filter(|(_, _, g, _)| g.is_none())
+                    .map(|(_, p, _, _)| p)
+                    .collect();
+                self.exhaustive(scrutinee.ty, &unguarded_patterns, span)?;
                 let Some(ty) = ty else { return err(span, "a `match` needs an arm") };
-                Ok(self.mk(K::Match { scrutinee: Box::new(scrutinee), arms: lowered }, ty, span))
+                let has_guards = lowered.iter().any(|(_, _, g, _)| g.is_some());
+                if !has_guards {
+                    let arms: Vec<(ir::Pattern, ir::Expr)> =
+                        lowered.into_iter().map(|(_, p, _, body)| (p, body)).collect();
+                    return Ok(self.mk(
+                        K::Match { scrutinee: Box::new(scrutinee), arms },
+                        ty,
+                        span,
+                    ));
+                }
+                // Linear O(N) lowering for guarded matches using `Option<ty>` so no arm body or
+                // local binding is ever duplicated.
+                let scr_ty = scrutinee.ty;
+                let scr_local = b.fresh("__match_scr", scr_ty, span);
+                let last_guarded = lowered
+                    .iter()
+                    .rposition(|(_, _, g, _)| g.is_some())
+                    .expect("at least one guarded arm");
+                let mut rest_arms = Vec::new();
+                let mut prefix_arms = Vec::new();
+                for (idx, (_, pat, guard, body)) in lowered.into_iter().enumerate() {
+                    if idx > last_guarded {
+                        rest_arms.push((pat, body));
+                    } else {
+                        prefix_arms.push((pat, guard, body));
+                    }
+                }
+                let scr_ref = self.mk(K::Local(scr_local), scr_ty, span);
+                let mut acc =
+                    self.mk(K::Match { scrutinee: Box::new(scr_ref), arms: rest_arms }, ty, span);
+                let opt_ty = self.option(ty);
+                let Type::Def(opt_id) = *self.program.ty(opt_ty) else { unreachable!() };
+                for (pat, guard, body) in prefix_arms.into_iter().rev() {
+                    let scr_ref = self.mk(K::Local(scr_local), scr_ty, span);
+                    let some_body = self.mk(K::Ctor(opt_id, 1, vec![body]), opt_ty, span);
+                    let none_val = self.mk(K::Ctor(opt_id, 0, vec![]), opt_ty, span);
+                    let arm_res = match guard {
+                        Some(g) => self.mk(
+                            K::If {
+                                cond: Box::new(g),
+                                then: Box::new(some_body),
+                                otherwise: Box::new(none_val.clone()),
+                            },
+                            opt_ty,
+                            span,
+                        ),
+                        None => some_body,
+                    };
+                    let probe = self.mk(
+                        K::Match {
+                            scrutinee: Box::new(scr_ref),
+                            arms: vec![(pat, arm_res), (ir::Pattern::Wild, none_val)],
+                        },
+                        opt_ty,
+                        span,
+                    );
+                    let hit = b.fresh("__match_hit", ty, span);
+                    let hit_ref = self.mk(K::Local(hit), ty, span);
+                    acc = self.mk(
+                        K::Match {
+                            scrutinee: Box::new(probe),
+                            arms: vec![
+                                (ir::Pattern::Ctor(opt_id, 1, vec![ir::Pattern::Bind(hit)]), hit_ref),
+                                (ir::Pattern::Ctor(opt_id, 0, vec![]), acc),
+                            ],
+                        },
+                        ty,
+                        span,
+                    );
+                }
+                Ok(self.mk(
+                    K::Let { local: scr_local, value: Box::new(scrutinee), body: Box::new(acc) },
+                    ty,
+                    span,
+                ))
             }
             ExprKind::Block(block) => self.block(b, block, want),
             ExprKind::Quant { quant, binders, body } => {
@@ -2882,8 +3046,11 @@ impl<'a> Lowerer<'a> {
             ExprKind::Within { .. } => {
                 err(span, "within(k) bounds a temporal property, not a value")
             }
-            ExprKind::Closure { params, body } => {
-                self.lower_closure_expr(b, params, body, want, span)
+            ExprKind::Closure { params, ret, body } => {
+                self.lower_closure_expr(b, params, ret.as_ref(), body, want, span)
+            }
+            ExprKind::Try(_) => {
+                err(span, "`?` can only be used inside a function returning `Result` or `Option`")
             }
         }
     }
@@ -3046,7 +3213,17 @@ impl<'a> Lowerer<'a> {
                             ),
                         )
                     }
-                    _ => Ok(None),
+                    _ => {
+                        if name == "Ok" || name == "Err" {
+                            return err(
+                                span,
+                                format!(
+                                    "{name} needs a `Result<T, E>` type here, such as a return type or `let` annotation"
+                                ),
+                            );
+                        }
+                        Ok(None)
+                    }
                 }
             }
             [ty, name] => {
@@ -4430,6 +4607,11 @@ impl<'a> Lowerer<'a> {
                 ExprKind::Path(p) if p.text() == "Some" => {
                     matches!(args.as_slice(), [arg] if self.needs_context(b, &arg.value))
                 }
+                ExprKind::Path(p)
+                    if matches!(p.text().as_str(), "Ok" | "Err" | "Result::Ok" | "Result::Err") =>
+                {
+                    true
+                }
                 ExprKind::Path(p) => used_ctor(p),
                 _ => false,
             },
@@ -4594,9 +4776,87 @@ impl<'a> Lowerer<'a> {
                 }
                 Ok(out)
             }
+            PatternKind::Named { path, fields, rest } => {
+                let Type::Def(struct_id) = *self.program.ty(value.ty) else {
+                    return err(
+                        pattern.span,
+                        format!(
+                            "this pattern destructures a struct, and the value is a {}",
+                            self.show(value.ty)
+                        ),
+                    );
+                };
+                let struct_fields = match &self.program.def(struct_id).kind {
+                    TypeDefKind::Struct(fs) => fs.clone(),
+                    _ => {
+                        return err(
+                            pattern.span,
+                            format!(
+                                "{} isn't a struct; use `match` for variant patterns",
+                                self.show(value.ty)
+                            ),
+                        );
+                    }
+                };
+                let expected_name = self.program.def(struct_id).name.clone();
+                let resolved_id = self.resolve_struct_pattern_id(path, struct_id)?;
+                if resolved_id != struct_id {
+                    return err(
+                        pattern.span,
+                        format!("{} isn't a {}", path.text(), expected_name),
+                    );
+                }
+                let struct_ty = value.ty;
+                let tmp = b.bind("(struct)", struct_ty, pattern.span);
+                let mut out = vec![(tmp, value)];
+                let mut seen = vec![false; struct_fields.len()];
+                for (field, sub) in fields {
+                    let Some(i) = struct_fields.iter().position(|f| f.name == field.text) else {
+                        return err(
+                            field.span,
+                            format!("{} has no field {}", expected_name, field.text),
+                        );
+                    };
+                    if seen[i] {
+                        return err(
+                            field.span,
+                            format!("field {} is matched twice", field.text),
+                        );
+                    }
+                    seen[i] = true;
+                    let fty = struct_fields[i].ty;
+                    let whole = self.mk(ir::ExprKind::Local(tmp), struct_ty, span);
+                    let part = self.mk(
+                        ir::ExprKind::Field(Box::new(whole), i as u32),
+                        fty,
+                        field.span,
+                    );
+                    let sub_pat = match sub {
+                        Some(sub) => sub.clone(),
+                        None => ast::Pattern {
+                            kind: PatternKind::Path(ast::Path {
+                                segments: vec![field.clone()],
+                                span: field.span,
+                            }),
+                            span: field.span,
+                        },
+                    };
+                    out.extend(self.let_pattern_opaque(b, &sub_pat, part, Opaque::None, span)?);
+                }
+                if !rest && let Some(i) = seen.iter().position(|&s| !s) {
+                    return err(
+                        pattern.span,
+                        format!(
+                            "this pattern doesn't say field {}; add it or `..`",
+                            struct_fields[i].name
+                        ),
+                    );
+                }
+                Ok(out)
+            }
             _ => err(
                 pattern.span,
-                "a `let` binds a name or a tuple of names; use `match` for the rest",
+                "a `let` binds a name, tuple, or struct; use `match` for the rest",
             ),
         }
     }
@@ -4912,6 +5172,59 @@ impl<'a> Lowerer<'a> {
                 Ok(ir::Pattern::Ctor(id, index, subs))
             }
             PatternKind::Named { path, fields, rest } => {
+                // First check if `ty` is a struct and `path` names it (or `Self`).
+                if let Type::Def(struct_id) = *self.program.ty(ty)
+                    && let TypeDefKind::Struct(struct_fields) =
+                        self.program.def(struct_id).kind.clone()
+                {
+                    let resolved_id = self.resolve_struct_pattern_id(path, struct_id)?;
+                    if resolved_id != struct_id {
+                        return err(span, format!("{} isn't a {}", path.text(), self.show(ty)));
+                    }
+                    let mut subs = vec![None; struct_fields.len()];
+                    for (field, sub) in fields {
+                        let Some(i) = struct_fields.iter().position(|f| f.name == field.text)
+                        else {
+                            return err(
+                                field.span,
+                                format!("{} has no field {}", self.show(ty), field.text),
+                            );
+                        };
+                        if subs[i].is_some() {
+                            return err(
+                                field.span,
+                                format!("field {} is matched twice", field.text),
+                            );
+                        }
+                        let fty = struct_fields[i].ty;
+                        subs[i] = Some(match sub {
+                            Some(sub) => self.pattern(b, sub, fty, bound)?,
+                            None => {
+                                let name = ast::Pattern {
+                                    kind: PatternKind::Path(ast::Path {
+                                        segments: vec![field.clone()],
+                                        span: field.span,
+                                    }),
+                                    span: field.span,
+                                };
+                                self.pattern(b, &name, fty, bound)?
+                            }
+                        });
+                    }
+                    if !rest && let Some(i) = subs.iter().position(Option::is_none) {
+                        return err(
+                            span,
+                            format!(
+                                "this pattern doesn't say field {}; add it or `..`",
+                                struct_fields[i].name
+                            ),
+                        );
+                    }
+                    return Ok(ir::Pattern::Struct(
+                        struct_id,
+                        subs.into_iter().map(|s| s.unwrap_or(ir::Pattern::Wild)).collect(),
+                    ));
+                }
                 let Some((id, index)) = self.resolve_ctor(path, Some(ty))? else {
                     return err(span, format!("there's no constructor {}", path.text()));
                 };
@@ -5046,6 +5359,7 @@ impl<'a> Lowerer<'a> {
                     (ir::Pattern::Ctor(_, c, subs), HeadKind::Ctor(h)) if c == h => {
                         subs.iter().collect()
                     }
+                    (ir::Pattern::Struct(_, items), HeadKind::Struct) => items.iter().collect(),
                     (ir::Pattern::Tuple(items), HeadKind::Tuple) => items.iter().collect(),
                     _ => return None,
                 };
@@ -5088,6 +5402,11 @@ impl<'a> Lowerer<'a> {
                         })
                         .collect(),
                 ),
+                TypeDefKind::Struct(fields) => Some(vec![Head {
+                    kind: HeadKind::Struct,
+                    name: self.program.def(*id).name.clone(),
+                    fields: fields.iter().map(|f| (f.name.clone(), f.ty)).collect(),
+                }]),
                 _ => None,
             },
             _ => None,
@@ -6422,7 +6741,7 @@ impl<'a> Lowerer<'a> {
             ExprKind::Block(block) if block.stmts.is_empty() => {
                 self.temporal_in(b, &block.tail, state, depth, around, changes)
             }
-            ExprKind::Closure { params, body } => {
+            ExprKind::Closure { params, body, .. } => {
                 if params.len() == 2 {
                     step_predicate(e.span, around)?;
                 }
@@ -6504,7 +6823,8 @@ impl<'a> Lowerer<'a> {
         }
         let captures = self.captures(b, body);
         let mut inner = self.body(Ctx::Fn);
-        for p in params {
+        let mut param_lets = Vec::new();
+        for (i, p) in params.iter().enumerate() {
             let ty = match &p.ty {
                 Some(ann) => {
                     let t = self.ty(ann)?;
@@ -6513,14 +6833,20 @@ impl<'a> Lowerer<'a> {
                 }
                 None => state,
             };
-            inner.bind(&p.name.text, ty, p.name.span);
+            if let Some(id) = p.as_ident() {
+                inner.bind(&id.text, ty, id.span);
+            } else {
+                let raw = inner.bind(&format!("__state_{i}"), ty, p.span);
+                let val = self.mk(ir::ExprKind::Local(raw), ty, p.span);
+                param_lets.extend(self.let_pattern(&mut inner, &p.pattern, val, p.span)?);
+            }
         }
         for (name, id) in &captures {
             inner.bind(name, b.ty(*id), body.span);
         }
         // The parameters are the states and the captures; the body may bind more locals.
         let params = inner.locals.len() as u32;
-        let value = self.expr(&mut inner, body, ret)?;
+        let value = with_lets(param_lets, self.expr(&mut inner, body, ret)?);
         self.closures += 1;
         let id = FnId(self.program.fns.len() as u32);
         self.program.fns.push(ir::Function {
@@ -6636,7 +6962,7 @@ impl<'a> Lowerer<'a> {
                             );
                         }
                     },
-                    ExprKind::Closure { params, body } => {
+                    ExprKind::Closure { params, body, .. } => {
                         self.lift_action(b, params, body, state)?
                     }
                     _ => {
@@ -6648,7 +6974,7 @@ impl<'a> Lowerer<'a> {
                 };
                 let changes = match changes_arg {
                     Some(arg) => {
-                        let ExprKind::Closure { params, body } = &arg.kind else {
+                        let ExprKind::Closure { params, body, .. } = &arg.kind else {
                             return err(
                                 arg.span,
                                 "changes takes a closure: `|s: State| (s.x, s.y)`",
@@ -6703,7 +7029,10 @@ impl<'a> Lowerer<'a> {
             }
             None => state,
         };
-        inner.bind(&param.name.text, ty, param.name.span);
+        let Some(param_id) = param.as_ident() else {
+            return err(param.span, "a fairness action parameter must be an identifier");
+        };
+        inner.bind(&param_id.text, ty, param_id.span);
         for (name, id) in &captures {
             inner.bind(name, b.ty(*id), body.span);
         }
@@ -6845,6 +7174,7 @@ struct Head {
 enum HeadKind {
     Bool(bool),
     Ctor(u32),
+    Struct,
     Tuple,
 }
 
@@ -6854,6 +7184,17 @@ impl Head {
         match self.kind {
             HeadKind::Bool(_) => self.name.clone(),
             HeadKind::Tuple => format!("({})", fields.join(", ")),
+            HeadKind::Struct => {
+                let named: Vec<String> = (self.fields.iter().zip(fields))
+                    .filter(|(_, w)| *w != "_")
+                    .map(|((n, _), w)| format!("{n}: {w}"))
+                    .collect();
+                if named.is_empty() {
+                    format!("{} {{ .. }}", self.name)
+                } else {
+                    format!("{} {{ {}, .. }}", self.name, named.join(", "))
+                }
+            }
             HeadKind::Ctor(_) if fields.is_empty() => self.name.clone(),
             HeadKind::Ctor(_) if self.fields[0].0 == "0" => {
                 format!("{}({})", self.name, fields.join(", "))
@@ -6953,7 +7294,12 @@ fn names_in_inner<'e>(e: &'e Expr, out: &mut HashSet<&'e str>) {
         }
         ExprKind::Match { scrutinee, arms } => {
             walk(scrutinee);
-            arms.iter().for_each(|a| names_in(&a.body, out));
+            for a in arms {
+                if let Some(g) = &a.guard {
+                    names_in(g, out);
+                }
+                names_in(&a.body, out);
+            }
         }
         ExprKind::Block(block) | ExprKind::Within { body: block, .. } => block_names(block, out),
         ExprKind::Random { set, outcome, .. } => {
@@ -6971,7 +7317,7 @@ fn names_in_inner<'e>(e: &'e Expr, out: &mut HashSet<&'e str>) {
                 ast::AnyBody::Block(block) => block_names(block, out),
             }
         }
-        ExprKind::Closure { body, .. } => walk(body),
+        ExprKind::Closure { body, .. } | ExprKind::Try(body) => walk(body),
     }
 }
 

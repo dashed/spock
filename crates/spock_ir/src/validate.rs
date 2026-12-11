@@ -437,6 +437,23 @@ impl<'p> Validator<'p> {
                             .map(|(pat, field)| (pat, p.tys.get(field.ty.index()))),
                     );
                 }
+                Pattern::Struct(id, ps) => {
+                    let fields = match &p.def(*id).kind {
+                        TypeDefKind::Struct(fields) => fields,
+                        _ => {
+                            return Err(invalid(span, "struct pattern on non-struct type"));
+                        }
+                    };
+                    if ps.len() != fields.len() {
+                        return Err(invalid(span, "struct pattern field count mismatch"));
+                    }
+                    todo.extend(
+                        ps.iter()
+                            .zip(fields)
+                            .rev()
+                            .map(|(pat, field)| (pat, p.tys.get(field.ty.index()))),
+                    );
+                }
                 Pattern::Tuple(ps) => {
                     let tys = match expected {
                         Some(Type::Tuple(ts)) => ts.as_slice(),

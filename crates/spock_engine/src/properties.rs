@@ -627,7 +627,10 @@ fn shift_domain(domain: &mut Domain, by: u32) {
 fn shift_pattern(pattern: &mut Pattern, by: u32) {
     match pattern {
         Pattern::Bind(local) => local.0 += by,
-        Pattern::Ctor(_, _, patterns) | Pattern::Tuple(patterns) | Pattern::Or(patterns) => {
+        Pattern::Ctor(_, _, patterns)
+        | Pattern::Struct(_, patterns)
+        | Pattern::Tuple(patterns)
+        | Pattern::Or(patterns) => {
             patterns.iter_mut().for_each(|pattern| shift_pattern(pattern, by));
         }
         Pattern::Wild

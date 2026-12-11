@@ -145,6 +145,8 @@ puncts! {
     Star = "*",
     Slash = "/",
     Percent = "%",
+    Question = "?",
+    Hash = "#",
     Underscore = "_",
 }
 

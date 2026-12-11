@@ -919,7 +919,15 @@ impl<'a> Lowerer<'a> {
                     let prev_self = this.self_ty.replace(mb.owner_ty);
                     let lowered = match callable {
                         Callable::Fn { id, ret, .. } => {
-                            let value = this.block(&mut body, &mb.item.body, Some(ret))?;
+                            let value = if super::try_op::block_has_try(&mb.item.body) {
+                                let body_expr = spock_syntax::ast::Expr {
+                                    kind: spock_syntax::ast::ExprKind::Block(mb.item.body.clone()),
+                                    span: mb.item.body.span,
+                                };
+                                this.lower_try_fn_body(&mut body, &body_expr, ret)?
+                            } else {
+                                this.block(&mut body, &mb.item.body, Some(ret))?
+                            };
                             let function = &mut this.program.fns[id.index()];
                             function.body = value;
                             function.locals = body.locals;

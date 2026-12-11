@@ -2101,6 +2101,20 @@ impl<'p> Encoder<'p> {
                 }
                 smt_and(&conds)
             }
+            Pattern::Struct(tid, pats) => {
+                let TypeDefKind::Struct(fields) = &self.p.types[tid.index()].kind else {
+                    unreachable!()
+                };
+                let mut conds = Vec::new();
+                for (fi, (p, f)) in pats.iter().zip(fields.iter()).enumerate() {
+                    let access = format!("(T_{}_f{fi} {scr})", tid.0);
+                    let c = self.pattern_match(p, &access, f.ty, bindings)?;
+                    if c != "true" {
+                        conds.push(c);
+                    }
+                }
+                smt_and(&conds)
+            }
             Pattern::Tuple(pats) => {
                 let Type::Tuple(elems) = &self.p.tys[ty.index()] else { unreachable!() };
                 let ct = self.canon(ty).0;

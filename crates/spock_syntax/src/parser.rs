@@ -1192,7 +1192,11 @@ impl Parser {
         let saved_depth = self.depth;
         let res = (|| {
             let mut expr = self.primary(r)?;
-            while self.at(Punct::Dot) || self.at(Punct::LBracket) || self.at(Punct::LParen) {
+            while self.at(Punct::Dot)
+                || self.at(Punct::LBracket)
+                || self.at(Punct::LParen)
+                || self.at(Punct::Question)
+            {
                 if self.depth + COST_EXPR > MAX_EXPR_DEPTH {
                     return Err(self.too_deep(self.span(), "expression"));
                 }
@@ -1251,6 +1255,12 @@ impl Parser {
             return Ok(Expr {
                 kind: ExprKind::Index { base: Box::new(expr), index: Box::new(index) },
                 span: start.to(end),
+            });
+        }
+        if self.eat(Punct::Question) {
+            return Ok(Expr {
+                kind: ExprKind::Try(Box::new(expr)),
+                span: start.to(self.prev_span()),
             });
         }
         self.bump();
@@ -1431,6 +1441,7 @@ impl Parser {
             }
             Tok::Punct(Punct::Pipe) => self.closure(),
             Tok::Punct(Punct::OrOr) => self.empty_closure(),
+            Tok::Keyword(Keyword::Fn) => self.fn_closure(),
             Tok::Keyword(Keyword::If) => self.if_expr(),
             Tok::Keyword(Keyword::Match) => self.match_expr(),
             Tok::Keyword(Keyword::All) => {
@@ -1564,14 +1575,14 @@ impl Parser {
     }
 
     fn closure_param(&mut self) -> Result<ClosureParam> {
-        let name = self.ident("a parameter")?;
+        let pattern = self.pattern()?;
         if self.eat(Punct::Colon) {
             let ty = self.type_expr()?;
-            let span = name.span.to(ty.span);
-            Ok(ClosureParam { name, ty: Some(ty), span })
+            let span = pattern.span.to(ty.span);
+            Ok(ClosureParam { pattern, ty: Some(ty), span })
         } else {
-            let span = name.span;
-            Ok(ClosureParam { name, ty: None, span })
+            let span = pattern.span;
+            Ok(ClosureParam { pattern, ty: None, span })
         }
     }
 
@@ -1581,7 +1592,7 @@ impl Parser {
         let body = self.expr()?;
         Ok(Expr {
             span: start.to(body.span),
-            kind: ExprKind::Closure { params, body: Box::new(body) },
+            kind: ExprKind::Closure { params, ret: None, body: Box::new(body) },
         })
     }
 
@@ -1590,7 +1601,25 @@ impl Parser {
         let body = self.expr()?;
         Ok(Expr {
             span: start.to(body.span),
-            kind: ExprKind::Closure { params: Vec::new(), body: Box::new(body) },
+            kind: ExprKind::Closure { params: Vec::new(), ret: None, body: Box::new(body) },
+        })
+    }
+
+    /// `fn(x, y: Int) -> Int { ... }` anonymous function expression.
+    fn fn_closure(&mut self) -> Result<Expr> {
+        let start = self.expect_kw(Keyword::Fn)?;
+        self.expect(Punct::LParen)?;
+        let params = self.list(Punct::Comma, Punct::RParen, |p| p.closure_param())?;
+        let ret = if self.eat(Punct::Arrow) { Some(self.type_expr()?) } else { None };
+        let block = self.block()?;
+        let end = block.span;
+        Ok(Expr {
+            span: start.to(end),
+            kind: ExprKind::Closure {
+                params,
+                ret,
+                body: Box::new(Expr { kind: ExprKind::Block(block), span: end }),
+            },
         })
     }
 
@@ -1640,11 +1669,12 @@ impl Parser {
             let mut arms = Vec::new();
             while !p.eat(Punct::RBrace) {
                 let pattern = p.pattern()?;
+                let guard = if p.eat_kw(Keyword::If) { Some(p.expr()?) } else { None };
                 p.expect(Punct::FatArrow)?;
                 let block_body = p.at(Punct::LBrace);
                 let body = p.branch()?;
                 let span = pattern.span.to(body.span);
-                arms.push(Arm { pattern, body, span });
+                arms.push(Arm { pattern, guard, body, span });
                 if !p.eat(Punct::Comma) && !block_body && !p.at(Punct::RBrace) {
                     return Err(p.unexpected("`,` or `}`"));
                 }

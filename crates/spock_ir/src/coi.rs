@@ -1484,7 +1484,9 @@ fn rewrite_step(
 fn pat_mentions_ctor(pat: &Pattern) -> bool {
     match pat {
         Pattern::Ctor(_, _, _) => true,
-        Pattern::Tuple(ps) | Pattern::Or(ps) => ps.iter().any(pat_mentions_ctor),
+        Pattern::Struct(_, ps) | Pattern::Tuple(ps) | Pattern::Or(ps) => {
+            ps.iter().any(pat_mentions_ctor)
+        }
         _ => false,
     }
 }
