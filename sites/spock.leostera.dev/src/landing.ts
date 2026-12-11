@@ -295,7 +295,7 @@ export function landing(): string {
 <meta property="og:description" content="One typed .spock spec checks your design on CPU and GPU, proves invariants for any N, and holds your implementation to the spec inside Vitest, Tear, cargo test, and Tokio Turmoil.">
 <meta property="og:type" content="website">
 <meta property="og:url" content="https://spock.leostera.dev/">
-<link rel="icon" type="image/svg+xml" href="/spock.svg">
+<link rel="icon" type="image/svg+xml" href="/favicon.svg">
 <link rel="preload" href="/fonts/bricolage.woff2" as="font" type="font/woff2" crossorigin>
 <link rel="stylesheet" href="/site.css">
 <script src="/site.js" defer></script>

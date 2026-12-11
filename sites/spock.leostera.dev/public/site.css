@@ -137,7 +137,7 @@ code, pre { font-family: var(--font-mono); font-variant-ligatures: none; }
   color: var(--ink);
   text-decoration: none;
 }
-.mark-sm { display: block; border-radius: 7px; }
+.mark-sm { display: block; }
 .topnav {
   display: flex;
   align-items: center;
@@ -157,6 +157,7 @@ code, pre { font-family: var(--font-mono); font-variant-ligatures: none; }
 }
 .topnav-github:hover { background: var(--surface-tint); color: var(--ink); }
 @media (prefers-color-scheme: dark) {
+  .mark-sm, .home img { filter: brightness(1.6) saturate(1.05); }
   .topnav-github img { filter: invert(1); }
 }
 

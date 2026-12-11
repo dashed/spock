@@ -64,7 +64,7 @@ function shell(opts: {
 <meta name="description" content="${esc(opts.description)}">
 <meta property="og:title" content="${esc(opts.title)}">
 <meta property="og:description" content="${esc(opts.description)}">
-<link rel="icon" type="image/svg+xml" href="/spock.svg">
+<link rel="icon" type="image/svg+xml" href="/favicon.svg">
 <link rel="stylesheet" href="/book.css">
 <script src="/book.js" defer></script>
 <title>${esc(opts.title)}</title>

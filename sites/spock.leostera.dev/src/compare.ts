@@ -29,7 +29,7 @@ function shell(opts: {
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <meta name="theme-color" content="#f8f7f3">
 <meta name="description" content="${esc(opts.description)}">
-<link rel="icon" href="/spock.svg" type="image/svg+xml">
+<link rel="icon" href="/favicon.svg" type="image/svg+xml">
 <link rel="stylesheet" href="/site.css">
 <script src="/site.js" defer></script>
 <title>${esc(opts.title)} — spock</title>

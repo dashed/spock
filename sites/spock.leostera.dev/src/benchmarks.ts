@@ -330,7 +330,7 @@ export function benchmarksPage(): string {
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <meta name="theme-color" content="#f8f7f3">
 <meta name="description" content="Rubric-by-engine benchmark matrix comparing spock, warpspec, tla-ts, everystate, TLC, and Quint on Apple M4 Pro across finite models, mega-state GPU runs, and unbounded proofs.">
-<link rel="icon" href="/spock.svg" type="image/svg+xml">
+<link rel="icon" href="/favicon.svg" type="image/svg+xml">
 <link rel="stylesheet" href="/site.css">
 <script src="/site.js" defer></script>
 <title>Benchmarks — spock</title>

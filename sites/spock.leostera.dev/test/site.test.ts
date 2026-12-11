@@ -30,6 +30,7 @@ describe('spock.leostera.dev worker', () => {
     expect(html).not.toContain('id="integrations"');
     expect(html).not.toContain('id="speed"');
     expect(html).not.toContain('id="proofs"');
+    expect(html).toContain('href="/favicon.svg"');
     expect(html).toContain('src="/spock.svg"');
     expect(html).toContain('src="/logos/vitest.svg"');
     expect(html).toContain('src="/logos/rust.svg"');
