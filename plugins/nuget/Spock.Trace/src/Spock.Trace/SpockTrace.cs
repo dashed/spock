@@ -1,49 +1,50 @@
 using System.Text;
 using System.Text.Json;
 
-namespace Spock.Xunit;
+namespace Spock.Trace;
 
 /// <summary>
-/// Records observed states and actions for a single execution attempt.
+/// Thread-safe recorder of observed states and actions for a single execution run.
 /// Every recorded state is immediately serialized to JSON so subsequent mutations
-/// to caller objects cannot corrupt recorded history. Thread-safe.
+/// to caller objects cannot corrupt recorded history.
 /// </summary>
-public sealed class Trace
+public sealed class SpockTrace
 {
-    private static readonly JsonSerializerOptions SerializerOptions = new()
-    {
-        PropertyNamingPolicy = JsonNamingPolicy.CamelCase,
-    };
-
     private readonly object _gate = new();
     private readonly List<string> _lines = new();
 
-    public Trace() { }
+    public SpockTrace() { }
 
-    public Trace(object initialState)
+    public SpockTrace(object initialState)
     {
         Init(initialState);
     }
 
-    public Trace Init(object state)
+    /// <summary>
+    /// Records the initial state observation. Must be the first entry in the trace.
+    /// </summary>
+    public SpockTrace Init(object state)
     {
         var line = EncodeLine(null, null, state);
         lock (_gate)
         {
             if (_lines.Count > 0)
             {
-                throw new InvalidOperationException("Spock.Xunit: Init must be called before any Step or Observe.");
+                throw new InvalidOperationException("Spock.Trace: Init must be called before any Step or Observe.");
             }
             _lines.Add(line);
         }
         return this;
     }
 
-    public Trace Step(string action, object state, IReadOnlyList<object?>? args = null)
+    /// <summary>
+    /// Records a named action step and observed post-state.
+    /// </summary>
+    public SpockTrace Step(string action, object state, IReadOnlyList<object?>? args = null)
     {
         if (string.IsNullOrEmpty(action))
         {
-            throw new ArgumentException("Spock.Xunit: action name must not be empty.", nameof(action));
+            throw new ArgumentException("Spock.Trace: action name must not be empty.", nameof(action));
         }
         var line = EncodeLine(action, args, state);
         lock (_gate)
@@ -53,7 +54,11 @@ public sealed class Trace
         return this;
     }
 
-    public Trace Observe(object state)
+    /// <summary>
+    /// Records an unlabeled state observation, letting <c>spock trace</c> infer
+    /// which spec action produced it.
+    /// </summary>
+    public SpockTrace Observe(object state)
     {
         var line = EncodeLine(null, null, state);
         lock (_gate)
@@ -93,12 +98,7 @@ public sealed class Trace
 
     private static string EncodeLine(string? action, IReadOnlyList<object?>? args, object state)
     {
-        ArgumentNullException.ThrowIfNull(state);
-        using var stateDoc = JsonSerializer.SerializeToDocument(state, SerializerOptions);
-        if (stateDoc.RootElement.ValueKind != JsonValueKind.Object)
-        {
-            throw new ArgumentException("Spock.Xunit: state must serialize to a JSON object.", nameof(state));
-        }
+        using var stateDoc = StateSanitizer.SerializeStateToDocument(state);
 
         using var buffer = new MemoryStream();
         using (var writer = new Utf8JsonWriter(buffer))
@@ -110,7 +110,7 @@ public sealed class Trace
                 if (args is not null)
                 {
                     writer.WritePropertyName("args");
-                    JsonSerializer.Serialize(writer, args, SerializerOptions);
+                    JsonSerializer.Serialize(writer, args, StateSanitizer.SerializerOptions);
                 }
             }
             writer.WritePropertyName("state");
