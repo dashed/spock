@@ -11,7 +11,9 @@ repositories {
 }
 
 dependencies {
-    implementation("com.google.code.gson:gson:2.13.1")
+    api("dev.leostera.spock:spock-trace:0.15.0")
+    api("org.junit.jupiter:junit-jupiter-api:5.12.2")
+
     testImplementation(kotlin("test"))
     testImplementation("org.junit.jupiter:junit-jupiter:5.12.2")
 }
@@ -27,6 +29,10 @@ java {
 
 tasks.test {
     useJUnitPlatform()
+    testLogging {
+        events("passed", "skipped", "failed")
+        exceptionFormat = org.gradle.api.tasks.testing.logging.TestExceptionFormat.FULL
+    }
 }
 
 publishing {
@@ -35,7 +41,7 @@ publishing {
             from(components["java"])
             pom {
                 name.set("spock-junit5")
-                description.set("JUnit 5 bridge, trace recorder, and coverage tracker for spock trace conformance.")
+                description.set("Thin JUnit 5 Extension and @SpockSpec annotation adapter for spock-trace conformance.")
                 url.set("https://github.com/leostera/spock")
                 licenses {
                     license {
