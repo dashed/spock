@@ -212,13 +212,16 @@ describe('spock.leostera.dev worker', () => {
       expect(postRes?.status).toBe(200);
       expect(postRes?.headers.get('content-security-policy')).toContain("default-src 'none'");
       const postHtml = await postRes!.text();
-      expect(postHtml).toContain('<p class="cl-bluf">');
-      expect(postHtml).toContain('href="/changelog"');
+      expect(postHtml).toContain('<h1 id="post-title">');
+      expect(postHtml).not.toContain('← All releases');
       expect(handle(new Request(`https://spock.leostera.dev/changelog/${slug}/`))?.status).toBe(301);
       expect(handle(new Request(`https://spock.leostera.dev/changelog/${slug}.0`))?.status).toBe(301);
     }
 
     const v16Html = await handle(new Request('https://spock.leostera.dev/changelog/v0.16'))!.text();
+    expect(v16Html).toContain(
+      '<h1 id="post-title">Faster Metal search, automatic state reduction, and reusable specs</h1>',
+    );
     for (const needle of [
       'MTLBinaryArchive',
       'TwoPhase (9 RMs)',
@@ -228,16 +231,14 @@ describe('spock.leostera.dev worker', () => {
       'EWD426 TokenRing',
       '115 ms',
       'Cone-of-Influence',
-      'Ample-Set Partial-Order Reduction',
+      'Partial-Order Reduction',
       'TypedTLA/COI.lean',
       'TypedTLA/POR.lean',
-      'SROA',
       'turmoil',
       'tear_spock',
       'tear-spock',
       '--json-out',
       '--exact',
-      'href="/changelog/v0.15"',
     ]) expect(v16Html).toContain(needle);
 
     expect(handle(new Request('https://spock.leostera.dev/changelog/'))?.status).toBe(301);

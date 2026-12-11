@@ -6,85 +6,53 @@ export const V0_14: ReleasePost = {
   tag: 'v0.14.0',
   prevTag: 'v0.13.0',
   date: '2026-12-09',
-  readingMinutes: 4,
-  title: 'Spock 0.14: LSP, Formatter, Tree-sitter, Checked Nat, Unified Suites & spock generate',
-  bluf:
-    'Spock 0.14.0 turns Spock into a first-class daily authoring environment: compiler-backed spock lsp for Neovim and VS Code, comment-preserving spock fmt, Tree-sitter highlighting, checked natural numbers (Nat), a clean exists/any split, rooted modules, unified spock check suites, spock generate, and runnable trace-conformance examples in 10 languages.',
-  excerpt:
-    'Adds spock lsp, spock fmt, Tree-sitter editor support, checked Nat, the exists/any quantifier split, unified spock check suites, rooted modules, spock generate, and 10 language trace integrations.',
-  highlights: [
-    'spock lsp & spock fmt',
-    'Tree-sitter & Neovim / VS Code',
-    'Checked Nat & exists/any',
-    'Unified spock check suites',
-    'spock generate & 10 integrations',
+  dateLabel: 'Dec. 9, 2026',
+  title: 'Editor LSP, auto-formatting, checked Nat, and unified project suites',
+  summary:
+    'Brings compiler-backed editor support (spock lsp, spock fmt, Tree-sitter), checked natural numbers (Nat), a clear exists/any split, unified spock check suites, spock generate, and trace examples in 10 languages.',
+  intro: [
+    'Spock 0.14.0 makes writing and maintaining `.spock` specs feel like working in a modern programming language: real-time editor diagnostics, canonical formatting, one-command project checking, and starter trace-checking examples in ten languages.',
   ],
+  installCmd: 'cargo install --locked spock-cli --version 0.14.0',
   sections: [
     {
       id: 'authoring',
-      navLabel: 'LSP, fmt & editors',
-      heading: 'Compiler-backed editor authoring: spock lsp, spock fmt & Tree-sitter',
+      heading: 'First-class editor support with spock lsp, spock fmt, and Tree-sitter',
       blocks: [
         {
           kind: 'p',
-          text: '**Bottom line:** `.spock` files now get live compiler diagnostics, concrete hover types, canonical formatting, and Tree-sitter syntax highlighting across Neovim, VS Code, and the browser playground.',
-        },
-        {
-          kind: 'bullets',
-          items: [
-            '**`spock lsp`:** Serves compiler-backed diagnostics, hovers, and authoring over stdio, wired into both `editors/spock.nvim` and the VS Code extension.',
-            '**`spock fmt`:** Comment-preserving formatter built directly on `spock_syntax`. The same formatter compiled to WebAssembly now autoformats edits live in `/try`.',
-            '**Tree-sitter & syntax packs:** Added a Tree-sitter grammar alongside Neovim (`lazy.nvim` / LazyVim) and VS Code highlighting.',
-          ],
+          text: 'You no longer have to run the CLI just to catch a typo or inspect a binding’s type. `spock lsp` runs a compiler-backed language server over stdio with live diagnostics and hover types for Neovim and VS Code. Alongside it, `spock fmt` formats specs while preserving comments (and now autoformats edits live in the browser playground), and a new Tree-sitter grammar powers syntax highlighting.',
         },
       ],
     },
     {
       id: 'language',
-      navLabel: 'Nat & exists/any',
-      heading: 'Checked Nat, the exists/any split, and fair reachability',
+      heading: 'Catching subtle spec mistakes earlier: Nat and exists vs. any',
       blocks: [
-        {
-          kind: 'p',
-          text: '**Bottom line:** Two subtle spec bugs — negative counters silently clamping and action choices masquerading as Boolean quantifiers — are now caught at compile or check time.',
-        },
         {
           kind: 'bullets',
           items: [
-            '**Checked `Nat`:** Nonnegative integers (including `0`) where any negative result is an explicit runtime error — never clamped or wrapped. `spock prove` and `--symbolic` treat `Nat` as unbounded.',
-            '**`exists` vs `any`:** `exists x: T { .. }` is now the Boolean existential quantifier; `any p: Proc { self.a(p), self.b(p) }` chooses nondeterministic steps inside an action and is rejected in Boolean contexts.',
-            '**Fair reachability:** The engine checks fair reachability and emits shortest witnesses.',
+            '**Checked `Nat`:** Natural numbers include `0` and treat any negative result as an explicit error rather than silently clamping or wrapping. In `spock prove` and `--symbolic`, `Nat` is treated as unbounded.',
+            '**Clearer quantifiers (`exists` vs. `any`):** `exists x: T { .. }` asks a Boolean question; `any p: Proc { .. }` chooses nondeterministic steps inside an action and is rejected if used in a Boolean expression.',
+            '**Fair reachability:** The engine checks fair reachability and reports shortest witnesses.',
           ],
         },
       ],
     },
     {
       id: 'suites',
-      navLabel: 'Unified suites & generate',
-      heading: 'Unified spock check suites, rooted modules, spock generate & 10 language integrations',
+      heading: 'One command to check a project, generate test inputs, and verify 10 languages',
       blocks: [
-        {
-          kind: 'p',
-          text: '**Bottom line:** Running bare `spock` discovers `./spec`, runs every model in the suite, grades each one against its `expect` clause, and reports one clean pass/fail summary — no separate `spock test` command needed.',
-        },
         {
           kind: 'bullets',
           items: [
-            '**Unified `spock check` & `spock init`:** `spock test` is replaced by `spock check` (with bare `spock` defaulting to `./spec`). Models are graded against `expect` (`ok` by default) with `--quiet`, `--ignore-expect`, and `spock init` for project defaults.',
-            '**Rooted modules:** `use` resolves from one root (`--root DIR`, else the nearest `spec/` ancestor, else the entry file’s directory) and rejects import cycles.',
-            '**`spock generate` & live proof progress:** `spock generate` synthesizes model-derived test inputs covering actions, guards, and writes; `spock prove` streams typed live obligation progress.',
-            '**Ten test-runner examples:** Added runnable `spock trace` conformance examples across Go, pytest, Jest, Ruby, Elixir, Erlang, Gleam, Kotlin, C#, and Swift.',
+            '**Bare `spock` checks your whole `spec/` directory:** `spock test` is replaced by unified `spock check` (and bare `spock`), grading every model against its `expect` clause with `--quiet`, `--ignore-expect`, and `spock init`.',
+            '**Rooted modules:** `use` resolves from one predictable project root (`--root` or nearest `spec/` directory) and catches import cycles immediately.',
+            '**`spock generate` & live proof progress:** Generate model-derived test inputs that cover actions, guards, and writes, and watch live obligation progress during `spock prove`.',
+            '**Ten language trace examples:** Runnable `spock trace` integrations for Go, pytest, Jest, Ruby, Elixir, Erlang, Gleam, Kotlin, C#, and Swift.',
           ],
-        },
-        {
-          kind: 'links',
-          items: [{ label: 'Read the project onboarding guide (/install.md) →', href: '/install.md' }],
         },
       ],
     },
-  ],
-  upgrade: [
-    { label: 'Cargo', command: 'cargo install --locked spock-cli --version 0.14.0' },
-    { label: 'npm', command: 'npm install -D spock-cli@0.14.0' },
   ],
 };

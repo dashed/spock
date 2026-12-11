@@ -1,12 +1,6 @@
 /**
- * Structured types for Spock release blog posts (/changelog and /changelog/v0.16).
+ * Structured types for Spock release posts (/changelog and /changelog/v0.16).
  */
-export interface ReleaseStat {
-  readonly value: string;
-  readonly label: string;
-  readonly note?: string;
-}
-
 export interface ReleaseLink {
   readonly label: string;
   readonly href: string;
@@ -33,7 +27,6 @@ export type PostBlock =
 
 export interface PostSection {
   readonly id: string;
-  readonly navLabel: string;
   readonly heading: string;
   readonly blocks: readonly PostBlock[];
 }
@@ -49,17 +42,15 @@ export interface ReleasePost {
   readonly prevTag?: string;
   /** ISO date YYYY-MM-DD */
   readonly date: string;
-  /** Short editorial title */
+  /** Human-readable date, e.g. 'Dec. 11, 2026' */
+  readonly dateLabel: string;
+  /** Clean editorial title (without a version prefix) */
   readonly title: string;
-  /** One-paragraph BLUF shown on the post hero and in meta descriptions */
-  readonly bluf: string;
-  /** Shorter summary shown on the /changelog index */
-  readonly excerpt: string;
-  /** Short highlight pills shown on the /changelog index */
-  readonly highlights: readonly string[];
-  readonly badge?: string;
-  readonly readingMinutes: number;
-  readonly stats?: readonly ReleaseStat[];
+  /** Short 1-2 sentence summary used in meta descriptions and the /changelog index */
+  readonly summary: string;
+  /** Opening paragraphs shown before the table of contents */
+  readonly intro: readonly string[];
+  /** Primary install/upgrade command shown right in the intro, Rust-blog style */
+  readonly installCmd?: string;
   readonly sections: readonly PostSection[];
-  readonly upgrade?: readonly { readonly label: string; readonly command: string }[];
 }

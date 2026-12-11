@@ -6,46 +6,34 @@ export const V0_16: ReleasePost = {
   tag: 'v0.16.0',
   prevTag: 'v0.15.0',
   date: '2026-12-11',
-  badge: 'Latest',
-  readingMinutes: 6,
-  title: 'Spock 0.16: Faster Metal GPU Search, Proved COI & POR by Default, Generics & Traits, and DST Adapters',
-  bluf:
-    'Spock 0.16.0 makes finite model checking up to an order of magnitude faster out of the box, lets you structure specs with monomorphized generics and linear opaque traits, and plugs straight into deterministic simulation testing with Tokio turmoil and @anomaly/tear. On an Apple M4 Pro, TwoPhase (9 RMs, 10.34M exact states) now finishes in 136 ms, TCommit (14 RMs) in 88 ms, and EWD426 TokenRing in 115 ms — with zero lossy fingerprints and Lean 4 soundness proofs behind every reduction turned on by default.',
-  excerpt:
-    'Dense atomic Metal GPU bitmaps and pipeline caching, Cone-of-Influence and Ample-Set POR enabled by default with Lean 4 proofs, monomorphized generics and linear opaque traits with SROA, plus Tokio turmoil, @anomaly/tear, and strict JSON CLI streams.',
-  highlights: [
-    'Metal dense bitmap & pipeline cache',
-    'COI + Ample-Set POR by default',
-    'Generics, traits & SROA',
-    'turmoil & @anomaly/tear',
-    'Strict --json & --json-out',
+  dateLabel: 'Dec. 11, 2026',
+  title: 'Faster Metal search, automatic state reduction, and reusable specs',
+  summary:
+    'Spock 0.16.0 checks millions of states in ~100 ms on Apple Silicon, automatically skips dead fields and redundant interleavings with Lean 4 soundness proofs, adds generics and traits for reusable specs, and integrates with Tokio turmoil and @anomaly/tear.',
+  intro: [
+    'Spock 0.16.0 is out. This release makes everyday model checking dramatically faster out of the box, lets you structure protocols around reusable interfaces instead of copy-pasted specs, and connects your `.spock` models directly to deterministic fault-injection tests in Rust and TypeScript.',
+    'If you already have Spock installed, you can upgrade to 0.16.0 with:',
   ],
-  stats: [
-    { value: '136 ms', label: 'TwoPhase 9 RMs', note: '10.34M exact states · M4 Pro' },
-    { value: '88 ms', label: 'TCommit 14 RMs', note: '4.80M exact states · dense bitmap' },
-    { value: '115 ms', label: 'EWD426 TokenRing', note: '823k states · down from 526 ms' },
-    { value: '13,407 LOC', label: 'Lean 4 proofs', note: '22 modules · 0 sorry' },
-  ],
+  installCmd: 'curl -fsSL https://spock.leostera.dev/install.sh | sh',
   sections: [
     {
       id: 'gpu',
-      navLabel: 'Metal GPU & engine',
-      heading: 'Sub-150 ms exact-state checking on Metal GPU',
+      heading: 'Faster GPU checking on Apple Silicon',
       blocks: [
         {
           kind: 'p',
-          text: '**Bottom line:** Three changes to the Metal GPU backend and state generator cut wall-clock time on our core benchmarks to **136 ms** for TwoPhase (9 RMs, 10.34M exact states), **88 ms** for TCommit (14 RMs, 4.80M states), and **115 ms** for EWD426 TokenRing (7 nodes, 823k states) on an Apple M4 Pro — still checking every exact state with zero fingerprint collisions.',
+          text: 'Checking millions of states on a laptop GPU now feels instant. On an Apple M4 Pro, Two-Phase Commit with 9 resource managers (10.34 million exact states) finishes in **136 ms**, Transaction Commit with 14 resource managers (4.80 million states) finishes in **88 ms**, and EWD426 Token Ring finishes in **115 ms**. Every run still checks exact canonical states with zero hash-collision approximation.',
         },
         {
           kind: 'p',
-          text: 'Until 0.15, every GPU model went through the same open-addressed quotient hash table, recompiled its Metal shaders from scratch on every invocation, and materialized full `maps` and `subsets` sets in memory before packing initial states. When a search takes tens of milliseconds, shader compilation and hash-table probing become the whole run.',
+          text: 'When a search only takes a tenth of a second, overhead that used to be invisible dominates the clock: recompiling Metal shaders on every run, probing a hash table for every candidate state, and building large sets of initial states in memory before handing them to the GPU. Three changes remove those bottlenecks:',
         },
         {
           kind: 'bullets',
           items: [
-            '**Dense atomic visited bitmap (`<= 28` bits):** When a model’s exact canonical state packs into a single word of at most 28 bits, Metal now uses a 1-bit-per-state atomic bitmap (at most 32 MiB) instead of a hash table. There is no hashing and no probing — threads filter duplicates with a 4-way read-before-`atomic_fetch_or`, write compact 4-byte `uint` frontiers, and run multi-level GPU batching. If a frontier overflows (or you set `SPOCK_GPU_NO_DENSE_BITMAP=1`), Spock falls back cleanly to `QUOT32`. TCommit 14 RMs dropped from 153 ms to **88 ms**.',
-            '**On-disk Metal binary archive cache & fused pipelines:** Compiled Metal compute pipelines are cached via `MTLBinaryArchive` under `$SPOCK_CACHE_DIR/metal/`, keyed by device name, macOS build, MSL source, and kernel names (opt out with `SPOCK_NO_METAL_CACHE=1`). Together with lazy pipeline caching, fused rehash zeroing, and tuned scatter thresholds, TwoPhase 9 RMs dropped to **136 ms** — ahead of warpspec’s 168 ms and 364× faster than TLC’s 49.5 s.',
-            '**Streaming `maps`/`subsets` & direct GPU seed packing:** Large initial-state comprehensions no longer allocate an intermediate collection before exploration. Spock streams `maps` and `subsets` directly, batches `init` splitting across workers, and packs GPU seed states in place — cutting EWD426 TokenRing from **526 ms** down to **134 ms** on maps streaming and **115 ms** in the full v0.16.0 run.',
+            '**Direct bitmaps for compact models:** When a model’s state fits in 28 bits or fewer, Metal now tracks visited states with a dense 1-bit-per-state atomic bitmap (at most 32 MiB) instead of a hash table. No hashing, no probing, and compact 4-byte frontiers — cutting Transaction Commit (14 RMs) from 153 ms down to **88 ms**. Larger models fall back cleanly to the hash table automatically.',
+            '**On-disk Metal shader cache:** Compiled Metal compute pipelines are now cached under `$SPOCK_CACHE_DIR/metal/` via `MTLBinaryArchive` (keyed by GPU, macOS build, and shader source), alongside lazy pipeline creation and fused buffer zeroing. Repeat runs skip shader compilation entirely, bringing Two-Phase Commit (9 RMs) down to **136 ms**.',
+            '**Streaming initial states:** Large `maps` and `subsets` comprehensions are now streamed directly instead of materialized all at once, and GPU seed states are packed in place — cutting EWD426 Token Ring from **526 ms** down to **115 ms**.',
           ],
         },
         {
@@ -63,71 +51,76 @@ export const V0_16: ReleasePost = {
         },
         {
           kind: 'links',
-          items: [{ label: 'See the full 6-checker benchmark matrix →', href: '/benchmarks' }],
+          items: [{ label: 'See the full benchmark matrix →', href: '/benchmarks' }],
         },
       ],
     },
     {
       id: 'reductions',
-      navLabel: 'COI & POR by default',
-      heading: 'Formally proved COI and Ample-Set POR, enabled by default',
+      heading: 'Smaller state spaces, automatically',
       blocks: [
         {
           kind: 'p',
-          text: '**Bottom line:** `spock check` now runs **Cone-of-Influence (COI) dead-field projection** and **safety/deadlock BFS Ample-Set Partial-Order Reduction (POR)** automatically. Realistic stateful specs visit **8×–29× fewer states** while reporting the exact same verdict and full unprojected counterexamples — and both algorithms are mechanically proved sound in Lean 4.',
+          text: '`spock check` now skips work that cannot change whether your model passes or fails. On real stateful specs, Spock explores **10× to 29× fewer states** automatically, without changing a single line of your spec, while still returning the exact same verdict and full counterexample traces.',
         },
         {
           kind: 'p',
-          text: 'Real specifications accumulate bookkeeping fields — retry counters, flush counts, dropped-packet tallies — and independent subsystems that can interleave in thousands of equivalent orders. Exploring every interleaving of every dead counter blows up the state space without changing whether an invariant or deadlock can happen.',
+          text: 'As a spec grows to look more like a real system, two things quietly inflate the state space: bookkeeping fields (retry counters, flush tallies, dropped-message counts) that your invariants never inspect, and independent components whose actions can interleave in thousands of equivalent orders. Exploring every value of a dead counter or every ordering of unrelated steps burns time without uncovering new bugs.',
+        },
+        {
+          kind: 'p',
+          text: 'Spock 0.16 turns on two classic model-checking reductions by default for safety and deadlock checks:',
         },
         {
           kind: 'bullets',
           items: [
-            '**Cone-of-Influence (COI) projection:** For safety and deadlock models, Spock backward-slices from invariants, guards, and fallible expressions to drop state fields (and flattened subfields) that cannot influence any property or runtime error. When a violation is found, Spock replays the witness onto the unprojected program so counterexample traces still show every concrete field and action label. COI also runs before `spock prove`’s in-process EPR fast-path.',
-            '**Safety & deadlock BFS Ample-Set POR:** Spock decomposes `next` into top-level arms, computes exact `(reads, writes, can_error)` field bitmasks over flattened state, and expands a single invisible ample arm whenever Peled’s C0, C1 (both static connected components and runtime-checked disabled-dependent `EnableClosure`), C2, and C3-BFS hold. Any seen-set hit, cycle, error, or `--max-distinct` cap falls back to full expansion.',
-            '**Mechanized in Lean 4 & audited adversarially:** `TypedTLA/COI.lean` and `TypedTLA/POR.lean` prove safety and deadlock soundness and completeness, shortest-violation depth preservation for COI, non-vacuity witnesses, and sharpness counterexamples (zero `sorry`, zero Mathlib, standard axioms only). Auditing the Rust passes against the Lean hypotheses caught and fixed 7 subtle edge cases before release, and `redteam/engine/reduce_diff.py` differentials every commit against exact BFS.',
+            '**Dropping fields that cannot affect your properties** *(Cone-of-Influence projection)*: Before exploring, Spock traces backward from your invariants, action guards, and any expression that could error to find which state fields actually matter. Unused fields are omitted during search. If Spock finds a bug, it replays the counterexample on the full spec so the trace you read still shows every concrete field and action label.',
+            '**Skipping equivalent action orderings** *(Ample-Set Partial-Order Reduction)*: When two actions touch disjoint parts of state and cannot interfere with each other or your invariants, taking A then B reaches the same outcome as B then A. Spock detects these independent steps and explores one representative order instead of every permutation — falling back to full expansion whenever cycles, shared state, or subtle interactions could matter.',
           ],
         },
         {
           kind: 'table',
-          caption: 'A/B state reduction on trait-composed specs (Apple M4 Pro, 1 worker, exact vs COI+POR)',
-          headers: ['Model', 'Exact states', 'COI + POR states', 'Reduction', 'Engine time'],
+          caption: 'Exact search vs. default reductions on composed specs (Apple M4 Pro, 1 worker)',
+          headers: ['Model', 'Without reductions', 'Spock 0.16 default', 'State reduction', 'Engine time'],
           numericCols: [1, 2, 3, 4],
           rows: [
-            ['dual_50', '31,212', '1,072', '29.1×', '11.0 ms → 3.4 ms'],
-            ['app_flaky_5', '166,996', '8,000', '20.9×', '195.2 ms → 14.4 ms'],
-            ['kv_4', '1,296', '81', '16.0×', '7.2 ms → 3.7 ms'],
-            ['ring_audited', '177', '16', '11.1×', '5.0 ms → 3.1 ms'],
+            ['dual_50', '31,212 states', '1,072 states', '29.1× fewer', '11.0 ms → 3.4 ms'],
+            ['app_flaky_5', '166,996 states', '8,000 states', '20.9× fewer', '195.2 ms → 14.4 ms'],
+            ['kv_4', '1,296 states', '81 states', '16.0× fewer', '7.2 ms → 3.7 ms'],
+            ['ring_audited', '177 states', '16 states', '11.1× fewer', '5.0 ms → 3.1 ms'],
           ],
         },
         {
+          kind: 'p',
+          text: 'Optimization bugs in a model checker are the worst kind because they can silently hide real bugs. To make sure these reductions never miss a violation or invent a false one, we mechanized their soundness and completeness proofs in Lean 4 (`TypedTLA/COI.lean` and `TypedTLA/POR.lean`, zero `sorry`) and cross-check every commit against unreduced search. Auditing the Rust implementation against the Lean proofs caught and fixed 7 subtle edge cases before release.',
+        },
+        {
           kind: 'callout',
-          title: 'Need 1:1 TLC state counts?',
-          text: 'Pass `--exact` (or individually `--no-coi` / `--no-por`) to disable reductions and match unreduced explicit BFS state counts 1:1. `spock_oracle` uses `--exact` automatically for its 179-spec TLC parity checks.',
+          title: 'Want unreduced 1:1 TLC state counts?',
+          text: 'Pass `--exact` (or `--no-coi` / `--no-por` individually) whenever you want to compare exact unreduced state counts against TLC or an earlier Spock version.',
         },
         {
           kind: 'links',
-          items: [{ label: 'Browse all 22 Lean 4 proof modules →', href: '/research#lean' }],
+          items: [{ label: 'Browse the Lean 4 proofs →', href: '/research#lean' }],
         },
       ],
     },
     {
       id: 'language',
-      navLabel: 'Generics, traits & modules',
-      heading: 'First-order generics, linear opaque traits, uniform :: paths, and SROA',
+      heading: 'Write specs once, check them against every fault model',
       blocks: [
         {
           kind: 'p',
-          text: '**Bottom line:** You can now factor reusable data structures and fault-injecting infrastructure (networks, databases, clocks) behind typed `trait` boundaries and generic parameters, check your protocol against every implementation in scope automatically, and pay zero runtime abstraction penalty.',
+          text: 'When designing a distributed system, you usually want to check the same protocol against several environments: an ideal network, a lossy network, a duplicating network, or a flaky disk. Until now, swapping the underlying transport or storage layer meant duplicating large chunks of your spec.',
         },
         {
           kind: 'p',
-          text: 'In distributed protocol specs, you want to verify your algorithm once against a clean network, a lossy network, and a duplicating network without copy-pasting the whole spec — and without letting the algorithm cheat by peeking inside the network’s private state or silently discarding failed writes.',
+          text: 'Spock 0.16 introduces **generics** and **traits** so you can write your protocol against an abstract interface (`any KvStore`, `any Net`), plug in multiple implementations, and let Spock check every combination automatically:',
         },
         {
           kind: 'code',
           lang: 'spock',
-          caption: 'traits.spock — opaque `any Trait` fields with linear moves and automatic multi-impl checking',
+          caption: 'traits.spock — checking a protocol against any KvStore implementation',
           code: `trait KvStore {
     action init() -> Self;
     action write(self, k: Key, v: Val) -> (Self, Ack);
@@ -153,33 +146,39 @@ impl State {
 }`,
         },
         {
+          kind: 'p',
+          text: 'Three compile-time rules keep trait-based specs honest:',
+        },
+        {
           kind: 'bullets',
           items: [
-            '**First-order monomorphized generics:** Parameterize `type`, `struct`, `trait`, and `impl` declarations over type arguments; Spock monomorphizes them at compile time directly into `spock_ir`.',
-            '**Traits, opacity, linearity & commit rule:** Fields typed `any Trait` expose only trait methods (never concrete internals). `&self` methods borrow read-only; `self` methods consume the handle linearly so you cannot use-after-move or drop an updated handle. An inter-procedural **commit rule** forbids failing `require` steps after a trait effect on the same path, preventing angelic backtracking from silently erasing `Ack::Err` or `Ack::Retry`. Leave a trait unpinned in a `model` to check the Cartesian product of all implementations in scope, or pin one with `type KvStore = ReplicatedKv;`.',
-            '**Uniform `::` module paths & selective imports:** Module and item paths now use `::` consistently (`use lib::db::{Db, Mem};`) with diamond trait unification, and helper actions can return arbitrary types (like `(Self, Ack)` or `Bool`) and bind via destructuring `let`.',
-            '**SROA subfield flattening & totality folding:** Scalar Replacement of Aggregates flattens linear opaque trait fields (including partial updates `Self { ..self, field: v }`) directly into top-level state slots across CPU, GPU, and SMT — so COI, POR, and GPU bitpacking see right through the abstraction. Totality metadata short-circuits `enabled()` checks and folds deterministic-total post-commit `if`/`match` branches.',
+            '**Real encapsulation:** An `any Trait` field only exposes methods declared on the trait. Your protocol cannot cheat by reaching into private fields of a concrete storage or network implementation. (Invariants can still inspect abstract state through `spec fn` methods.)',
+            '**No dropped or reused handles:** Read-only methods take `&self`; state-changing methods consume `self` and return the updated handle. The compiler rejects using an old handle after a move or forgetting to store the new one back into `State`.',
+            '**No wishing away failures:** Once an action calls a state-changing trait method, Spock forbids a later `require` from rejecting the step. That prevents a subtle TLA+ pitfall where a guard accidentally discards `Ack::Err` or `Ack::Retry` outcomes instead of forcing your protocol to handle them.',
           ],
         },
         {
-          kind: 'links',
-          items: [{ label: 'Read the language & engine reference →', href: '/features#types' }],
+          kind: 'p',
+          text: 'You also pay no runtime penalty for structuring specs this way. Generics monomorphize at compile time, and the compiler flattens trait structs directly into top-level state fields (scalar replacement) so the CPU engine, Metal GPU bitpacker, reductions, and SMT prover all see the same flat layout as a hand-inlined spec.',
+        },
+        {
+          kind: 'p',
+          text: 'Alongside generics and traits, module imports now use uniform `::` paths (`use lib::db::{Db, Mem};`) with selective imports, and helper actions can return arbitrary values — such as tuples like `(Self, Ack)` — and destructure them with `let`.',
         },
       ],
     },
     {
       id: 'testing',
-      navLabel: 'turmoil, Tear & JSON CLI',
-      heading: 'Deterministic simulation testing (turmoil, @anomaly/tear) & strict JSON CLI',
+      heading: 'Check real implementations under simulated faults',
       blocks: [
         {
           kind: 'p',
-          text: '**Bottom line:** Model checking verifies your design; 0.16 makes it just as easy to verify your real implementation under deterministic fault injection in Rust (`turmoil`, `tear_spock`) and TypeScript (`tear-spock`), and makes CLI automation rock-solid with strict `--json` streams and `--json-out`.',
+          text: 'A verified spec proves your design is sound; checking traces proves your real code actually follows that design. Spock 0.16 adds first-class adapters for two deterministic simulation testing (DST) frameworks so you can hammer your implementation with simulated network partitions, packet loss, and random scheduling while validating every run against your `.spock` model.',
         },
         {
           kind: 'code',
           lang: 'rust',
-          caption: 'tests/distributed_ledger.rs — multi-seed Tokio turmoil simulation checked against a .spock spec',
+          caption: 'tests/distributed_ledger.rs — multi-seed Tokio turmoil simulation verified by Spock',
           code: `use spock_trace::{Coverage, Spec};
 
 const LEDGER: Spec<'static> = Spec::new("spec/stock_ledger.spock", Some("conserved"));
@@ -192,7 +191,7 @@ fn distributed_ledger_conforms_across_seeds() {
         .configure(|b| { b.fail_rate(0.05); })
         .coverage(Coverage::new().require_all_actions().require_all_fields())
         .assert_conforms(|sim, trace| {
-            // register turmoil hosts & clients that record into \`trace\`
+            // Register turmoil hosts & clients that record into \`trace\`
             Ok(())
         });
 }`,
@@ -200,42 +199,56 @@ fn distributed_ledger_conforms_across_seeds() {
         {
           kind: 'bullets',
           items: [
-            '**Tokio `turmoil` integration (`spock_trace`):** Enable `features = ["turmoil"]` on `spock_trace` to run multi-seed deterministic distributed simulations (simulated TCP/UDP, partitions, latency, randomized scheduling) and check every run’s trace and action/field coverage against your `.spock` spec. Any divergence prints the exact failing seed and `SPOCK_TURMOIL_SEED=<seed>` replay command.',
-            '**`@anomaly/tear` integrations (`tear_spock` & `tear-spock`):** Shipped the `tear_spock` Rust crate (`SpockTrial` for model-based testing and `SpockProperty` for property-based testing, emitting Tear-compatible assertion failures so Tear shrinks counterexamples cleanly) alongside the `tear-spock` npm package for TypeScript/Node.',
-            '**Strict `--json` streams & `--json-out FILE` (#57):** Passing `--json` now guarantees that stdout and stderr emit only valid JSON lines — never mixed plain-text banners or progress output. `spock check`, `spock prove`, and `spock trace` also accept `--json-out FILE` to write structured reports straight to disk for CI and agents.',
+            '**Tokio `turmoil` (`spock_trace`):** Enable `features = ["turmoil"]` in `[dev-dependencies]` to run multi-seed distributed simulations with fault injection and spec coverage gates. When a seed diverges from the spec, Spock prints the exact trace discrepancy alongside a one-line `SPOCK_TURMOIL_SEED=<seed>` replay command.',
+            '**`@anomaly/tear` (`tear_spock` & `tear-spock`):** New Rust (`tear_spock`) and TypeScript (`tear-spock`) packages bridge Tear’s model-based and property-based testing directly to Spock’s trace checker, reporting structured assertion failures so Tear shrinks failing command sequences automatically.',
           ],
+        },
+      ],
+    },
+    {
+      id: 'json',
+      heading: 'Reliable JSON output for CI and coding agents',
+      blocks: [
+        {
+          kind: 'p',
+          text: 'If you drive Spock from CI scripts or an AI coding agent, parsing mixed terminal text is fragile. In 0.16, passing `--json` guarantees that stdout and stderr emit strictly valid JSON lines — never interleaved progress banners or plain-text errors. `spock check`, `spock prove`, and `spock trace` also accept `--json-out FILE` to write structured reports straight to disk.',
         },
         {
           kind: 'code',
           lang: 'terminal',
-          caption: 'Strict machine-readable reports for CI and agent workflows',
           code: `$ spock check spec/ --json-out target/spock-report.jsonl
 $ spock check spec/two_phase.spock --exact --json`,
         },
       ],
     },
     {
-      id: 'upgrade',
-      navLabel: 'Upgrade',
+      id: 'upgrading',
       heading: 'Upgrading to 0.16.0',
       blocks: [
         {
           kind: 'p',
-          text: '**Bottom line:** Install or upgrade the CLI and keep `spock_trace` / `tear_spock` on `0.16`. Most existing specs work unchanged and run faster immediately; if any script asserts exact unreduced state counts, pass `--exact`.',
+          text: 'Most existing specs work unchanged and run noticeably faster after upgrading. Two small things to keep in mind:',
         },
         {
           kind: 'bullets',
           items: [
-            '**Reduced state counts by default:** Because COI and POR are now on by default, `spock check` may report fewer distinct states than 0.15 on the same model while checking the exact same safety and deadlock properties. Use `--exact` when you specifically want unreduced state counts.',
-            '**Module paths:** Update any slash-separated `use` paths to uniform `::` syntax (`use lib::ledger;`).',
+            '**State counts may be lower:** Because automatic reductions are now on by default, `spock check` can finish in far fewer states than 0.15 on the same model. If a test or benchmark script asserts an exact unreduced state count, pass `--exact`.',
+            '**Module paths use `::`:** Update any slash-separated `use` imports (such as `use lib/ledger;`) to `::` (`use lib::ledger;`).',
           ],
+        },
+        {
+          kind: 'code',
+          lang: 'terminal',
+          code: `# Shell installer
+$ curl -fsSL https://spock.leostera.dev/install.sh | sh
+
+# Cargo
+$ cargo install --locked spock-cli --version 0.16.0
+
+# npm
+$ npm install -D spock-cli@0.16.0`,
         },
       ],
     },
-  ],
-  upgrade: [
-    { label: 'Shell', command: 'curl -fsSL https://spock.leostera.dev/install.sh | sh' },
-    { label: 'Cargo', command: 'cargo install --locked spock-cli --version 0.16.0' },
-    { label: 'npm', command: 'npm install -D spock-cli@0.16.0' },
   ],
 };

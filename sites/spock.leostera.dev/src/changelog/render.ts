@@ -1,5 +1,5 @@
 /**
- * HTML renderer for `/changelog` (release index) and `/changelog/:slug` (full BLUF release posts).
+ * HTML renderer for `/changelog` (index) and `/changelog/:slug` (clean editorial release posts).
  * Strict-CSP safe (zero inline scripts or styles).
  */
 import { esc } from '../html.ts';
@@ -184,45 +184,24 @@ function renderSection(sec: PostSection): string {
 
 export function changelogIndex(posts: readonly ReleasePost[]): string {
   const rows = posts
-    .map((p) => {
-      const pills = p.highlights.map((h) => `<span class="cl-chip">${esc(h)}</span>`).join('');
-      const diffLink = p.prevTag
-        ? `<a class="paper-btn" href="${REPO}/compare/${esc(p.prevTag)}...${esc(p.tag)}">diff</a>`
-        : '';
-      return `<article class="cl-index-row" id="${esc(p.slug)}" aria-labelledby="idx-${esc(p.slug)}">
-        <div class="cl-head">
-          <div class="cl-meta">
-            <a class="cl-ver" href="/changelog/${esc(p.slug)}">${esc(p.tag)}</a>
-            ${p.badge ? `<span class="cl-badge">${esc(p.badge)}</span>` : ''}
-            <time class="cl-date" datetime="${esc(p.date)}">${esc(p.date)}</time>
-            <span class="cl-readtime">${p.readingMinutes} min read</span>
-          </div>
-          <div class="cl-actions">
-            <a class="paper-btn paper-btn-primary" href="/changelog/${esc(p.slug)}">read post</a>
-            <a class="paper-btn" href="${REPO}/releases/tag/${esc(p.tag)}">release</a>
-            ${diffLink}
-          </div>
-        </div>
+    .map(
+      (p) => `<article class="cl-index-row" id="${esc(p.slug)}" aria-labelledby="idx-${esc(p.slug)}">
+        <p class="cl-byline"><time datetime="${esc(p.date)}">${esc(p.dateLabel)}</time> · ${esc(p.tag)}</p>
         <h2 id="idx-${esc(p.slug)}"><a href="/changelog/${esc(p.slug)}">${esc(p.title)}</a></h2>
-        <p class="cl-summary">${esc(p.excerpt)}</p>
-        <div class="cl-chips" aria-label="Highlights">${pills}</div>
-        <p class="cl-index-cta"><a class="inline-link" href="/changelog/${esc(p.slug)}">Read the ${esc(p.tag)} release post →</a></p>
-      </article>`;
-    })
+        <p class="cl-summary">${esc(p.summary)}</p>
+      </article>`,
+    )
     .join('\n\n');
 
   return shell({
     title: 'Changelog — spock',
     ogTitle: 'Changelog — spock',
     ogUrl: 'https://spock.leostera.dev/changelog',
-    description:
-      'Release posts for Spock: Metal GPU speedups, Lean-proved COI & POR reductions, generics & linear traits, deterministic simulation testing, and tooling.',
+    description: 'Release announcements for Spock.',
     body: `  <section class="subpage-hero" aria-labelledby="changelog-title">
     <div class="container subpage-narrow">
       <h1 id="changelog-title">Changelog</h1>
-      <p class="subpage-lede">
-        Release posts explaining what shipped in each version of Spock, why we built it, and the measured impact. Every tag and archive also lives on <a class="inline-link" href="${REPO}/releases">GitHub Releases</a>.
-      </p>
+      <p class="subpage-lede">Release announcements for Spock. Full commit history and binary archives live on <a class="inline-link" href="${REPO}/releases">GitHub Releases</a>.</p>
     </div>
   </section>
 
@@ -238,108 +217,54 @@ export function changelogIndex(posts: readonly ReleasePost[]): string {
 
 export function changelogPost(
   post: ReleasePost,
-  older: ReleasePost | undefined,
-  newer: ReleasePost | undefined,
+  _older: ReleasePost | undefined,
+  _newer: ReleasePost | undefined,
 ): string {
-  const diffLink = post.prevTag
-    ? `<a class="paper-btn" href="${REPO}/compare/${esc(post.prevTag)}...${esc(post.tag)}">diff</a>`
+  const introHtml = post.intro.map((p) => `<p class="cl-p">${inline(p)}</p>`).join('\n        ');
+
+  const installHtml = post.installCmd
+    ? `<div class="cl-upgrade">
+          <code>$ ${esc(post.installCmd)}</code>
+          <button type="button" class="paper-btn" data-copy="${esc(post.installCmd)}" data-toast="Copied install command">copy</button>
+        </div>`
+    : '';
+
+  const releaseNotesLine = post.prevTag
+    ? `<p class="cl-p">You can also read the full commit list in the <a class="inline-link" href="${REPO}/compare/${esc(post.prevTag)}...${esc(post.tag)}">${esc(post.tag)} diff</a> or download prebuilt binaries from the <a class="inline-link" href="${REPO}/releases/tag/${esc(post.tag)}">GitHub release</a>.</p>`
     : '';
 
   const toc =
     post.sections.length > 1
-      ? `<nav class="jump-bar" aria-label="In this release">
-        ${post.sections.map((s) => `<a class="jump-pill" href="#${esc(s.id)}">${esc(s.navLabel)}</a>`).join('\n        ')}
-      </nav>`
-      : '';
-
-  const statsHtml = post.stats
-    ? `<dl class="cl-stats" aria-label="Spock ${esc(post.version)} headline numbers">
-        ${post.stats
-          .map(
-            (s) => `<div class="cl-stat">
-          <dt>${esc(s.label)}</dt>
-          <dd class="cl-stat-val">${esc(s.value)}</dd>
-          ${s.note ? `<dd class="cl-stat-note">${esc(s.note)}</dd>` : ''}
-        </div>`,
-          )
-          .join('\n        ')}
-      </dl>`
-    : '';
-
-  const upgradeHtml = post.upgrade?.length
-    ? `<div class="cl-upgrade-list" aria-label="Install commands">
-        ${post.upgrade
-          .map(
-            (u) => `<div class="cl-upgrade">
-          <span class="cl-upgrade-label">${esc(u.label)}</span>
-          <code>${esc(u.command)}</code>
-          <button type="button" class="paper-btn" data-copy="${esc(u.command)}" data-toast="Copied ${esc(u.label)} command">copy</button>
-        </div>`,
-          )
-          .join('\n        ')}
-      </div>`
-    : '';
-
-  const pager =
-    older || newer
-      ? `<nav class="cl-pager" aria-label="Adjacent releases">
-        ${
-          older
-            ? `<a class="cl-pager-card" href="/changelog/${esc(older.slug)}">
-          <span class="cl-pager-kicker">← Previous release</span>
-          <strong>${esc(older.tag)}</strong>
-          <small>${esc(older.title)}</small>
-        </a>`
-            : '<span></span>'
-        }
-        ${
-          newer
-            ? `<a class="cl-pager-card cl-pager-next" href="/changelog/${esc(newer.slug)}">
-          <span class="cl-pager-kicker">Next release →</span>
-          <strong>${esc(newer.tag)}</strong>
-          <small>${esc(newer.title)}</small>
-        </a>`
-            : ''
-        }
-      </nav>`
+      ? `<section class="cl-toc" aria-labelledby="toc-heading">
+        <h2 id="toc-heading">What’s in ${esc(post.version)}</h2>
+        <ul>
+          ${post.sections.map((s) => `<li><a class="inline-link" href="#${esc(s.id)}">${esc(s.heading)}</a></li>`).join('\n          ')}
+        </ul>
+      </section>`
       : '';
 
   return shell({
-    title: `${post.tag} — Changelog — spock`,
+    title: `${post.title} — spock`,
     ogTitle: post.title,
     ogUrl: `https://spock.leostera.dev/changelog/${post.slug}`,
-    description: post.bluf,
+    description: post.summary,
     body: `  <article class="cl-post" aria-labelledby="post-title">
-    <header class="subpage-hero">
-      <div class="container subpage-narrow">
-        <p class="cl-crumb"><a class="inline-link" href="/changelog">← All releases</a></p>
-        <div class="cl-head">
-          <div class="cl-meta">
-            <span class="cl-ver">${esc(post.tag)}</span>
-            ${post.badge ? `<span class="cl-badge">${esc(post.badge)}</span>` : ''}
-            <time class="cl-date" datetime="${esc(post.date)}">${esc(post.date)}</time>
-            <span class="cl-readtime">${post.readingMinutes} min read</span>
-          </div>
-          <div class="cl-actions">
-            <a class="paper-btn paper-btn-primary" href="${REPO}/releases/tag/${esc(post.tag)}">GitHub release</a>
-            <a class="paper-btn" href="${REPO}/tree/${esc(post.tag)}">tree</a>
-            ${diffLink}
-          </div>
-        </div>
+    <header class="cl-post-header">
+      <div class="container cl-prose-col">
         <h1 id="post-title">${esc(post.title)}</h1>
-        <p class="cl-bluf">${inline(post.bluf)}</p>
-        ${toc}
+        <p class="cl-byline"><time datetime="${esc(post.date)}">${esc(post.dateLabel)}</time> · Spock ${esc(post.version)}</p>
       </div>
     </header>
 
-    <div class="subpage-band">
-      <div class="container subpage-narrow">
-        ${statsHtml}
+    <div class="cl-post-content">
+      <div class="container cl-prose-col">
+        ${introHtml}
+        ${installHtml}
+        ${releaseNotesLine}
+        ${toc}
         <div class="cl-post-body">
           ${post.sections.map(renderSection).join('\n\n          ')}
         </div>
-        ${upgradeHtml}
-        ${pager}
       </div>
     </div>
   </article>`,
@@ -353,10 +278,9 @@ export function changelogNotFound(pathname: string): string {
     ogUrl: `https://spock.leostera.dev${pathname}`,
     description: 'That Spock release post does not exist.',
     body: `  <section class="subpage-hero">
-    <div class="container subpage-narrow">
-      <p class="cl-crumb"><a class="inline-link" href="/changelog">← All releases</a></p>
+    <div class="container cl-prose-col">
       <h1>Release not found</h1>
-      <p class="subpage-lede">There is no release post at <code>${esc(pathname)}</code>. Browse every published Spock release on the <a class="inline-link" href="/changelog">changelog index</a>.</p>
+      <p class="subpage-lede">There is no release post at <code>${esc(pathname)}</code>. Browse published releases on the <a class="inline-link" href="/changelog">changelog</a>.</p>
     </div>
   </section>`,
   });
