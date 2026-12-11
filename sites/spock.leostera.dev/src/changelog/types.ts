@@ -23,6 +23,7 @@ export type PostBlock =
       readonly numericCols?: readonly number[];
     }
   | { readonly kind: 'callout'; readonly title: string; readonly text: string }
+  | { readonly kind: 'viz'; readonly viz: 'coi'; readonly caption?: string }
   | { readonly kind: 'links'; readonly items: readonly ReleaseLink[] };
 
 export interface PostSection {

@@ -49,7 +49,11 @@ function shell(opts: {
   ogTitle: string;
   ogUrl: string;
   body: string;
+  extraScripts?: readonly string[];
 }): string {
+  const scripts = (opts.extraScripts ?? [])
+    .map((src) => `\n<script src="${esc(src)}" defer></script>`)
+    .join('');
   return `<!doctype html>
 <html lang="en">
 <head>
@@ -65,7 +69,7 @@ function shell(opts: {
 <link rel="icon" href="/favicon.svg" type="image/svg+xml">
 <link rel="preload" href="/fonts/bricolage.woff2" as="font" type="font/woff2" crossorigin>
 <link rel="stylesheet" href="/site.css">
-<script src="/site.js" defer></script>
+<script src="/site.js" defer></script>${scripts}
 <title>${esc(opts.title)}</title>
 </head>
 <body>
@@ -156,7 +160,7 @@ function renderBlock(block: PostBlock): string {
         )
         .join('\n          ');
       const cap = block.caption ? `<figcaption class="cl-table-cap">${esc(block.caption)}</figcaption>` : '';
-      return `<figure class="cl-table-fig">
+      return `<figure class="cl-table-fig cl-breakout">
         <div class="table-card cl-table-wrap">
           <table class="cl-table">
             <thead><tr>${head}</tr></thead>
@@ -168,6 +172,29 @@ function renderBlock(block: PostBlock): string {
         ${cap}
       </figure>`;
     }
+    case 'viz':
+      return `<figure class="cl-viz-fig cl-breakout" data-viz="${esc(block.viz)}">
+        <div class="cl-viz-card">
+          <div class="cl-viz-top">
+            <span class="cl-viz-title">Interactive: Cone-of-Influence projection</span>
+            <span class="cl-viz-count" data-coi-count>12 states</span>
+          </div>
+          <div class="cl-viz-stage">
+            <canvas role="img" aria-label="Animated state graph showing 12 states across val and retries collapsing into 3 states when retries is outside the invariant's cone of influence"></canvas>
+          </div>
+          <p class="cl-viz-status" data-coi-status aria-live="polite">Without projection, every logical value of val is multiplied by every value of retries (3 × 4 = 12 states).</p>
+          <div class="cl-viz-controls">
+            <div class="cl-viz-phases" role="group" aria-label="Animation step">
+              <button type="button" class="cl-viz-btn" data-coi-phase="0" aria-pressed="true">1. Full graph</button>
+              <button type="button" class="cl-viz-btn" data-coi-phase="1" aria-pressed="false">2. Trace cone</button>
+              <button type="button" class="cl-viz-btn" data-coi-phase="2" aria-pressed="false">3. Collapse</button>
+              <button type="button" class="cl-viz-btn" data-coi-play aria-pressed="true">Pause</button>
+            </div>
+            <button type="button" class="cl-viz-btn cl-viz-toggle" data-coi-retries aria-pressed="false">Invariant reads retries: OFF</button>
+          </div>
+        </div>
+        ${block.caption ? `<figcaption class="cl-table-cap">${esc(block.caption)}</figcaption>` : ''}
+      </figure>`;
     case 'callout':
       return `<aside class="cl-callout">
         <p class="cl-callout-title">${esc(block.title)}</p>
@@ -248,11 +275,14 @@ export function changelogPost(
       </section>`
       : '';
 
+  const hasViz = post.sections.some((s) => s.blocks.some((b) => b.kind === 'viz'));
+
   return shell({
     title: `${post.title} — spock`,
     ogTitle: post.title,
     ogUrl: `https://spock.leostera.dev/changelog/${post.slug}`,
     description: post.summary,
+    extraScripts: hasViz ? ['/changelog-viz.js'] : undefined,
     body: `  <article class="cl-post" aria-labelledby="post-title">
     <header class="cl-post-header">
       <div class="container cl-prose-col">

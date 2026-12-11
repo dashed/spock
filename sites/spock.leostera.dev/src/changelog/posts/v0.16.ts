@@ -79,6 +79,12 @@ export const V0_16: ReleasePost = {
           ],
         },
         {
+          kind: 'viz',
+          viz: 'coi',
+          caption:
+            'Try toggling “Invariant reads retries” to see why projection is sound: the moment a property depends on a field, Spock keeps it in the graph.',
+        },
+        {
           kind: 'table',
           caption: 'Exact search vs. default reductions on composed specs (Apple M4 Pro, 1 worker)',
           headers: ['Model', 'Without reductions', 'Spock 0.16 default', 'State reduction', 'Engine time'],

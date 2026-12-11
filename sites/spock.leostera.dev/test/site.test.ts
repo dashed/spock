@@ -236,6 +236,8 @@ describe('spock.leostera.dev worker', () => {
       'Partial-Order Reduction',
       'TypedTLA/COI.lean',
       'TypedTLA/POR.lean',
+      'data-viz="coi"',
+      '/changelog-viz.js',
       'turmoil',
       'tear_spock',
       'tear-spock',
