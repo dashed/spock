@@ -40,6 +40,7 @@ fn step_predicate(span: Span, around: Around) -> R<()> {
 
 mod bitvec;
 mod branching;
+mod defunc;
 mod generics;
 mod history;
 mod make;
@@ -238,6 +239,9 @@ fn lower_prepared(
         mono_origin: HashMap::new(),
         mono_impls_done: HashSet::new(),
         pending_mono_bodies: Vec::new(),
+        fn_types: Vec::new(),
+        fn_type_by_sig: HashMap::new(),
+        fn_type_by_ty: HashMap::new(),
     };
     lowerer.run()?;
     let program = &mut lowerer.program;
@@ -787,6 +791,10 @@ struct Lowerer<'a> {
     mono_impls_done: HashSet<TypeId>,
     /// Worklist of monomorphized method bodies waiting to be lowered.
     pending_mono_bodies: Vec<MonoBody<'a>>,
+    /// Defunctionalized first-class function types (`fn(P..) -> R`).
+    fn_types: Vec<defunc::FnTypeEntry>,
+    fn_type_by_sig: HashMap<defunc::FnSig, usize>,
+    fn_type_by_ty: HashMap<Ty, usize>,
 }
 
 #[cfg(target_arch = "wasm32")]
@@ -871,6 +879,8 @@ struct Body {
     locals: Vec<ir::Local>,
     scopes: Vec<Vec<(String, LocalId)>>,
     has_self: bool,
+    /// When `self` was captured into an inner closure, the local holding that captured `self`.
+    self_capture: Option<LocalId>,
     /// Number of parameter locals at the front of `locals`.
     param_count: usize,
     /// The type of the `impl` the body is in, which `Self` names.
@@ -1010,6 +1020,7 @@ impl<'a> Lowerer<'a> {
             locals: Vec::new(),
             scopes: vec![Vec::new()],
             has_self: false,
+            self_capture: None,
             param_count: 0,
             owner: None,
             ctx,
@@ -1056,6 +1067,7 @@ impl<'a> Lowerer<'a> {
                 self.check_commit_rules().map_err(one)?;
             }
         }
+        self.finalize_fn_types();
         self.mark_recursion().map_err(one)?;
         self.populate_trait_metadata();
         Ok(())
@@ -1585,6 +1597,11 @@ impl<'a> Lowerer<'a> {
                 let lo = self.bound_const(lo, None)?;
                 let hi = self.bound_const(hi, if *inclusive { None } else { Some(1) })?;
                 Ok(self.intern(Type::Range { lo, hi }))
+            }
+            TypeExprKind::Fn { params, ret } => {
+                let params = params.iter().map(|p| self.ty(p)).collect::<R<Vec<_>>>()?;
+                let ret = self.ty(ret)?;
+                Ok(self.intern_fn_type(params, ret, t.span))
             }
             TypeExprKind::Path(path, args) => {
                 let (unit, rest) = self.resolve_path(path);
@@ -2471,6 +2488,10 @@ impl<'a> Lowerer<'a> {
                 err(span, "`_` isn't a value: it stands for one a trace doesn't know, in traces")
             }
             ExprKind::SelfValue => {
+                if let Some(id) = b.self_capture {
+                    let ty = b.ty(id);
+                    return Ok(self.mk(K::Local(id), ty, span));
+                }
                 if !b.has_self {
                     return err(span, "`self` exists only in a method that takes it");
                 }
@@ -2798,8 +2819,8 @@ impl<'a> Lowerer<'a> {
             ExprKind::Within { .. } => {
                 err(span, "within(k) bounds a temporal property, not a value")
             }
-            ExprKind::Closure { .. } => {
-                err(span, "a closure is a predicate of a temporal property or a fairness")
+            ExprKind::Closure { params, body } => {
+                self.lower_closure_expr(b, params, body, want, span)
             }
         }
     }
@@ -2894,8 +2915,16 @@ impl<'a> Lowerer<'a> {
             return Ok(self.mk(K::Ctor(ty_id, index, Vec::new()), ty, span));
         }
         let text = path.text();
-        if self.callables.contains_key(&self.qualify(path)) {
-            return err(span, format!("{text} is a function; call it: `{text}(..)`"));
+        let qkey = self.qualify(path);
+        if let Some(callable) = self.callables.get(&qkey).cloned() {
+            return match callable {
+                Callable::Fn { id, params, ret } => {
+                    Ok(self.lower_fn_ref_expr(id, params, ret, span))
+                }
+                Callable::Action { .. } | Callable::Formula { .. } => {
+                    err(span, format!("{text} is a function; call it: `{text}(..)`"))
+                }
+            };
         }
         if path.segments.len() == 1 && self.atoms.contains_key(&text) {
             return err(span, format!("{text} is an atom of the model; a spec can't name atoms"));
@@ -3300,8 +3329,31 @@ impl<'a> Lowerer<'a> {
             return err(callee.span, format!("there's no generic type or trait {}", path.text()));
         }
         let ExprKind::Path(path) = &callee.kind else {
-            return err(callee.span, "only a named function can be called");
+            let callee_ir = self.expr(b, callee, None)?;
+            return self.lower_fn_value_call(b, callee_ir, args, span);
         };
+        // If `path` names a local variable holding a function value (`f(x)`), call via `__apply_N`.
+        if let [ident] = path.segments.as_slice()
+            && let Some(local_id) = b.lookup(&ident.text)
+            && self.fn_type_index(b.ty(local_id)).is_some()
+        {
+            let callee_ir = self.mk(K::Local(local_id), b.ty(local_id), path.span);
+            return self.lower_fn_value_call(b, callee_ir, args, span);
+        }
+        // If `path` names a constant holding a function value, call via `__apply_N`.
+        {
+            let (unit, rest) = self.resolve_path(path);
+            if rest.len() == 1 {
+                let ckey = format!("{}{}", self.units[unit].prefix, rest[0]);
+                if let Some((cid, _)) = self.consts.get(&ckey).copied() {
+                    let cty = self.const_ty(&ckey, path.last().span)?;
+                    if self.fn_type_index(cty).is_some() {
+                        let callee_ir = self.mk(K::Const(cid), cty, path.span);
+                        return self.lower_fn_value_call(b, callee_ir, args, span);
+                    }
+                }
+            }
+        }
         let text = path.text();
         match text.as_str() {
             "maps" => {
@@ -3536,6 +3588,17 @@ impl<'a> Lowerer<'a> {
                     );
                 }
                 _ => {
+                    // Allow calling a struct field of function type directly: `self.op(x)`.
+                    if let Some((_, fields)) = self.struct_fields(recv.ty)
+                        && let Some(idx) = fields.iter().position(|f| f.name == name)
+                    {
+                        let fty = fields[idx].ty;
+                        if self.fn_type_index(fty).is_some() {
+                            let field_expr =
+                                self.mk(K::Field(Box::new(recv), idx as u32), fty, method.span);
+                            return self.lower_fn_value_call(b, field_expr, args, span);
+                        }
+                    }
                     return err(
                         method.span,
                         format!("{} has no method {name}", self.show(recv.ty)),
@@ -6096,7 +6159,7 @@ impl<'a> Lowerer<'a> {
     fn lift_fn(
         &mut self,
         b: &mut Body,
-        params: &[ast::Param],
+        params: &[ast::ClosureParam],
         body: &Expr,
         state: Ty,
         ret: Option<Ty>,
@@ -6108,8 +6171,14 @@ impl<'a> Lowerer<'a> {
         let captures = self.captures(b, body);
         let mut inner = self.body(Ctx::Fn);
         for p in params {
-            let ty = self.ty(&p.ty)?;
-            self.expect_ty(ty, state, p.ty.span)?;
+            let ty = match &p.ty {
+                Some(ann) => {
+                    let t = self.ty(ann)?;
+                    self.expect_ty(t, state, ann.span)?;
+                    t
+                }
+                None => state,
+            };
             inner.bind(&p.name.text, ty, p.name.span);
         }
         for (name, id) in &captures {
@@ -6285,15 +6354,21 @@ impl<'a> Lowerer<'a> {
     fn lift_action(
         &mut self,
         b: &mut Body,
-        params: &[ast::Param],
+        params: &[ast::ClosureParam],
         body: &Expr,
         state: Ty,
     ) -> R<(ActionId, Vec<ir::Expr>)> {
         let [param] = params else { return err(body.span, "a fairness's action takes one state") };
         let captures = self.captures(b, body);
         let mut inner = self.body(Ctx::Action);
-        let ty = self.ty(&param.ty)?;
-        self.expect_ty(ty, state, param.ty.span)?;
+        let ty = match &param.ty {
+            Some(ann) => {
+                let t = self.ty(ann)?;
+                self.expect_ty(t, state, ann.span)?;
+                t
+            }
+            None => state,
+        };
         inner.bind(&param.name.text, ty, param.name.span);
         for (name, id) in &captures {
             inner.bind(name, b.ty(*id), body.span);
@@ -6474,10 +6549,12 @@ fn names_in_inner<'e>(e: &'e Expr, out: &mut HashSet<&'e str>) {
                 out.insert(&p.segments[0].text);
             }
         }
+        ExprKind::SelfValue => {
+            out.insert("self");
+        }
         ExprKind::Bool(_)
         | ExprKind::Int(_)
         | ExprKind::BitVec(_)
-        | ExprKind::SelfValue
         | ExprKind::Hole
         | ExprKind::GenericPath { .. } => {}
         ExprKind::Tuple(items) | ExprKind::Set(items) | ExprKind::Seq(items) => {

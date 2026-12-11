@@ -188,6 +188,10 @@ pub(super) fn ast_type_label(units: &[Unit<'_>], unit: usize, t: &TypeExpr) -> S
             format!("({})", inner.join(", "))
         }
         TypeExprKind::Range { .. } => "Range".to_owned(),
+        TypeExprKind::Fn { params, ret } => {
+            let ps: Vec<String> = params.iter().map(|p| ast_type_label(units, unit, p)).collect();
+            format!("fn({}) -> {}", ps.join(", "), ast_type_label(units, unit, ret))
+        }
     }
 }
 
@@ -451,6 +455,12 @@ fn collect_type_traits<'a>(
             }
         }
         TypeExprKind::Range { .. } => {}
+        TypeExprKind::Fn { params, ret } => {
+            for p in params {
+                collect_type_traits(units, unit, p, structs, seen, out);
+            }
+            collect_type_traits(units, unit, ret, structs, seen, out);
+        }
     }
 }
 
@@ -763,6 +773,10 @@ impl<'a> Lowerer<'a> {
                     stack.extend(args.iter());
                 }
                 TypeExprKind::Range { .. } => {}
+                TypeExprKind::Fn { params, ret } => {
+                    stack.extend(params.iter());
+                    stack.push(ret);
+                }
             }
         }
         Ok(())

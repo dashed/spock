@@ -2,7 +2,7 @@ use crate::{
     Diagnostic, Span,
     ast::{
         AnyBody, Arm, Binder, Block, Domain, Expr, ExprKind, File, FnItem, Given, Item, ModelEntry,
-        Param, Pattern, PatternKind, Payload, Stmt, TypeDef, TypeExpr, TypeExprKind, UnaryOp,
+        Pattern, PatternKind, Payload, Stmt, TypeDef, TypeExpr, TypeExprKind, UnaryOp,
     },
     lexer::{Keyword, Punct, Tok, Token},
 };
@@ -504,6 +504,10 @@ impl<'a> Annotator<'a> {
                 self.work.push(Visit::Expr(lo));
                 self.work.push(Visit::Expr(hi));
             }
+            TypeExprKind::Fn { params, ret } => {
+                self.work.push(Visit::Type(ret));
+                self.work.extend(params.iter().map(Visit::Type));
+            }
         }
         Ok(())
     }
@@ -815,20 +819,25 @@ impl<'a> Annotator<'a> {
     fn closure(
         &mut self,
         span: Span,
-        params: &'a [Param],
+        params: &'a [crate::ast::ClosureParam],
         body: &'a Expr,
     ) -> Result<(), Diagnostic> {
-        let open = self.punct(Span { lo: span.lo, hi: body.span.lo }, Punct::Pipe)?;
-        let close = self
-            .in_span(Span { lo: self.tokens[open].span.hi, hi: body.span.lo })
-            .rev()
-            .find_map(|t| (t.token.tok == Tok::Punct(Punct::Pipe)).then_some(t.index))
-            .ok_or_else(|| {
-                Diagnostic::new(span, "formatter could not locate closure parameters")
-            })?;
-        self.layout.tokens[open].closure = Some(ClosurePipe::Open);
-        self.layout.tokens[close].closure = Some(ClosurePipe::Close);
-        self.work.extend(params.iter().map(|p| Visit::Type(&p.ty)));
+        if let Ok(open) = self.punct(Span { lo: span.lo, hi: body.span.lo }, Punct::Pipe) {
+            let close = self
+                .in_span(Span { lo: self.tokens[open].span.hi, hi: body.span.lo })
+                .rev()
+                .find_map(|t| (t.token.tok == Tok::Punct(Punct::Pipe)).then_some(t.index))
+                .ok_or_else(|| {
+                    Diagnostic::new(span, "formatter could not locate closure parameters")
+                })?;
+            self.layout.tokens[open].closure = Some(ClosurePipe::Open);
+            self.layout.tokens[close].closure = Some(ClosurePipe::Close);
+        }
+        for p in params {
+            if let Some(ty) = &p.ty {
+                self.work.push(Visit::Type(ty));
+            }
+        }
         self.work.push(Visit::Expr(body));
         Ok(())
     }

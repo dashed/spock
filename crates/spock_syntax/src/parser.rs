@@ -897,6 +897,14 @@ impl Parser {
                 kind: TypeExprKind::AnyTrait(path, args),
             });
         }
+        if self.eat_kw(Keyword::Fn) {
+            self.expect(Punct::LParen)?;
+            let params = self.list(Punct::Comma, Punct::RParen, |p| p.type_expr())?;
+            self.expect(Punct::Arrow)?;
+            let ret = self.type_expr()?;
+            let span = start.to(ret.span);
+            return Ok(TypeExpr { kind: TypeExprKind::Fn { params, ret: Box::new(ret) }, span });
+        }
         if let Some(range) = self.try_range_type()? {
             return Ok(range);
         }
@@ -1386,6 +1394,7 @@ impl Parser {
                 self.braces(start)
             }
             Tok::Punct(Punct::Pipe) => self.closure(),
+            Tok::Punct(Punct::OrOr) => self.empty_closure(),
             Tok::Keyword(Keyword::If) => self.if_expr(),
             Tok::Keyword(Keyword::Match) => self.match_expr(),
             Tok::Keyword(Keyword::All) => {
@@ -1518,13 +1527,34 @@ impl Parser {
         Ok(Expr { kind: ExprKind::Struct { path, type_args, fields, base }, span })
     }
 
+    fn closure_param(&mut self) -> Result<ClosureParam> {
+        let name = self.ident("a parameter")?;
+        if self.eat(Punct::Colon) {
+            let ty = self.type_expr()?;
+            let span = name.span.to(ty.span);
+            Ok(ClosureParam { name, ty: Some(ty), span })
+        } else {
+            let span = name.span;
+            Ok(ClosureParam { name, ty: None, span })
+        }
+    }
+
     fn closure(&mut self) -> Result<Expr> {
         let start = self.expect(Punct::Pipe)?;
-        let params = self.list(Punct::Comma, Punct::Pipe, |p| p.param())?;
+        let params = self.list(Punct::Comma, Punct::Pipe, |p| p.closure_param())?;
         let body = self.expr()?;
         Ok(Expr {
             span: start.to(body.span),
             kind: ExprKind::Closure { params, body: Box::new(body) },
+        })
+    }
+
+    fn empty_closure(&mut self) -> Result<Expr> {
+        let start = self.expect(Punct::OrOr)?;
+        let body = self.expr()?;
+        Ok(Expr {
+            span: start.to(body.span),
+            kind: ExprKind::Closure { params: Vec::new(), body: Box::new(body) },
         })
     }
 

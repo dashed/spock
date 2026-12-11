@@ -1,0 +1,500 @@
+//! Defunctionalization of first-class higher-order functions (`fn(A, ..) -> R`) and closures
+//! (`|x| body`, `|x: T| body`, `|| body`) into ordinary `spock_ir` tagged variants and `match`
+//! dispatch functions.
+//!
+//! Because every closure site and named function reference in a `.spock` program is statically
+//! known, each distinct function signature `fn(P0, .., Pk) -> R` lowers to:
+//! 1. A synthetic variant type `__Fn_N` whose constructors represent each closure site (with its
+//!    captured environment as positional fields) and each referenced named function (0 fields).
+//! 2. A synthetic dispatch function `__apply_N(f: __Fn_N, p0: P0, .., pk: Pk) -> R` whose body
+//!    matches on `f` and evaluates the corresponding closure/function body.
+//!
+//! This gives decidable structural equality & hashing for closures (so closures can live in
+//! `State`, `Set`, `Map`, `Seq`), zero changes to Cranelift JIT / BFS / GPU, and full first-order
+//! compatibility with `spock prove` (Z3 / cvc5).
+
+use std::collections::HashMap;
+
+use spock_ir::{self as ir, FnId, LocalId, Ty, Type, TypeDefKind, TypeId};
+use spock_syntax::{
+    Span,
+    ast::{self, Expr},
+};
+
+use super::{Body, Ctx, Lowerer, R, err};
+
+/// Canonical key for a function type `fn(params..) -> ret`.
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+pub(super) struct FnSig {
+    pub(super) params: Vec<Ty>,
+    pub(super) ret: Ty,
+}
+
+/// One closure or named-function arm lowered into a defunctionalized `__Fn_N` variant.
+pub(super) struct ClosureArm {
+    pub(super) ctor_idx: u32,
+    pub(super) param_count: usize,
+    pub(super) capture_count: usize,
+    pub(super) locals: Vec<ir::Local>,
+    pub(super) body: ir::Expr,
+}
+
+/// Metadata for one defunctionalized function type `fn(params..) -> ret`.
+pub(super) struct FnTypeEntry {
+    pub(super) sig: FnSig,
+    pub(super) type_id: TypeId,
+    pub(super) ty: Ty,
+    pub(super) apply_fn: FnId,
+    pub(super) arms: Vec<ClosureArm>,
+    /// Deduplicates named function references (`double` referenced twice yields the same ctor!).
+    pub(super) fn_ref_ctors: HashMap<FnId, u32>,
+}
+
+impl<'a> Lowerer<'a> {
+    /// Interns a defunctionalized `fn(params..) -> ret` type, allocating its synthetic variant
+    /// `__Fn_N` and placeholder dispatch function `__apply_N` if not yet seen.
+    pub(super) fn intern_fn_type(&mut self, params: Vec<Ty>, ret: Ty, span: Span) -> Ty {
+        let sig = FnSig { params: params.clone(), ret };
+        if let Some(&idx) = self.fn_type_by_sig.get(&sig) {
+            return self.fn_types[idx].ty;
+        }
+
+        let idx = self.fn_types.len();
+        let ir_span = self.sp(span);
+        let type_id = TypeId(self.program.types.len() as u32);
+        self.program.types.push(ir::TypeDef {
+            name: format!("__Fn_{idx}"),
+            kind: TypeDefKind::Variant(Vec::new()),
+            span: ir_span,
+        });
+        let ty = self.intern(Type::Def(type_id));
+
+        let mut apply_locals = Vec::with_capacity(1 + params.len());
+        apply_locals.push(ir::Local { name: "__fn".to_owned(), ty, span: ir_span });
+        for (i, &pt) in params.iter().enumerate() {
+            apply_locals.push(ir::Local { name: format!("__p{i}"), ty: pt, span: ir_span });
+        }
+        let placeholder_body = ir::Expr {
+            kind: ir::ExprKind::Local(LocalId(0)),
+            ty: ret,
+            span: ir_span,
+        };
+        let apply_fn = FnId(self.program.fns.len() as u32);
+        self.program.fns.push(ir::Function {
+            name: format!("__apply_{idx}"),
+            params: (1 + params.len()) as u32,
+            locals: apply_locals,
+            ret,
+            body: placeholder_body,
+            recursive: false,
+            span: ir_span,
+        });
+
+        self.fn_types.push(FnTypeEntry {
+            sig: sig.clone(),
+            type_id,
+            ty,
+            apply_fn,
+            arms: Vec::new(),
+            fn_ref_ctors: HashMap::new(),
+        });
+        self.fn_type_by_sig.insert(sig, idx);
+        self.fn_type_by_ty.insert(ty, idx);
+        ty
+    }
+
+    /// Returns the index in `self.fn_types` if `ty` is a defunctionalized function type.
+    pub(super) fn fn_type_index(&self, ty: Ty) -> Option<usize> {
+        self.fn_type_by_ty.get(&ty).copied()
+    }
+
+    /// Lowers a first-class closure expression `|p0, p1| body` (or `|p0: T| body`, `|| body`)
+    /// into a constructor of its defunctionalized variant `__Fn_N`.
+    pub(super) fn lower_closure_expr(
+        &mut self,
+        b: &mut Body,
+        params: &[ast::ClosureParam],
+        body: &Expr,
+        want: Option<Ty>,
+        span: Span,
+    ) -> R<ir::Expr> {
+        let want_sig = want.and_then(|w| self.fn_type_index(w)).map(|i| self.fn_types[i].sig.clone());
+
+        if let Some(ref sig) = want_sig
+            && sig.params.len() != params.len()
+        {
+            return err(
+                span,
+                format!(
+                    "expected a function of {} parameter(s), found {}",
+                    sig.params.len(),
+                    params.len()
+                ),
+            );
+        }
+
+        // Resolve each closure parameter's type from its explicit annotation or `want`.
+        let mut param_tys = Vec::with_capacity(params.len());
+        for (i, p) in params.iter().enumerate() {
+            let pty = match (&p.ty, want_sig.as_ref().and_then(|s| s.params.get(i).copied())) {
+                (Some(ann), Some(expected)) => {
+                    let t = self.ty(ann)?;
+                    self.expect_ty(t, expected, ann.span)?;
+                    t
+                }
+                (Some(ann), None) => self.ty(ann)?,
+                (None, Some(expected)) => expected,
+                (None, None) => {
+                    return err(
+                        p.span,
+                        format!(
+                            "closure parameter `{}` needs a type annotation here (e.g. `|{}: Int| ...`)",
+                            p.name.text, p.name.text
+                        ),
+                    );
+                }
+            };
+            param_tys.push(pty);
+        }
+
+        // Collect captured outer locals, excluding names shadowed by the closure's own parameters.
+        let param_names: std::collections::HashSet<&str> =
+            params.iter().map(|p| p.name.text.as_str()).collect();
+        let mut raw_captures: Vec<(String, LocalId)> = self
+            .captures(b, body)
+            .into_iter()
+            .filter(|(name, _)| !param_names.contains(name.as_str()))
+            .collect();
+        // Also capture `self` if referenced via `SelfValue` inside a method body.
+        let mut names = std::collections::HashSet::new();
+        super::names_in(body, &mut names);
+        if b.has_self
+            && !param_names.contains("self")
+            && !raw_captures.iter().any(|(n, _)| n == "self")
+            && names.contains("self")
+        {
+            raw_captures.push(("self".to_owned(), LocalId(0)));
+        }
+
+        // Build inner Body: [p0, .., pk, cap0, .., capm]
+        let mut inner = self.body(Ctx::Fn);
+        inner.owner = b.owner;
+        for (p, &pty) in params.iter().zip(&param_tys) {
+            inner.bind(&p.name.text, pty, p.name.span);
+        }
+        let mut capture_tys = Vec::with_capacity(raw_captures.len());
+        let mut capture_args = Vec::with_capacity(raw_captures.len());
+        for (cap_name, outer_id) in &raw_captures {
+            let cap_ty = b.ty(*outer_id);
+            let inner_id = inner.bind(cap_name, cap_ty, span);
+            if cap_name == "self" {
+                // Keep `inner.has_self` false unless `self` is LocalId(0); instead rewrite
+                // `SelfValue` lookup via `self_local`? Simpler: bind `"self"` in scope and handle
+                // it cleanly in `ExprKind::SelfValue`!
+                inner.self_capture = Some(inner_id);
+            }
+            capture_tys.push(cap_ty);
+            capture_args.push(self.mk(ir::ExprKind::Local(*outer_id), cap_ty, span));
+        }
+
+        let want_ret = want_sig.as_ref().map(|s| s.ret);
+        let lowered_body = self.expr(&mut inner, body, want_ret)?;
+        let ret_ty = match want_ret {
+            Some(expected) => {
+                self.expect_ty(lowered_body.ty, expected, body.span)?;
+                expected
+            }
+            None => lowered_body.ty,
+        };
+
+        let fn_ty = self.intern_fn_type(param_tys, ret_ty, span);
+        let idx = self.fn_type_index(fn_ty).expect("interned fn type");
+        let type_id = self.fn_types[idx].type_id;
+        let ctor_idx = self.fn_types[idx].arms.len() as u32;
+        let ir_span = self.sp(span);
+
+        let ctor_fields: Vec<ir::Field> = capture_tys
+            .iter()
+            .enumerate()
+            .map(|(i, &ty)| ir::Field { name: i.to_string(), ty, span: ir_span })
+            .collect();
+        let TypeDefKind::Variant(ctors) = &mut self.program.types[type_id.index()].kind else {
+            unreachable!("fn type is a variant");
+        };
+        ctors.push(ir::Ctor {
+            name: format!("__Closure_{ctor_idx}"),
+            fields: ctor_fields,
+            span: ir_span,
+        });
+
+        self.fn_types[idx].arms.push(ClosureArm {
+            ctor_idx,
+            param_count: params.len(),
+            capture_count: capture_tys.len(),
+            locals: inner.locals,
+            body: lowered_body,
+        });
+
+        Ok(self.mk(ir::ExprKind::Ctor(type_id, ctor_idx, capture_args), fn_ty, span))
+    }
+
+    /// Lowers a first-class reference to a named pure function `f` (e.g. passing `double` to
+    /// `apply(double, 5)`) into a 0-payload constructor of its defunctionalized variant `__Fn_N`.
+    /// Deduplicates by `FnId`, so `double == double` is always `true`.
+    pub(super) fn lower_fn_ref_expr(
+        &mut self,
+        fn_id: FnId,
+        params: Vec<Ty>,
+        ret: Ty,
+        span: Span,
+    ) -> ir::Expr {
+        let fn_ty = self.intern_fn_type(params.clone(), ret, span);
+        let idx = self.fn_type_index(fn_ty).expect("interned fn type");
+        let type_id = self.fn_types[idx].type_id;
+
+        if let Some(&existing_ctor) = self.fn_types[idx].fn_ref_ctors.get(&fn_id) {
+            return self.mk(ir::ExprKind::Ctor(type_id, existing_ctor, Vec::new()), fn_ty, span);
+        }
+
+        let ctor_idx = self.fn_types[idx].arms.len() as u32;
+        let ir_span = self.sp(span);
+        let fn_name = self.program.fns[fn_id.index()].name.clone();
+
+        let TypeDefKind::Variant(ctors) = &mut self.program.types[type_id.index()].kind else {
+            unreachable!("fn type is a variant");
+        };
+        ctors.push(ir::Ctor {
+            name: format!("__FnRef_{ctor_idx}_{}", fn_name.replace("::", "_")),
+            fields: Vec::new(),
+            span: ir_span,
+        });
+
+        // Build arm locals [p0..pk] and body `Call(fn_id, [Local(0)..Local(k-1)])`.
+        let mut arm_locals = Vec::with_capacity(params.len());
+        let mut call_args = Vec::with_capacity(params.len());
+        for (i, &pty) in params.iter().enumerate() {
+            let lid = LocalId(i as u32);
+            arm_locals.push(ir::Local { name: format!("__p{i}"), ty: pty, span: ir_span });
+            call_args.push(ir::Expr { kind: ir::ExprKind::Local(lid), ty: pty, span: ir_span });
+        }
+        let body = ir::Expr { kind: ir::ExprKind::Call(fn_id, call_args), ty: ret, span: ir_span };
+
+        self.fn_types[idx].fn_ref_ctors.insert(fn_id, ctor_idx);
+        self.fn_types[idx].arms.push(ClosureArm {
+            ctor_idx,
+            param_count: params.len(),
+            capture_count: 0,
+            locals: arm_locals,
+            body,
+        });
+
+        self.mk(ir::ExprKind::Ctor(type_id, ctor_idx, Vec::new()), fn_ty, span)
+    }
+
+    /// Lowers a call `callee_ir(args..)` where `callee_ir` evaluates to a defunctionalized
+    /// function value `__Fn_N`, emitting `Call(__apply_N, [callee_ir, arg0, ..])`.
+    pub(super) fn lower_fn_value_call(
+        &mut self,
+        b: &mut Body,
+        callee_ir: ir::Expr,
+        args: &[ast::Arg],
+        span: Span,
+    ) -> R<ir::Expr> {
+        let Some(idx) = self.fn_type_index(callee_ir.ty) else {
+            return err(span, "only a function can be called");
+        };
+        let (apply_fn, params, ret) = {
+            let entry = &self.fn_types[idx];
+            (entry.apply_fn, entry.sig.params.clone(), entry.sig.ret)
+        };
+        let mut lowered = Vec::with_capacity(1 + args.len());
+        lowered.push(callee_ir);
+        lowered.extend(self.call_args(b, args, &params, "function value", span)?);
+        Ok(self.mk(ir::ExprKind::Call(apply_fn, lowered), ret, span))
+    }
+
+    /// Populates every synthetic `__apply_N` function body with a `match` over all lowered
+    /// closures & function references of that signature. Must run BEFORE `mark_recursion()`.
+    pub(super) fn finalize_fn_types(&mut self) {
+        let entries = std::mem::take(&mut self.fn_types);
+        for entry in entries {
+            let type_id = entry.type_id;
+            let apply_fn = entry.apply_fn;
+            let ret_ty = entry.sig.ret;
+            let param_count = entry.sig.params.len();
+            let ir_span = self.program.fns[apply_fn.index()].span;
+
+            let mut locals = std::mem::take(&mut self.program.fns[apply_fn.index()].locals);
+
+            let arms = if entry.arms.is_empty() {
+                // Signature was declared (e.g. in an unused helper) with zero constructed values.
+                // Give the variant a single uninhabited constructor and an unreachable self-call
+                // so `Program::validate()` sees a valid non-empty variant and exhaustive match.
+                if let TypeDefKind::Variant(ctors) = &mut self.program.types[type_id.index()].kind {
+                    ctors.push(ir::Ctor {
+                        name: "__Empty".to_owned(),
+                        fields: Vec::new(),
+                        span: ir_span,
+                    });
+                }
+                let self_args: Vec<ir::Expr> = (0..=param_count)
+                    .map(|i| ir::Expr {
+                        kind: ir::ExprKind::Local(LocalId(i as u32)),
+                        ty: locals[i].ty,
+                        span: ir_span,
+                    })
+                    .collect();
+                vec![(
+                    ir::Pattern::Ctor(type_id, 0, Vec::new()),
+                    ir::Expr {
+                        kind: ir::ExprKind::Call(apply_fn, self_args),
+                        ty: ret_ty,
+                        span: ir_span,
+                    },
+                )]
+            } else {
+                let mut match_arms = Vec::with_capacity(entry.arms.len());
+                for mut arm in entry.arms {
+                    // Build LocalId remap table for this arm:
+                    //   0..arm.param_count               -> 1..(1 + arm.param_count) (apply_fn params)
+                    //   arm.param_count..arm.locals.len() -> fresh locals appended to `locals`
+                    let mut map = Vec::with_capacity(arm.locals.len());
+                    for i in 0..arm.param_count {
+                        map.push(LocalId((1 + i) as u32));
+                    }
+                    let mut cap_patterns = Vec::with_capacity(arm.capture_count);
+                    for (offset, loc) in arm.locals.into_iter().skip(arm.param_count).enumerate() {
+                        let new_id = LocalId(locals.len() as u32);
+                        locals.push(loc);
+                        map.push(new_id);
+                        if offset < arm.capture_count {
+                            cap_patterns.push(ir::Pattern::Bind(new_id));
+                        }
+                    }
+                    remap_expr(&mut arm.body, &map);
+                    let pat = ir::Pattern::Ctor(type_id, arm.ctor_idx, cap_patterns);
+                    match_arms.push((pat, arm.body));
+                }
+                match_arms
+            };
+
+            let scrutinee = ir::Expr {
+                kind: ir::ExprKind::Local(LocalId(0)),
+                ty: entry.ty,
+                span: ir_span,
+            };
+            let func = &mut self.program.fns[apply_fn.index()];
+            func.locals = locals;
+            func.body = ir::Expr {
+                kind: ir::ExprKind::Match { scrutinee: Box::new(scrutinee), arms },
+                ty: ret_ty,
+                span: ir_span,
+            };
+        }
+    }
+}
+
+fn remap_expr(e: &mut ir::Expr, map: &[LocalId]) {
+    use ir::ExprKind as K;
+    match &mut e.kind {
+        K::Bool(_) | K::Int(_) | K::Atom(_, _) | K::Const(_) | K::BitVec(_) => {}
+        K::Local(id) => *id = map[id.index()],
+        K::Field(x, _) | K::Component(x, _) | K::Unary(_, x) => remap_expr(x, map),
+        K::Index(a, b) | K::Binary(_, a, b) => {
+            remap_expr(a, map);
+            remap_expr(b, map);
+        }
+        K::Builtin(_, xs)
+        | K::Call(_, xs)
+        | K::Struct(_, xs)
+        | K::Ctor(_, _, xs)
+        | K::Tuple(xs)
+        | K::Set(xs)
+        | K::Seq(xs)
+        | K::Enabled(_, xs) => {
+            for x in xs {
+                remap_expr(x, map);
+            }
+        }
+        K::Map(ps) => {
+            for (k, v) in ps {
+                remap_expr(k, map);
+                remap_expr(v, map);
+            }
+        }
+        K::If { cond, then, otherwise } => {
+            remap_expr(cond, map);
+            remap_expr(then, map);
+            remap_expr(otherwise, map);
+        }
+        K::Match { scrutinee, arms } => {
+            remap_expr(scrutinee, map);
+            for (pat, body) in arms {
+                remap_pattern(pat, map);
+                remap_expr(body, map);
+            }
+        }
+        K::Let { local, value, body } => {
+            *local = map[local.index()];
+            remap_expr(value, map);
+            remap_expr(body, map);
+        }
+        K::Update { base, updates } => {
+            remap_expr(base, map);
+            for (steps, val) in updates {
+                for step in steps {
+                    if let ir::PathStep::Index(idx) = step {
+                        remap_expr(idx, map);
+                    }
+                }
+                remap_expr(val, map);
+            }
+        }
+        K::Quant { binders, body, .. } => {
+            for (lid, dom) in binders {
+                *lid = map[lid.index()];
+                remap_domain(dom, map);
+            }
+            remap_expr(body, map);
+        }
+        K::Choose { local, domain, body } => {
+            *local = map[local.index()];
+            remap_domain(domain, map);
+            remap_expr(body, map);
+        }
+        K::SetOf { binders, filter, value } => {
+            for (lid, dom) in binders {
+                *lid = map[lid.index()];
+                remap_domain(dom, map);
+            }
+            if let Some(f) = filter {
+                remap_expr(f, map);
+            }
+            remap_expr(value, map);
+        }
+        K::MapOf { local, domain, value } => {
+            *local = map[local.index()];
+            remap_domain(domain, map);
+            remap_expr(value, map);
+        }
+    }
+}
+
+fn remap_domain(d: &mut ir::Domain, map: &[LocalId]) {
+    if let ir::Domain::Set(e) = d {
+        remap_expr(e, map);
+    }
+}
+
+fn remap_pattern(p: &mut ir::Pattern, map: &[LocalId]) {
+    use ir::Pattern as P;
+    match p {
+        P::Wild | P::Bool(_) | P::Int(_) | P::Atom(_, _) | P::BitVec(_) => {}
+        P::Bind(id) => *id = map[id.index()],
+        P::Ctor(_, _, ps) | P::Tuple(ps) | P::Or(ps) => {
+            for sub in ps {
+                remap_pattern(sub, map);
+            }
+        }
+    }
+}

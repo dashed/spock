@@ -278,6 +278,14 @@ pub enum FnKind {
     Action,
 }
 
+/// A closure parameter: `x` or `x: T`.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ClosureParam {
+    pub name: Ident,
+    pub ty: Option<TypeExpr>,
+    pub span: Span,
+}
+
 /// `fn f(self, x: T) -> R { .. }` or `action a(self, x: T) -> State { .. }`.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct FnItem {
@@ -349,6 +357,8 @@ pub enum TypeExprKind {
     Tuple(Vec<TypeExpr>),
     /// `lo..hi` or `lo..=hi`.
     Range { lo: Box<Expr>, hi: Box<Expr>, inclusive: bool },
+    /// `fn(A, B) -> C`: a first-class defunctionalized function type.
+    Fn { params: Vec<TypeExpr>, ret: Box<TypeExpr> },
 }
 
 /// `{ statements; tail }`.
@@ -496,7 +506,7 @@ pub enum ExprKind {
     },
     /// `|s: State, t: State| body`.
     Closure {
-        params: Vec<Param>,
+        params: Vec<ClosureParam>,
         body: Box<Expr>,
     },
 }
@@ -801,7 +811,9 @@ fn drain_expr(work: &mut Vec<DropNode>, kind: ExprKind) {
         }
         ExprKind::Closure { params, body } => {
             for p in params {
-                push_type(work, p.ty);
+                if let Some(ty) = p.ty {
+                    push_type(work, ty);
+                }
             }
             push_expr(work, *body);
         }
@@ -824,6 +836,12 @@ fn drop_iter(first: DropNode) {
                 TypeExprKind::Range { lo, hi, .. } => {
                     push_expr(&mut work, *lo);
                     push_expr(&mut work, *hi);
+                }
+                TypeExprKind::Fn { params, ret } => {
+                    for t in params {
+                        push_type(&mut work, t);
+                    }
+                    push_type(&mut work, *ret);
                 }
             },
             DropNode::Pattern(kind) => match kind {
