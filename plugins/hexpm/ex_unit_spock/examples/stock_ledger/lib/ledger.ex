@@ -24,5 +24,12 @@ defmodule StockLedger.Ledger do
     ledger
   end
 
+  @doc "Intentionally buggy cancel: forgets to restore `free`."
+  def cancel_buggy(%__MODULE__{free: f, held: h}) when h > 0 do
+    ledger = %__MODULE__{free: f, held: h - 1}
+    :telemetry.execute([:spock, :step], %{}, %{action: "cancel", state: snapshot(ledger)})
+    ledger
+  end
+
   def snapshot(%__MODULE__{free: f, held: h}), do: %{free: f, held: h}
 end

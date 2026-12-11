@@ -89,6 +89,7 @@ pub type Report {
     states: Int,
     matched: Int,
     exit_code: Int,
+    summary_text: String,
   )
 }
 
@@ -297,52 +298,9 @@ pub fn matches(report: Report) -> Bool {
   }
 }
 
-/// Format a concise diagnostic summary for a report.
+/// Format a rich diagnostic summary for a report (including diffs and matched trace).
 pub fn summary(report: Report) -> String {
-  let label = case report.model {
-    Some(m) -> report.spec <> " (model " <> m <> ")"
-    None -> report.spec
-  }
-  let counts =
-    int.to_string(report.matched) <> "/" <> int.to_string(report.states)
-  case report.outcome {
-    Matches -> "trace conforms to " <> label <> " (" <> counts <> " states)"
-    Diverges(line) ->
-      "trace diverges from "
-      <> label
-      <> " at line "
-      <> int.to_string(line)
-      <> " ("
-      <> counts
-      <> " states matched)"
-    Invariant(name, line) ->
-      "trace violates invariant "
-      <> name
-      <> " in "
-      <> label
-      <> " at line "
-      <> int.to_string(line)
-      <> " ("
-      <> counts
-      <> " states)"
-    StepProperty(name, line) ->
-      "trace violates step property "
-      <> name
-      <> " in "
-      <> label
-      <> " at line "
-      <> int.to_string(line)
-      <> " ("
-      <> counts
-      <> " states)"
-    Coverage(errors) ->
-      "trace failed coverage gates for "
-      <> label
-      <> ": "
-      <> string.join(errors, "; ")
-    CheckerError(message) ->
-      "spock trace error for " <> label <> ": " <> message
-  }
+  report.summary_text
 }
 
 /// Assert that `trace` conforms to `spec`, panicking with a diagnostic summary on failure.

@@ -25,3 +25,10 @@ pub fn cancel(l: Ledger) -> Ledger {
   spock.emit_step("cancel", snapshot(next))
   next
 }
+
+/// Intentionally buggy cancel: forgets to restore `free`.
+pub fn cancel_buggy(l: Ledger) -> Ledger {
+  let next = Ledger(free: l.free, held: l.held - 1)
+  spock.emit_step("cancel", snapshot(next))
+  next
+}

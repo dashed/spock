@@ -25,11 +25,16 @@
 }.
 
 %% Start a process-scoped collector for the current test process.
+%% Spawned unlinked (with a monitor on `Owner`) so callbacks like ExUnit's
+%% `on_exit` can still read the collected trace after `Owner` terminates.
 -spec start(map()) -> handle().
 start(Opts) when is_map(Opts) ->
     ensure_table(),
     Owner = self(),
-    Collector = spawn_link(fun() -> loop([]) end),
+    Collector = spawn(fun() ->
+        OwnerMon = monitor(process, Owner),
+        loop([], OwnerMon, false)
+    end),
     put('$spock_collector', Collector),
     ets:insert(?TABLE, {Owner, Collector}),
     HandlerId = maybe_attach_telemetry(Collector, Opts),
@@ -150,13 +155,23 @@ ensure_table() ->
             ok
     end.
 
-loop(Acc) ->
+loop(Acc, OwnerMon, OwnerDown) ->
+    Timeout =
+        case OwnerDown of
+            true -> 60000;
+            false -> infinity
+        end,
     receive
         {push, Line} ->
-            loop([Line | Acc]);
+            loop([Line | Acc], OwnerMon, OwnerDown);
         {finish, From, Ref} ->
+            demonitor(OwnerMon, [flush]),
             From ! {spock_lines, Ref, lists:reverse(Acc)},
-            ok
+            ok;
+        {'DOWN', OwnerMon, process, _Owner, _Reason} ->
+            loop(Acc, OwnerMon, true)
+    after Timeout ->
+        ok
     end.
 
 push(Collector, Line) ->
@@ -243,7 +258,9 @@ walk_parents(Pid, Hops) ->
     end.
 
 telemetry_running() ->
-    code:is_loaded(telemetry) =/= false andalso ets:whereis(telemetry_handler_table) =/= undefined.
+    (whereis(telemetry_handler_table) =/= undefined orelse
+        ets:whereis(telemetry_handler_table) =/= undefined) andalso
+        code:ensure_loaded(telemetry) =:= {module, telemetry}.
 
 maybe_attach_telemetry(Collector, Opts) ->
     case telemetry_running() of

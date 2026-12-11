@@ -229,8 +229,15 @@ assert_conforms(Trace, Spec, Opts) when is_map(Opts) ->
     case check(Trace, Spec, EffectiveOpts) of
         {ok, Report} ->
             case matches(Report) of
-                true -> Report;
-                false -> error({spock_conformance_error, summary(Report), Report})
+                true ->
+                    Report;
+                false ->
+                    Msg = summary(Report),
+                    case maps:get(print_error, Opts, true) of
+                        true -> io:format("~n~ts~n", [Msg]);
+                        false -> ok
+                    end,
+                    error({spock_conformance_error, Msg, Report})
             end;
         {error, Err} ->
             error(Err)

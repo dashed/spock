@@ -53,14 +53,15 @@ run(SpockBin, Args, Ndjson, TimeoutMs, ExpectedModel) ->
             states := States,
             matched := Matched,
             exit_code := ExitCode
-        }} ->
+        } = Report} ->
             ModelOpt =
                 case ModelRaw of
                     M2 when is_binary(M2) -> {some, M2};
                     _ -> none
                 end,
             Kind = maps:get(<<"kind">>, Outcome, <<>>),
-            {ok, {report, OutSpec, ModelOpt, map_outcome(Kind, Outcome), States, Matched, ExitCode}};
+            SummaryText = spock:summary(Report),
+            {ok, {report, OutSpec, ModelOpt, map_outcome(Kind, Outcome), States, Matched, ExitCode, SummaryText}};
         {error, {protocol_error, Reason}} ->
             Msg =
                 case is_binary(Reason) of

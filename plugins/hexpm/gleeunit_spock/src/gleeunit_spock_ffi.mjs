@@ -168,6 +168,72 @@ export function run(spockBin, argsList, ndjson, timeoutMs, expectedModel) {
       break;
   }
 
+function formatSummary(doc) {
+  const label = doc.model ? `${doc.spec} (model ${doc.model})` : String(doc.spec ?? "");
+  const matched = Number(doc.matched ?? 0);
+  const states = Number(doc.states ?? 0);
+  const o = doc.outcome || {};
+  const kind = o.kind;
+  const line = o.line ?? 0;
+
+  const formatBehavior = (failLine, tag) => {
+    const steps = Array.isArray(doc.behavior) ? doc.behavior : [];
+    if (steps.length === 0) return "";
+    const rows = steps.map((s) => {
+      const act = (s.action ?? "init").padEnd(18, " ");
+      const marker = s.line === failLine ? `  <-- ${tag}` : "";
+      return `\n    ${String(s.line).padStart(2, " ")}  ${act} ${JSON.stringify(s.state ?? {})}${marker}`;
+    });
+    if (failLine > 0 && !steps.some((s) => s.line === failLine)) {
+      rows.push(`\n    ${String(failLine).padStart(2, " ")}  x ${tag}`);
+    }
+    return `\n\n  trace:${rows.join("")}`;
+  };
+
+  if (kind === "matches") {
+    return `trace conforms to ${label} (${matched}/${states} states)`;
+  }
+  if (kind === "diverges") {
+    const misses = Array.isArray(o.misses) ? o.misses : [];
+    let whyBlock = "";
+    if (misses.length > 0) {
+      const lines = misses.map((m) => {
+        const w = m.why || {};
+        if (w.kind === "differs") {
+          const act = w.step?.action ?? "init";
+          const diffs = (w.differences || [])
+            .map((d) => `${d.path}: spec expects ${JSON.stringify(d.spec)}, observed ${JSON.stringify(d.seen)}`)
+            .join(", ");
+          return `\n    ${act} -> ${diffs}`;
+        }
+        if (w.kind === "not_enabled") {
+          return `\n    action is not enabled after ${m.from?.action ?? "init"}`;
+        }
+        if (w.kind === "arguments") {
+          return `\n    action enabled only with arguments: ${JSON.stringify(w.arguments ?? [])}`;
+        }
+        return `\n    ${JSON.stringify(m)}`;
+      });
+      whyBlock = `\n\n  why:${lines.join("")}`;
+    }
+    return `trace diverges from ${label} at line ${line} (${matched}/${states} states matched)${whyBlock}${formatBehavior(line, "diverges here")}`;
+  }
+  if (kind === "invariant") {
+    return `trace violates invariant ${o.name ?? ""} in ${label} at line ${line} (${matched}/${states} states)${formatBehavior(line, "invariant violated")}`;
+  }
+  if (kind === "step_property") {
+    return `trace violates step property ${o.name ?? ""} in ${label} at line ${line} (${matched}/${states} states)${formatBehavior(line, "step property violated")}`;
+  }
+  if (kind === "coverage") {
+    const errs = (o.errors || []).map((e) => `\n    - ${e}`).join("");
+    return `trace failed coverage gates for ${label} (${matched}/${states} states matched)\n\n  coverage errors:${errs}\n\n  hint: pass \`spock.partial()\` if a partial scenario is intentional`;
+  }
+  if (kind === "error") {
+    return `spock trace error for ${label}: ${o.message ?? ""}`;
+  }
+  return `spock trace outcome ${kind}`;
+}
+
   const modelOpt =
     typeof doc.model === "string" ? new Some(doc.model) : new None();
   return new Ok(
@@ -178,6 +244,7 @@ export function run(spockBin, argsList, ndjson, timeoutMs, expectedModel) {
       Number(doc.states ?? 0),
       Number(doc.matched ?? 0),
       child.status,
+      formatSummary(doc),
     ),
   );
 }

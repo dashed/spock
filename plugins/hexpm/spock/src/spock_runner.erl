@@ -97,27 +97,114 @@ summary(#{spec := Spec, model := Model, outcome := Outcome, matched := Matched, 
         end,
     Kind = maps:get(<<"kind">>, Outcome, <<"unknown">>),
     Line = maps:get(<<"line">>, Outcome, 0),
+    Behavior = maps:get(behavior, Report, []),
     case Kind of
         <<"matches">> ->
-            iolist_to_binary(io_lib:format("trace conforms to ~s (~p/~p states)", [Label, Matched, States]));
+            unicode:characters_to_binary(io_lib:format("trace conforms to ~ts (~p/~p states)", [Label, Matched, States]));
         <<"diverges">> ->
-            iolist_to_binary(io_lib:format("trace diverges from ~s at line ~p (~p/~p states matched)", [Label, Line, Matched, States]));
+            Header = io_lib:format(
+                "trace diverges from ~ts at line ~p (~p/~p states matched)",
+                [Label, Line, Matched, States]
+            ),
+            Misses = format_misses(maps:get(<<"misses">>, Outcome, [])),
+            TraceBlock = format_behavior(Behavior, Line, <<"diverges here">>),
+            unicode:characters_to_binary([Header, Misses, TraceBlock]);
         <<"invariant">> ->
             Name = maps:get(<<"name">>, Outcome, <<>>),
-            iolist_to_binary(io_lib:format("trace violates invariant ~p in ~s at line ~p (~p/~p states)", [Name, Label, Line, Matched, States]));
+            Header = io_lib:format(
+                "trace violates invariant ~ts in ~ts at line ~p (~p/~p states)",
+                [Name, Label, Line, Matched, States]
+            ),
+            TraceBlock = format_behavior(Behavior, Line, <<"invariant violated">>),
+            unicode:characters_to_binary([Header, TraceBlock]);
         <<"step_property">> ->
             Name = maps:get(<<"name">>, Outcome, <<>>),
-            iolist_to_binary(io_lib:format("trace violates step property ~p in ~s at line ~p (~p/~p states)", [Name, Label, Line, Matched, States]));
+            Header = io_lib:format(
+                "trace violates step property ~ts in ~ts at line ~p (~p/~p states)",
+                [Name, Label, Line, Matched, States]
+            ),
+            TraceBlock = format_behavior(Behavior, Line, <<"step property violated">>),
+            unicode:characters_to_binary([Header, TraceBlock]);
         <<"coverage">> ->
-            Errs = lists:join(<<"; ">>, maps:get(<<"errors">>, Outcome, [])),
-            iolist_to_binary([<<"trace failed coverage gates for ">>, Label, <<": ">>, Errs]);
+            Errs = maps:get(<<"errors">>, Outcome, []),
+            Bullets = [io_lib:format("~n    - ~ts", [E]) || E <- Errs],
+            unicode:characters_to_binary([
+                io_lib:format("trace failed coverage gates for ~ts (~p/~p states matched)", [Label, Matched, States]),
+                <<"\n\n  coverage errors:">>,
+                Bullets,
+                <<"\n\n  hint: pass `partial: true` (Elixir) / `#{partial => true}` (Erlang) / `spock.partial()` (Gleam) if a partial scenario is intentional">>
+            ]);
         <<"error">> ->
             Msg = maps:get(<<"message">>, Outcome, <<>>),
-            iolist_to_binary([<<"spock trace error for ">>, Label, <<": ">>, Msg]);
+            unicode:characters_to_binary([<<"spock trace error for ">>, Label, <<": ">>, Msg]);
         _ ->
             Exit = maps:get(exit_code, Report, -1),
-            iolist_to_binary(io_lib:format("spock trace outcome ~p (exit ~p)", [Kind, Exit]))
+            unicode:characters_to_binary(io_lib:format("spock trace outcome ~p (exit ~p)", [Kind, Exit]))
     end.
+
+format_misses([]) ->
+    <<>>;
+format_misses(Misses) when is_list(Misses) ->
+    Lines = [format_miss(M) || M <- Misses],
+    [<<"\n\n  why:">>, Lines].
+
+format_miss(#{<<"why">> := #{<<"kind">> := <<"differs">>, <<"step">> := Step, <<"differences">> := Diffs}}) ->
+    Action =
+        case Step of
+            #{<<"action">> := A} when is_binary(A) -> A;
+            _ -> <<"init">>
+        end,
+    DiffStrs = [
+        io_lib:format("~ts: spec expects ~ts, observed ~ts", [
+            maps:get(<<"path">>, D, <<"?">>),
+            json_compact(maps:get(<<"spec">>, D, null)),
+            json_compact(maps:get(<<"seen">>, D, null))
+        ])
+        || D <- Diffs
+    ],
+    io_lib:format("~n    ~ts -> ~ts", [Action, lists:join(<<", ">>, DiffStrs)]);
+format_miss(#{<<"why">> := #{<<"kind">> := <<"not_enabled">>}, <<"from">> := From}) ->
+    FromAct = maps:get(<<"action">>, From, <<"init">>),
+    io_lib:format("~n    action is not enabled after ~ts", [FromAct]);
+format_miss(#{<<"why">> := #{<<"kind">> := <<"arguments">>, <<"arguments">> := ArgsList}}) ->
+    io_lib:format("~n    action enabled only with arguments: ~ts", [json_compact(ArgsList)]);
+format_miss(Other) ->
+    io_lib:format("~n    ~ts", [json_compact(Other)]).
+
+format_behavior([], _FailLine, _Tag) ->
+    <<>>;
+format_behavior(Steps, FailLine, Tag) when is_list(Steps) ->
+    Rows = [format_step(S, FailLine, Tag) || S <- Steps],
+    HasFailLine = lists:any(fun(#{<<"line">> := L}) -> L =:= FailLine; (_) -> false end, Steps),
+    Tail =
+        case HasFailLine of
+            true -> <<>>;
+            false when FailLine > 0 ->
+                io_lib:format("~n    ~2.. B  x ~ts", [FailLine, Tag]);
+            false ->
+                <<>>
+        end,
+    [<<"\n\n  trace:">>, Rows, Tail].
+
+format_step(#{<<"line">> := L} = Step, FailLine, Tag) ->
+    Action =
+        case maps:get(<<"action">>, Step, null) of
+            null -> <<"init">>;
+            A when is_binary(A) -> A;
+            _ -> <<"init">>
+        end,
+    StateJson = json_compact(maps:get(<<"state">>, Step, #{})),
+    Marker =
+        case L =:= FailLine of
+            true -> [<<"  <-- ">>, Tag];
+            false -> <<>>
+        end,
+    io_lib:format("~n    ~2.. B  ~-18ts ~ts~ts", [L, Action, StateJson, Marker]);
+format_step(_, _, _) ->
+    <<>>.
+
+json_compact(Val) ->
+    iolist_to_binary(json:encode(Val)).
 
 %%====================================================================
 %% Internal Helpers
