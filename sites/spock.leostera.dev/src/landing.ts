@@ -70,21 +70,21 @@ function onboardBlock(): string {
 function verificationLoop(): string {
   const buttons = STEPS.map((s, i) => {
     const selected = i === 0;
-    const num = `<span class="step-num">${String(i + 1).padStart(2, '0')}</span>`;
-    return `<button type="button" class="step-btn" role="tab" id="loop-tab-${s.id}" aria-controls="loop-panel-${s.id}" aria-selected="${selected}" tabindex="${selected ? 0 : -1}">
-          ${num}<span class="step-copy"><span class="step-title">${esc(s.name)}</span><span class="step-desc">${esc(s.summary)}</span></span>
+    const num = `<span class="n">${String(i + 1).padStart(2, '0')}</span>`;
+    return `<button type="button" role="tab" id="loop-tab-${s.id}" aria-controls="loop-panel-${s.id}" aria-selected="${selected}" tabindex="${selected ? 0 : -1}">
+          ${num}<span class="step-copy"><b>${esc(s.name)}</b><span class="step-desc">${esc(s.summary)}</span></span>
         </button>`;
   }).join('\n        ');
 
   const panels = STEPS.map(
-    (s, i) => `<figure class="term terminal" role="tabpanel" id="loop-panel-${s.id}" aria-labelledby="loop-tab-${s.id}"${i === 0 ? '' : ' hidden'}>
+    (s, i) => `<figure class="panel terminal" role="tabpanel" id="loop-panel-${s.id}" aria-labelledby="loop-tab-${s.id}"${i === 0 ? '' : ' hidden'}>
           <div class="chrome" aria-hidden="true"><i></i><i></i><i></i><span>specs/tcommit.spock</span></div>
           <pre tabindex="0">${paintTerminal(s.text)}</pre>
         </figure>`,
   ).join('\n        ');
 
   return `<div class="turn">
-      <div class="step-list" role="tablist" aria-label="Verification loop" aria-orientation="vertical">
+      <div class="steps" role="tablist" aria-label="Verification loop" aria-orientation="vertical">
         ${buttons}
       </div>
       <div class="screen">
@@ -310,7 +310,7 @@ export function landing(): string {
     </a>
     <nav class="topnav" aria-label="Primary">
       <a href="/try">Playground</a>
-      <a href="/book">Book</a>
+      <a href="/learn">Learn</a>
       <a href="/features">Features</a>
       <a href="/research">Research</a>
       <a href="/benchmarks">Benchmarks</a>

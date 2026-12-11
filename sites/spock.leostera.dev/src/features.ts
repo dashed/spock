@@ -416,7 +416,7 @@ export function featuresPage(): string {
     </a>
     <nav class="topnav" aria-label="Primary">
       <a href="/try">Playground</a>
-      <a href="/book">Book</a>
+      <a href="/learn">Learn</a>
       <a href="/features" aria-current="page">Features</a>
       <a href="/research">Research</a>
       <a href="/benchmarks">Benchmarks</a>

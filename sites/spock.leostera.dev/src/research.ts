@@ -227,7 +227,7 @@ export function researchPage(): string {
     </a>
     <nav class="topnav" aria-label="Primary">
       <a href="/try">Playground</a>
-      <a href="/book">Book</a>
+      <a href="/learn">Learn</a>
       <a href="/features">Features</a>
       <a href="/research" aria-current="page">Research</a>
       <a href="/benchmarks">Benchmarks</a>

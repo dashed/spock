@@ -187,13 +187,28 @@ describe('spock.leostera.dev worker', () => {
     expect(handle(new Request('https://spock.leostera.dev/try', { method: 'POST' }))!.status).toBe(405);
   });
 
-  test('the landing page links to features, research, book, and playground', async () => {
+  test('the landing page links to learn, features, research, benchmarks, book, and playground', async () => {
     const html = await handle(new Request('https://spock.leostera.dev/'))!.text();
+    expect(html).toContain('href="/learn"');
     expect(html).toContain('href="/features"');
     expect(html).toContain('href="/research"');
+    expect(html).toContain('href="/benchmarks"');
     expect(html).toContain('href="/book"');
     expect(html).toContain('href="/try"');
-    expect(html).toContain('href="/benchmarks"');
+  });
+
+  test('serves /learn hub with strict CSP, The Little Checker, and /compare links', async () => {
+    const res = handle(new Request('https://spock.leostera.dev/learn'));
+    expect(res?.status).toBe(200);
+    expect(res?.headers.get('content-security-policy')).toContain("default-src 'none'");
+    const html = await res!.text();
+    expect(html).toContain('<h1 id="learn-title">Learn Spock</h1>');
+    expect(html).toContain('href="/book"');
+    expect(html).toContain('href="/compare/tla"');
+    expect(html).toContain('href="/compare/quint"');
+    expect(html).toContain('href="/compare/lemmascript"');
+    expect(handle(new Request('https://spock.leostera.dev/learn/'))?.status).toBe(301);
+    expect(handle(new Request('https://spock.leostera.dev/learn', { method: 'POST' }))?.status).toBe(405);
   });
 
   test('serves /benchmarks with strict CSP and unified rubric x engine matrix', async () => {
