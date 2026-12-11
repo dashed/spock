@@ -3,101 +3,43 @@
 require "json"
 require "open3"
 require "timeout"
+require_relative "coverage"
+require_relative "report"
+require_relative "trace"
 
-module Minitest
-  module Spock
-    EXIT_FOR_KIND = {
-      "matches" => 0,
-      "invariant" => 12,
-      "step_property" => 13,
-      "diverges" => 14,
-      "coverage" => 16,
-      "error" => 150
-    }.freeze
-
-    class ProtocolError < StandardError
-      attr_reader :exit_code, :stderr
-
-      def initialize(message, exit_code: nil, stderr: "")
-        super(message)
-        @exit_code = exit_code
-        @stderr = stderr
-      end
-    end
-
-    class ConformanceError < StandardError
-      attr_reader :report
-
-      def initialize(report, message = nil)
-        @report = report
-        super(message || report.summary)
-      end
-    end
-
-    CoverageSummary = Struct.new(
-      :actions, :leaf_actions, :missing_actions,
-      :observed_fields, :spec_fields, :missing_fields, :stutters,
-      keyword_init: true
-    )
-
-    Report = Struct.new(
-      :version, :spec, :model, :trace, :outcome,
-      :states, :matched, :most, :generated, :seconds,
-      :behavior, :coverage, :exit_code,
-      keyword_init: true
-    ) do
-      def kind
-        outcome["kind"]
-      end
-
-      def matches?
-        kind == "matches" && exit_code == 0
-      end
-
-      def line
-        outcome["line"]
-      end
-
-      def property_name
-        outcome["name"]
-      end
-
-      def summary
-        label = model && !model.empty? ? "#{spec} (model #{model})" : spec
-        case kind
-        when "matches"
-          "trace conforms to #{label} (#{matched}/#{states} states)"
-        when "diverges"
-          details = Array(outcome["misses"]).first(3).map do |miss|
-            why = miss.is_a?(Hash) ? miss["why"] : nil
-            next unless why.is_a?(Hash)
-
-            if why["kind"] == "not_enabled"
-              "action is not enabled"
-            elsif why["kind"] == "differs"
-              Array(why["differences"]).map do |d|
-                "#{d['path']}: seen #{JSON.generate(d['seen'])}, spec #{JSON.generate(d['spec'])}"
-              end.join("; ")
-            end
-          end.compact
-          suffix = details.empty? ? "" : " — #{details.join(' | ')}"
-          "trace diverges from #{label} at line #{line} (#{matched}/#{states} states matched)#{suffix}"
-        when "invariant"
-          "trace violates invariant #{property_name.inspect} in #{label} at line #{line} (#{matched}/#{states} states)"
-        when "step_property"
-          "trace violates step property #{property_name.inspect} in #{label} at line #{line} (#{matched}/#{states} states)"
-        when "coverage"
-          "trace failed coverage gates for #{label}: #{Array(outcome['errors']).join('; ')}"
-        when "error"
-          "spock trace error for #{label}: #{outcome['message']}"
-        else
-          "spock trace outcome #{kind.inspect} (exit #{exit_code})"
-        end
-      end
-    end
-
+module Spock
+  module Trace
     module Runner
+      DEFAULT_TIMEOUT = 30
+      MAX_STDOUT_BYTES = 4 * 1024 * 1024
+      MAX_STDERR_BYTES = 64 * 1024
+
       module_function
+
+      # Applies strict coverage defaults (`require_all_actions: true`,
+      # `require_all_fields: true`, `max_stutters: 0`) unless `partial: true`
+      # or explicit overrides (`fields: false`, `actions: false`, etc.) are set.
+      def apply_strict_defaults(opts)
+        merged = opts.dup
+        partial = merged.delete(:partial)
+        fields_opt = merged.key?(:fields) ? merged.delete(:fields) : :unset
+        actions_opt = merged.key?(:actions) ? merged.delete(:actions) : :unset
+
+        if fields_opt == false && !merged.key?(:require_all_fields)
+          merged[:require_all_fields] = false
+        end
+        if actions_opt == false && !merged.key?(:require_all_actions)
+          merged[:require_all_actions] = false
+        end
+
+        unless partial
+          merged[:require_all_actions] = true unless merged.key?(:require_all_actions)
+          merged[:require_all_fields] = true unless merged.key?(:require_all_fields)
+          merged[:max_stutters] = 0 unless merged.key?(:max_stutters)
+        end
+
+        merged
+      end
 
       def find_binary(spock_bin: nil)
         explicit = spock_bin || ENV["SPOCK_BIN"]
@@ -106,6 +48,7 @@ module Minitest
           unless File.file?(path) && File.executable?(path)
             raise ProtocolError.new("spock binary not found or not executable: #{path}")
           end
+
           return path
         end
 
@@ -128,15 +71,33 @@ module Minitest
         root: nil,
         spock_bin: nil,
         max_states: nil,
-        timeout: 30,
-        require_all_actions: false,
+        timeout: DEFAULT_TIMEOUT,
+        require_all_actions: nil,
         require_actions: [],
-        require_all_fields: false,
+        require_all_fields: nil,
         require_fields: [],
         max_stutters: nil,
-        coverage: nil
+        coverage: nil,
+        strict: false,
+        partial: false,
+        fields: true,
+        actions: true
       )
-        ndjson = trace.is_a?(Recorder) ? trace.to_ndjson : trace.to_s
+        if strict
+          strict_input = { partial: partial, fields: fields, actions: actions }
+          strict_input[:require_all_actions] = require_all_actions unless require_all_actions.nil?
+          strict_input[:require_all_fields] = require_all_fields unless require_all_fields.nil?
+          strict_input[:max_stutters] = max_stutters unless max_stutters.nil?
+          strict_opts = apply_strict_defaults(strict_input)
+          require_all_actions = strict_opts[:require_all_actions]
+          require_all_fields = strict_opts[:require_all_fields]
+          max_stutters = strict_opts[:max_stutters]
+        else
+          require_all_actions = false if require_all_actions.nil?
+          require_all_fields = false if require_all_fields.nil?
+        end
+
+        ndjson = extract_ndjson(trace)
         raise ProtocolError.new("cannot check an empty trace") if ndjson.strip.empty?
 
         bin = find_binary(spock_bin: spock_bin)
@@ -146,9 +107,9 @@ module Minitest
         cmd.push("--root", File.expand_path(root.to_s)) unless root.nil? || root.to_s.empty?
         cmd.push("--max-states", max_states.to_s) unless max_states.nil?
         cmd.push("--require-all-actions") if require_all_actions
-        cmd.push("--require-actions", Array(require_actions).join(",")) unless Array(require_actions).empty?
+        cmd.push("--require-actions", Array(require_actions).map(&:to_s).join(",")) unless Array(require_actions).empty?
         cmd.push("--require-all-fields") if require_all_fields
-        cmd.push("--require-fields", Array(require_fields).join(",")) unless Array(require_fields).empty?
+        cmd.push("--require-fields", Array(require_fields).map(&:to_s).join(",")) unless Array(require_fields).empty?
         cmd.push("--max-stutters", max_stutters.to_s) unless max_stutters.nil?
         cmd.push("--json")
 
@@ -158,11 +119,21 @@ module Minitest
         report
       end
 
+      # Checks `trace` against `spec` with strict coverage defaults enabled
+      # (`require_all_actions: true`, `require_all_fields: true`, `max_stutters: 0`).
+      # Pass `partial: true` or `fields: false` to relax defaults.
       def assert_conforms(trace, spec, **opts)
-        report = check(trace, spec, **opts)
+        strict_opts = apply_strict_defaults(opts)
+        report = check(trace, spec, **strict_opts)
         raise ConformanceError.new(report) unless report.matches?
 
         report
+      end
+
+      def extract_ndjson(trace)
+        return trace.to_ndjson if trace.respond_to?(:to_ndjson)
+
+        trace.to_s
       end
 
       def run_subprocess(cmd, ndjson, timeout)
@@ -170,25 +141,66 @@ module Minitest
         Open3.popen3(env, *cmd) do |stdin, stdout, stderr, wait_thr|
           out_buf = +""
           err_buf = +""
-          out_reader = Thread.new { out_buf << stdout.read }
-          err_reader = Thread.new { err_buf << stderr.read }
+          out_overflow = false
+
+          out_reader = Thread.new do
+            while (chunk = stdout.read(16_384))
+              if out_buf.bytesize + chunk.bytesize > MAX_STDOUT_BYTES
+                out_overflow = true
+                break
+              end
+              out_buf << chunk
+            end
+          rescue IOError
+            nil
+          end
+
+          err_reader = Thread.new do
+            while (chunk = stderr.read(4096))
+              remaining = MAX_STDERR_BYTES - err_buf.bytesize
+              err_buf << chunk.byteslice(0, remaining) if remaining > 0
+            end
+          rescue IOError
+            nil
+          end
+
           begin
             stdin.write(ndjson)
-          rescue Errno::EPIPE
+          rescue Errno::EPIPE, IOError
             # Child exited early on a spec or parse error; preserve its JSON report.
           ensure
             stdin.close unless stdin.closed?
           end
 
-          status = Timeout.timeout(timeout) { wait_thr.value }
+          status = begin
+            Timeout.timeout(timeout) { wait_thr.value }
+          rescue Timeout::Error
+            terminate_process(wait_thr)
+            out_reader.join(1)
+            err_reader.join(1)
+            raise ProtocolError.new("spock trace timed out after #{timeout}s", stderr: err_buf.strip)
+          end
+
           out_reader.join
           err_reader.join
+          if out_overflow
+            raise ProtocolError.new("spock trace stdout exceeded #{MAX_STDOUT_BYTES} bytes", stderr: err_buf.strip)
+          end
+
           [out_buf, err_buf, status]
         end
-      rescue Timeout::Error
-        raise ProtocolError.new("spock trace timed out after #{timeout}s")
       rescue SystemCallError => err
         raise ProtocolError.new("failed to execute spock binary: #{err.message}")
+      end
+
+      def terminate_process(wait_thr)
+        pid = wait_thr.pid
+        return unless pid
+
+        Process.kill("KILL", pid)
+        wait_thr.join(1)
+      rescue Errno::ESRCH, Errno::ECHILD
+        nil
       end
 
       def parse_report(stdout, stderr, status, expected_model)
@@ -229,7 +241,7 @@ module Minitest
             stderr: stderr.strip
           )
         end
-        if expected_model && kind != "error" && doc["model"] != expected_model
+        if expected_model && !expected_model.to_s.empty? && kind != "error" && doc["model"] != expected_model.to_s
           raise ProtocolError.new(
             "report model #{doc['model'].inspect} disagrees with requested #{expected_model.inspect}",
             exit_code: exit_code,
@@ -266,7 +278,11 @@ module Minitest
           exit_code: exit_code
         )
       rescue JSON::ParserError => err
-        raise ProtocolError.new("spock trace stdout is not valid JSON: #{err.message}", exit_code: status.exitstatus, stderr: stderr.strip)
+        raise ProtocolError.new(
+          "spock trace stdout is not valid JSON: #{err.message}",
+          exit_code: status.exitstatus,
+          stderr: stderr.strip
+        )
       end
     end
   end
