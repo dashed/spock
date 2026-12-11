@@ -225,6 +225,7 @@ impl<'p> CoiAnalyzer<'p> {
             | ExprKind::Const(_)
             | ExprKind::Local(_)
             | ExprKind::BitVec(_)
+            | ExprKind::Float(_)
             | ExprKind::Char(_)
             | ExprKind::Str(_) => {}
             ExprKind::Unary(_, e) | ExprKind::Field(e, _) | ExprKind::Component(e, _) => {
@@ -847,6 +848,7 @@ impl<'p> CoiAnalyzer<'p> {
             | ExprKind::Atom(_, _)
             | ExprKind::Const(_)
             | ExprKind::BitVec(_)
+            | ExprKind::Float(_)
             | ExprKind::Char(_)
             | ExprKind::Str(_) => {}
             ExprKind::Unary(_, e) | ExprKind::Field(e, _) | ExprKind::Component(e, _) => {
@@ -1565,6 +1567,7 @@ fn rewrite_expr(
         | ExprKind::Const(_)
         | ExprKind::Local(_)
         | ExprKind::BitVec(_)
+        | ExprKind::Float(_)
         | ExprKind::Char(_)
         | ExprKind::Str(_) => {}
         ExprKind::Unary(_, e) | ExprKind::Field(e, _) | ExprKind::Component(e, _) => {

@@ -27,6 +27,7 @@ use serde::{Deserialize, Serialize};
 pub mod bitvec;
 mod branching;
 pub mod coi;
+pub mod float;
 mod past;
 mod probability;
 pub mod sroa;
@@ -178,6 +179,8 @@ pub enum Type {
     Tuple(Vec<Ty>),
     /// A nominal machine integer, distinct even from an Int or a range with the same bounds.
     BitVec(bitvec::BitVecType),
+    /// A sized floating-point scalar (`f8`, `f16`, `f32`, `f64`).
+    Float(float::FloatType),
     /// A Unicode scalar value (`'a'`, `'🖖'`).
     Char,
     /// A valid UTF-8 string (`"hello 🖖"`).
@@ -419,6 +422,8 @@ pub enum ExprKind {
     Enabled(ActionId, Vec<Expr>),
     /// A checked literal including its signedness and width, with all 64 bits intact.
     BitVec(bitvec::BitVec),
+    /// A sized floating-point literal with canonical bits.
+    Float(float::FloatVal),
     /// A Unicode scalar literal (`'a'`, `'🖖'`).
     Char(char),
     /// A UTF-8 string literal (`"hello"`).
@@ -511,6 +516,8 @@ pub enum Builtin {
     ToNat,
     /// Arithmetic, order, bits or an explicit checked conversion on machine integers.
     BitVec(bitvec::BvOp),
+    /// Sized IEEE 754 / OCP FP8 floating-point operations.
+    Float(float::FloatOp),
     /// Unicode character and UTF-8 string operations.
     Text(TextOp),
 }
@@ -570,6 +577,7 @@ pub enum Pattern {
     /// Alternatives, which bind the same locals.
     Or(Vec<Pattern>),
     BitVec(bitvec::BitVec),
+    Float(float::FloatVal),
     Char(char),
     Str(String),
 }
@@ -760,6 +768,7 @@ impl Expr {
             ExprKind::Bool(_)
             | ExprKind::Int(_)
             | ExprKind::BitVec(_)
+            | ExprKind::Float(_)
             | ExprKind::Char(_)
             | ExprKind::Str(_)
             | ExprKind::Atom(..)
@@ -996,7 +1005,13 @@ impl Program {
         fn finite(p: &Program, ty: Ty, open: &mut Vec<TypeId>) -> bool {
             match p.ty(ty) {
                 Type::Bool | Type::Range { .. } => true,
-                Type::Int | Type::Nat | Type::Seq(_) | Type::BitVec(_) | Type::Char | Type::String => false,
+                Type::Int
+                | Type::Nat
+                | Type::Seq(_)
+                | Type::BitVec(_)
+                | Type::Float(_)
+                | Type::Char
+                | Type::String => false,
                 Type::Set(t) => finite(p, *t, open),
                 Type::Map(k, v) => finite(p, *k, open) && finite(p, *v, open),
                 Type::Tuple(items) => items.iter().all(|t| finite(p, *t, open)),
@@ -1027,7 +1042,13 @@ impl Program {
     pub fn ty_consts(&self, ty: Ty, f: &mut impl FnMut(ConstId)) {
         fn walk(p: &Program, ty: Ty, f: &mut impl FnMut(ConstId), seen: &mut Vec<TypeId>) {
             match p.ty(ty) {
-                Type::Bool | Type::Int | Type::Nat | Type::BitVec(_) | Type::Char | Type::String => {}
+                Type::Bool
+                | Type::Int
+                | Type::Nat
+                | Type::BitVec(_)
+                | Type::Float(_)
+                | Type::Char
+                | Type::String => {}
                 Type::Range { lo, hi } => {
                     f(*lo);
                     f(*hi);
@@ -1125,6 +1146,7 @@ impl Program {
                     Type::Int => write!(f, "Int"),
                     Type::Nat => write!(f, "Nat"),
                     Type::BitVec(ty) => write!(f, "{ty}"),
+                    Type::Float(ty) => write!(f, "{ty}"),
                     Type::Char => write!(f, "Char"),
                     Type::String => write!(f, "String"),
                     Type::Range { lo, hi } => write!(
@@ -1176,6 +1198,7 @@ fn drain_ir_expr(work: &mut Vec<DropItem>, kind: ExprKind) {
         ExprKind::Bool(_)
         | ExprKind::Int(_)
         | ExprKind::BitVec(_)
+        | ExprKind::Float(_)
         | ExprKind::Char(_)
         | ExprKind::Str(_)
         | ExprKind::Atom(..)
@@ -1366,6 +1389,7 @@ fn drain(mut work: Vec<DropItem>) {
                 | Pattern::Bool(_)
                 | Pattern::Int(_)
                 | Pattern::BitVec(_)
+                | Pattern::Float(_)
                 | Pattern::Char(_)
                 | Pattern::Str(_)
                 | Pattern::Bind(_)

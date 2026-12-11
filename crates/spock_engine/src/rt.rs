@@ -212,6 +212,10 @@ impl<'s> Heap<'s> {
         self.writer.intern(Kind::BitVec, &crate::bitvec::entry(value))
     }
 
+    pub(crate) fn float(&mut self, value: spock_ir::float::FloatVal) -> Word {
+        self.writer.intern(Kind::Float, &crate::float::entry(value))
+    }
+
     pub(crate) fn intern_raw(&mut self, kind: Kind, words: &[Word]) -> Word {
         self.writer.intern(kind, words)
     }

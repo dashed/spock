@@ -38,6 +38,8 @@ pub enum Tag {
     Char = 11,
     /// A UTF-8 string, packed in the store.
     String = 12,
+    /// A sized floating-point scalar (`f8`, `f16`, `f32`, `f64`), in the store.
+    Float = 13,
 }
 
 const TAG_SHIFT: u32 = 56;
@@ -112,6 +114,7 @@ impl Word {
             10 => Tag::BitVec,
             11 => Tag::Char,
             12 => Tag::String,
+            13 => Tag::Float,
             tag => unreachable!("a word with tag {tag}"),
         }
     }

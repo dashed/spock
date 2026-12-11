@@ -542,6 +542,7 @@ fn shift(expr: &mut Expr, by: u32) {
         ExprKind::Bool(_)
         | ExprKind::Int(_)
         | ExprKind::BitVec(_)
+        | ExprKind::Float(_)
         | ExprKind::Char(_)
         | ExprKind::Str(_)
         | ExprKind::Atom(..)
@@ -633,6 +634,7 @@ fn shift_pattern(pattern: &mut Pattern, by: u32) {
         | Pattern::Bool(_)
         | Pattern::Int(_)
         | Pattern::BitVec(_)
+        | Pattern::Float(_)
         | Pattern::Char(_)
         | Pattern::Str(_)
         | Pattern::Atom(..) => {}

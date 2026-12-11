@@ -1657,6 +1657,10 @@ impl<'a> Lowerer<'a> {
                     arity(0)?;
                     return Ok(self.intern(Type::BitVec(fixed)));
                 }
+                if let Ok(ft) = name.text.parse::<ir::float::FloatType>() {
+                    arity(0)?;
+                    return Ok(self.intern(Type::Float(ft)));
+                }
                 match name.text.as_str() {
                     "Bool" => arity(0).map(|_| self.bool_ty()),
                     "Int" => arity(0).map(|_| self.int_ty()),
@@ -1780,7 +1784,12 @@ impl<'a> Lowerer<'a> {
                 }
                 None => ty,
             },
-            Type::Bool | Type::Int | Type::BitVec(_) | Type::Char | Type::String => ty,
+            Type::Bool
+            | Type::Int
+            | Type::BitVec(_)
+            | Type::Float(_)
+            | Type::Char
+            | Type::String => ty,
             Type::Set(t) => {
                 let t = self.erase(t);
                 self.intern(Type::Set(t))
@@ -2496,6 +2505,16 @@ impl<'a> Lowerer<'a> {
                 let ty = self.intern(Type::BitVec(value.ty()));
                 Ok(self.mk(K::BitVec(value), ty, span))
             }
+            ExprKind::Float(raw) => {
+                let default_ty = match want.map(|w| self.program.ty(w)) {
+                    Some(Type::Float(ft)) => *ft,
+                    _ => ir::float::FloatType::F64,
+                };
+                let value = ir::float::parse_literal(raw, default_ty)
+                    .map_err(|m| Diagnostic::new(span, m))?;
+                let ty = self.intern(Type::Float(value.ty));
+                Ok(self.mk(K::Float(value), ty, span))
+            }
             ExprKind::Char(c) => {
                 let ty = self.char_ty();
                 Ok(self.mk(K::Char(*c), ty, span))
@@ -2743,6 +2762,20 @@ impl<'a> Lowerer<'a> {
                     };
                     let ty = operand.ty;
                     return Ok(self.bv(kind, vec![operand], ty, span));
+                }
+                if matches!(self.program.ty(operand.ty), Type::Float(_)) {
+                    if op != ir::UnOp::Neg {
+                        return err(
+                            span,
+                            format!("`!` doesn't apply to {}", self.show(operand.ty)),
+                        );
+                    }
+                    let ty = operand.ty;
+                    return Ok(self.mk(
+                        K::Builtin(ir::Builtin::Float(ir::float::FloatOp::Neg), vec![operand]),
+                        ty,
+                        span,
+                    ));
                 }
                 self.expect_ty(operand.ty, ty, operand_span)?;
                 let operand = self.coerce_expr(b, operand, ty);
@@ -3370,8 +3403,50 @@ impl<'a> Lowerer<'a> {
             let callee_ir = self.mk(K::Local(local_id), b.ty(local_id), path.span);
             return self.lower_fn_value_call(b, callee_ir, args, span);
         }
-        // Built-in associated constructors for `Char` and `String`.
+        // Built-in associated constructors for `Char`, `String`, and sized floats (`f8/f16/f32/f64`).
         if let [ty_seg, fn_seg] = path.segments.as_slice() {
+            if let Ok(ft) = ty_seg.text.parse::<ir::float::FloatType>() {
+                let fty = self.intern(Type::Float(ft));
+                match fn_seg.text.as_str() {
+                    "nan" => {
+                        let _ = self.call_args(b, args, &[], "nan", span)?;
+                        return Ok(self.mk(K::Float(ir::float::FloatVal::nan(ft)), fty, span));
+                    }
+                    "inf" => {
+                        let _ = self.call_args(b, args, &[], "inf", span)?;
+                        return Ok(self.mk(K::Float(ir::float::FloatVal::inf(ft)), fty, span));
+                    }
+                    "neg_inf" => {
+                        let _ = self.call_args(b, args, &[], "neg_inf", span)?;
+                        return Ok(self.mk(K::Float(ir::float::FloatVal::neg_inf(ft)), fty, span));
+                    }
+                    "from_bits" => {
+                        let bits_ty = self.intern(Type::BitVec(ft.bitvec_type()));
+                        let lowered = self.call_args(b, args, &[bits_ty], "from_bits", span)?;
+                        return Ok(self.mk(
+                            K::Builtin(
+                                ir::Builtin::Float(ir::float::FloatOp::FromBits(ft)),
+                                lowered,
+                            ),
+                            fty,
+                            span,
+                        ));
+                    }
+                    "from_int" => {
+                        let int = self.int_ty();
+                        let lowered = self.call_args(b, args, &[int], "from_int", span)?;
+                        return Ok(self.mk(
+                            K::Builtin(
+                                ir::Builtin::Float(ir::float::FloatOp::FromInt(ft)),
+                                lowered,
+                            ),
+                            fty,
+                            span,
+                        ));
+                    }
+                    _ => {}
+                }
+            }
             match (ty_seg.text.as_str(), fn_seg.text.as_str()) {
                 ("Char", "from_code") => {
                     let int = self.int_ty();
@@ -3388,7 +3463,8 @@ impl<'a> Lowerer<'a> {
                     let char_ty = self.char_ty();
                     let seq_char = self.intern(Type::Seq(char_ty));
                     let ret = self.string_ty();
-                    let lowered = self.call_args(b, args, &[seq_char], "String::from_chars", span)?;
+                    let lowered =
+                        self.call_args(b, args, &[seq_char], "String::from_chars", span)?;
                     return Ok(self.mk(
                         K::Builtin(ir::Builtin::Text(ir::TextOp::StrFromChars), lowered),
                         ret,
@@ -3680,6 +3756,45 @@ impl<'a> Lowerer<'a> {
         let recv_ty = recv.ty;
         if let Some((op, ret, rhs)) = self.bitvec_method(recv_ty, method)? {
             return builtin(self, b, B::BitVec(op), rhs.as_slice(), ret, recv);
+        }
+        if let Type::Float(ft) = *self.program.ty(recv_ty) {
+            use ir::float::{FloatOp as F, FloatType as FT};
+            return match name {
+                "abs" => builtin(self, b, B::Float(F::Abs), &[], recv_ty, recv),
+                "min" => builtin(self, b, B::Float(F::Min), &[recv_ty], recv_ty, recv),
+                "max" => builtin(self, b, B::Float(F::Max), &[recv_ty], recv_ty, recv),
+                "floor" => builtin(self, b, B::Float(F::Floor), &[], recv_ty, recv),
+                "ceil" => builtin(self, b, B::Float(F::Ceil), &[], recv_ty, recv),
+                "round" => builtin(self, b, B::Float(F::Round), &[], recv_ty, recv),
+                "trunc" => builtin(self, b, B::Float(F::Trunc), &[], recv_ty, recv),
+                "sqrt" => builtin(self, b, B::Float(F::Sqrt), &[], recv_ty, recv),
+                "is_nan" => builtin(self, b, B::Float(F::IsNan), &[], bool_ty, recv),
+                "is_infinite" => builtin(self, b, B::Float(F::IsInfinite), &[], bool_ty, recv),
+                "is_finite" => builtin(self, b, B::Float(F::IsFinite), &[], bool_ty, recv),
+                "total_eq" => builtin(self, b, B::Float(F::TotalEq), &[recv_ty], bool_ty, recv),
+                "to_bits" => {
+                    let bits_ty = self.intern(Type::BitVec(ft.bitvec_type()));
+                    builtin(self, b, B::Float(F::ToBits), &[], bits_ty, recv)
+                }
+                "to_f8" => {
+                    let f8_ty = self.intern(Type::Float(FT::F8));
+                    builtin(self, b, B::Float(F::Cast(FT::F8)), &[], f8_ty, recv)
+                }
+                "to_f16" => {
+                    let f16_ty = self.intern(Type::Float(FT::F16));
+                    builtin(self, b, B::Float(F::Cast(FT::F16)), &[], f16_ty, recv)
+                }
+                "to_f32" => {
+                    let f32_ty = self.intern(Type::Float(FT::F32));
+                    builtin(self, b, B::Float(F::Cast(FT::F32)), &[], f32_ty, recv)
+                }
+                "to_f64" => {
+                    let f64_ty = self.intern(Type::Float(FT::F64));
+                    builtin(self, b, B::Float(F::Cast(FT::F64)), &[], f64_ty, recv)
+                }
+                "to_int" => builtin(self, b, B::Float(F::ToInt), &[], int, recv),
+                _ => err(method.span, format!("{} has no method {name}", self.show(recv_ty))),
+            };
         }
         match (self.program.ty(recv_ty).clone(), name) {
             (Type::Set(_) | Type::Map(..) | Type::Seq(_), "len") => {
@@ -4160,6 +4275,34 @@ impl<'a> Lowerer<'a> {
             let ty = if comparison { self.bool_ty() } else { l.ty };
             return Ok(self.bv(op, vec![l, r], ty, span));
         }
+        if matches!(self.program.ty(l.ty), Type::Float(_)) {
+            use ir::float::FloatOp as F;
+            let bool_ty = self.bool_ty();
+            let (fop, ty) = match op {
+                BinaryOp::Add => (F::Add, l.ty),
+                BinaryOp::Sub => (F::Sub, l.ty),
+                BinaryOp::Mul => (F::Mul, l.ty),
+                BinaryOp::Div => (F::Div, l.ty),
+                BinaryOp::Rem => (F::Rem, l.ty),
+                BinaryOp::Eq => (F::Eq, bool_ty),
+                BinaryOp::Ne => (F::Ne, bool_ty),
+                BinaryOp::Lt => (F::Lt, bool_ty),
+                BinaryOp::Le => (F::Le, bool_ty),
+                BinaryOp::Gt => (F::Gt, bool_ty),
+                BinaryOp::Ge => (F::Ge, bool_ty),
+                _ => {
+                    return err(
+                        span,
+                        format!("`{}` doesn't apply to a {}", op.text(), self.show(l.ty)),
+                    );
+                }
+            };
+            return Ok(self.mk(
+                ir::ExprKind::Builtin(ir::Builtin::Float(fop), vec![l, r]),
+                ty,
+                span,
+            ));
+        }
         if matches!(self.program.ty(l.ty), Type::Char | Type::String) {
             match op {
                 BinaryOp::Eq => {
@@ -4273,6 +4416,12 @@ impl<'a> Lowerer<'a> {
         let used_ctor = |p: &ast::Path| matches!(p.segments.as_slice(), [name] if self.used_ctor(b, &name.text));
         match &e.kind {
             ExprKind::Path(p) => p.text() == "None" || used_ctor(p),
+            ExprKind::Float(raw) => {
+                !raw.ends_with("f8")
+                    && !raw.ends_with("f16")
+                    && !raw.ends_with("f32")
+                    && !raw.ends_with("f64")
+            }
             ExprKind::Struct { path, .. } => used_ctor(path),
             ExprKind::Set(items) | ExprKind::Seq(items) => {
                 items.iter().all(|item| self.needs_context(b, item))
@@ -4674,6 +4823,17 @@ impl<'a> Lowerer<'a> {
                 let literal_ty = self.intern(Type::BitVec(value.ty()));
                 self.expect_ty(literal_ty, ty, span)?;
                 Ok(ir::Pattern::BitVec(value))
+            }
+            PatternKind::Float(raw) => {
+                let default_ty = match self.program.ty(ty) {
+                    Type::Float(ft) => *ft,
+                    _ => ir::float::FloatType::F64,
+                };
+                let value = ir::float::parse_literal(raw, default_ty)
+                    .map_err(|m| Diagnostic::new(span, m))?;
+                let literal_ty = self.intern(Type::Float(value.ty));
+                self.expect_ty(literal_ty, ty, span)?;
+                Ok(ir::Pattern::Float(value))
             }
             PatternKind::Char(c) => {
                 let char_ty = self.char_ty();
@@ -6720,6 +6880,7 @@ fn names_in_inner<'e>(e: &'e Expr, out: &mut HashSet<&'e str>) {
         ExprKind::Bool(_)
         | ExprKind::Int(_)
         | ExprKind::BitVec(_)
+        | ExprKind::Float(_)
         | ExprKind::Char(_)
         | ExprKind::Str(_)
         | ExprKind::Hole
@@ -6860,6 +7021,7 @@ fn strip_expr_spans_inner(e: &mut ir::Expr) {
         ir::ExprKind::Bool(_)
         | ir::ExprKind::Int(_)
         | ir::ExprKind::BitVec(_)
+        | ir::ExprKind::Float(_)
         | ir::ExprKind::Char(_)
         | ir::ExprKind::Str(_)
         | ir::ExprKind::Atom(_, _)

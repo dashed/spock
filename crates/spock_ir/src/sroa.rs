@@ -244,6 +244,7 @@ fn state_used_as_domain_type(program: &Program) -> bool {
                 | Type::Nat
                 | Type::Range { .. }
                 | Type::BitVec(_)
+                | Type::Float(_)
                 | Type::Char
                 | Type::String => {}
             }
@@ -890,6 +891,7 @@ impl<'a> StateRewriteCtx<'a> {
             ExprKind::Bool(_)
             | ExprKind::Int(_)
             | ExprKind::BitVec(_)
+            | ExprKind::Float(_)
             | ExprKind::Char(_)
             | ExprKind::Str(_)
             | ExprKind::Atom(..)
@@ -1609,6 +1611,7 @@ fn collect_bound_locals_pat(p: &Pattern, out: &mut Vec<LocalId>) {
         | Pattern::Int(_)
         | Pattern::Atom(..)
         | Pattern::BitVec(_)
+        | Pattern::Float(_)
         | Pattern::Char(_)
         | Pattern::Str(_) => {}
     }
@@ -2449,6 +2452,7 @@ impl<'a> Reducer<'a> {
             ExprKind::Bool(_)
             | ExprKind::Int(_)
             | ExprKind::BitVec(_)
+            | ExprKind::Float(_)
             | ExprKind::Char(_)
             | ExprKind::Str(_)
             | ExprKind::Atom(..)
@@ -2549,6 +2553,7 @@ fn expr_is_pure(e: &Expr) -> bool {
         ExprKind::Bool(_)
         | ExprKind::Int(_)
         | ExprKind::BitVec(_)
+        | ExprKind::Float(_)
         | ExprKind::Char(_)
         | ExprKind::Str(_)
         | ExprKind::Atom(..)

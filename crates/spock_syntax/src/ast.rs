@@ -391,6 +391,7 @@ pub enum ExprKind {
     Bool(bool),
     Int(i64),
     BitVec(String),
+    Float(String),
     Char(char),
     Str(String),
     /// A name: a local, a constant, a function, a constructor, `State::init`.
@@ -589,6 +590,7 @@ pub enum PatternKind {
     Path(Path),
     Int(i64),
     BitVec(String),
+    Float(String),
     Char(char),
     Str(String),
     Bool(bool),
@@ -734,6 +736,7 @@ fn drain_expr(work: &mut Vec<DropNode>, kind: ExprKind) {
         ExprKind::Bool(_)
         | ExprKind::Int(_)
         | ExprKind::BitVec(_)
+        | ExprKind::Float(_)
         | ExprKind::Char(_)
         | ExprKind::Str(_)
         | ExprKind::Path(_)
@@ -855,6 +858,7 @@ fn drop_iter(first: DropNode) {
                 | PatternKind::Path(_)
                 | PatternKind::Int(_)
                 | PatternKind::BitVec(_)
+                | PatternKind::Float(_)
                 | PatternKind::Char(_)
                 | PatternKind::Str(_)
                 | PatternKind::Bool(_) => {}
@@ -884,6 +888,7 @@ impl Drop for Expr {
             ExprKind::Bool(_)
                 | ExprKind::Int(_)
                 | ExprKind::BitVec(_)
+                | ExprKind::Float(_)
                 | ExprKind::Char(_)
                 | ExprKind::Str(_)
                 | ExprKind::Path(_)
@@ -919,6 +924,7 @@ impl Drop for Pattern {
                 | PatternKind::Path(_)
                 | PatternKind::Int(_)
                 | PatternKind::BitVec(_)
+                | PatternKind::Float(_)
                 | PatternKind::Char(_)
                 | PatternKind::Str(_)
                 | PatternKind::Bool(_)

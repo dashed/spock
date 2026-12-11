@@ -103,6 +103,7 @@ impl Lowerer<'_> {
                     | Type::Int
                     | Type::Range { .. }
                     | Type::BitVec(_)
+                    | Type::Float(_)
                     | Type::Char
                     | Type::String => {}
                 }
@@ -115,6 +116,7 @@ impl Lowerer<'_> {
                 | Type::Int
                 | Type::Range { .. }
                 | Type::BitVec(_)
+                | Type::Float(_)
                 | Type::Char
                 | Type::String => current,
                 Type::Def(id) => match self.option_inner.get(&id).copied() {

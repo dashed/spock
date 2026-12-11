@@ -136,13 +136,15 @@ model m {
 "#;
     let program = load(src, "m");
     let trace_json = concat!(
-        r#"{"state": {"msg": "ok", "ch": "a"}}"#, "\n",
-        r#"{"action": "State::push", "args": ["🖖"], "state": {"msg": "ok🖖", "ch": "🖖"}}"#, "\n",
+        r#"{"state": {"msg": "ok", "ch": "a"}}"#,
+        "\n",
+        r#"{"action": "State::push", "args": ["🖖"], "state": {"msg": "ok🖖", "ch": "🖖"}}"#,
+        "\n",
     );
-    let trace = spock_types::trace(&program, "trace.json", trace_json)
-        .unwrap_or_else(|e| panic!("trace parse failed: {}", e[0].render("trace.json", trace_json)));
-    let report =
-        spock_engine::validate(&program, &trace, &spock_engine::trace::Options::default());
+    let trace = spock_types::trace(&program, "trace.json", trace_json).unwrap_or_else(|e| {
+        panic!("trace parse failed: {}", e[0].render("trace.json", trace_json))
+    });
+    let report = spock_engine::validate(&program, &trace, &spock_engine::trace::Options::default());
     assert!(
         matches!(report.outcome, spock_engine::trace::Outcome::Matches { .. }),
         "unexpected: {report:?}"

@@ -326,6 +326,7 @@ impl<'p> MaskAnalyzer<'p> {
             | ExprKind::Atom(_, _)
             | ExprKind::Local(_)
             | ExprKind::BitVec(_)
+            | ExprKind::Float(_)
             | ExprKind::Char(_)
             | ExprKind::Str(_) => {}
             ExprKind::Unary(op, e) => {
@@ -369,6 +370,7 @@ impl<'p> MaskAnalyzer<'p> {
                         | Builtin::Subsets
                         | Builtin::Maps
                         | Builtin::BitVec(_)
+                        | Builtin::Float(spock_ir::float::FloatOp::ToInt)
                         | Builtin::Text(spock_ir::TextOp::StrIndex | spock_ir::TextOp::StrSlice)
                 ) {
                     *can_err = true;

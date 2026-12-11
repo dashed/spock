@@ -12,6 +12,8 @@ pub enum Tok {
     Int(u64),
     /// An unchecked fixed-width literal, retaining the digits and exact suffix.
     BitVec(String),
+    /// A floating-point literal (`1.5`, `1.5f32`, `1e-3f64`, `0f8`).
+    Float(String),
     /// A Unicode scalar character literal (`'a'`, `'🖖'`, `'\u{1F596}'`).
     Char(char),
     /// A UTF-8 string literal (`"hello 🖖"`).
@@ -93,6 +95,8 @@ macro_rules! puncts {
             Int(u64),
             #[regex("[0-9][0-9_]*[iu](8|16|32|64)", bitvec)]
             BitVec(String),
+            #[regex(r"[0-9][0-9_]*\.[0-9][0-9_]*([eE][+-]?[0-9][0-9_]*)?(f8|f16|f32|f64)?|[0-9][0-9_]*[eE][+-]?[0-9][0-9_]*(f8|f16|f32|f64)?|[0-9][0-9_]*(f8|f16|f32|f64)", float_lit)]
+            Float(String),
             #[token("'", char_lit)]
             Char(char),
             #[token("\"", string_lit)]
@@ -185,6 +189,14 @@ fn bitvec(lexer: &mut Lexer<Lexeme>) -> Result<String, Problem> {
     Ok(lexer.slice().to_owned())
 }
 
+fn float_lit(lexer: &mut Lexer<Lexeme>) -> Result<String, Problem> {
+    if lexer.remainder().starts_with(|c: char| c.is_ascii_alphanumeric() || c == '_') {
+        lexer.bump(1);
+        return Err(Problem::NumberRunsIntoName);
+    }
+    Ok(lexer.slice().to_owned())
+}
+
 /// Decodes one escape sequence starting right after `\`, returning `(decoded_char, bytes_consumed)`.
 fn decode_escape(rest: &str) -> Result<(char, usize), Problem> {
     let mut chars = rest.chars();
@@ -217,7 +229,9 @@ fn decode_escape(rest: &str) -> Result<(char, usize), Problem> {
             }
             let close = after_u.find('}').ok_or(Problem::InvalidUnicodeEscape)?;
             let digits = &after_u[1..close];
-            if digits.is_empty() || digits.len() > 6 || !digits.bytes().all(|b| b.is_ascii_hexdigit())
+            if digits.is_empty()
+                || digits.len() > 6
+                || !digits.bytes().all(|b| b.is_ascii_hexdigit())
             {
                 return Err(Problem::InvalidUnicodeEscape);
             }
@@ -337,6 +351,7 @@ pub fn lex(source: &str) -> Result<Vec<Token>, Diagnostic> {
             },
             Ok(Lexeme::Int(value)) => Tok::Int(value),
             Ok(Lexeme::BitVec(raw)) => Tok::BitVec(raw),
+            Ok(Lexeme::Float(raw)) => Tok::Float(raw),
             Ok(Lexeme::Char(ch)) => Tok::Char(ch),
             Ok(Lexeme::Str(s)) => Tok::Str(s),
             Ok(Lexeme::Punct(punct)) => Tok::Punct(punct),
@@ -381,6 +396,7 @@ impl Tok {
             Tok::Ident(name) => format!("`{name}`"),
             Tok::Int(n) => format!("`{n}`"),
             Tok::BitVec(raw) => format!("`{raw}`"),
+            Tok::Float(raw) => format!("`{raw}`"),
             Tok::Char(c) => format!("`{c:?}`"),
             Tok::Str(s) => format!("`{s:?}`"),
             Tok::Keyword(k) => format!("`{}`", k.text()),

@@ -353,6 +353,7 @@ fn builtin_name(builtin: &ir::Builtin) -> &str {
         B::Max => "max",
         B::ToNat => "to_nat",
         B::BitVec(_) => "fixed-width",
+        B::Float(_) => "float",
         B::Text(_) => "text",
     }
 }

@@ -277,6 +277,7 @@ fn walk_expr(expr: &Expr, spans: &mut HashSet<(u32, u32)>) {
         ast::ExprKind::Bool(_)
         | ast::ExprKind::Int(_)
         | ast::ExprKind::BitVec(_)
+        | ast::ExprKind::Float(_)
         | ast::ExprKind::Char(_)
         | ast::ExprKind::Str(_)
         | ast::ExprKind::Path(_)

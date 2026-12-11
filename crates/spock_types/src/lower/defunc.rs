@@ -74,11 +74,8 @@ impl<'a> Lowerer<'a> {
         for (i, &pt) in params.iter().enumerate() {
             apply_locals.push(ir::Local { name: format!("__p{i}"), ty: pt, span: ir_span });
         }
-        let placeholder_body = ir::Expr {
-            kind: ir::ExprKind::Local(LocalId(0)),
-            ty: ret,
-            span: ir_span,
-        };
+        let placeholder_body =
+            ir::Expr { kind: ir::ExprKind::Local(LocalId(0)), ty: ret, span: ir_span };
         let apply_fn = FnId(self.program.fns.len() as u32);
         self.program.fns.push(ir::Function {
             name: format!("__apply_{idx}"),
@@ -118,7 +115,8 @@ impl<'a> Lowerer<'a> {
         want: Option<Ty>,
         span: Span,
     ) -> R<ir::Expr> {
-        let want_sig = want.and_then(|w| self.fn_type_index(w)).map(|i| self.fn_types[i].sig.clone());
+        let want_sig =
+            want.and_then(|w| self.fn_type_index(w)).map(|i| self.fn_types[i].sig.clone());
 
         if let Some(ref sig) = want_sig
             && sig.params.len() != params.len()
@@ -378,11 +376,8 @@ impl<'a> Lowerer<'a> {
                 match_arms
             };
 
-            let scrutinee = ir::Expr {
-                kind: ir::ExprKind::Local(LocalId(0)),
-                ty: entry.ty,
-                span: ir_span,
-            };
+            let scrutinee =
+                ir::Expr { kind: ir::ExprKind::Local(LocalId(0)), ty: entry.ty, span: ir_span };
             let func = &mut self.program.fns[apply_fn.index()];
             func.locals = locals;
             func.body = ir::Expr {
@@ -402,6 +397,7 @@ fn remap_expr(e: &mut ir::Expr, map: &[LocalId]) {
         | K::Atom(_, _)
         | K::Const(_)
         | K::BitVec(_)
+        | K::Float(_)
         | K::Char(_)
         | K::Str(_) => {}
         K::Local(id) => *id = map[id.index()],
@@ -495,7 +491,14 @@ fn remap_domain(d: &mut ir::Domain, map: &[LocalId]) {
 fn remap_pattern(p: &mut ir::Pattern, map: &[LocalId]) {
     use ir::Pattern as P;
     match p {
-        P::Wild | P::Bool(_) | P::Int(_) | P::Atom(_, _) | P::BitVec(_) | P::Char(_) | P::Str(_) => {}
+        P::Wild
+        | P::Bool(_)
+        | P::Int(_)
+        | P::Atom(_, _)
+        | P::BitVec(_)
+        | P::Float(_)
+        | P::Char(_)
+        | P::Str(_) => {}
         P::Bind(id) => *id = map[id.index()],
         P::Ctor(_, _, ps) | P::Tuple(ps) | P::Or(ps) => {
             for sub in ps {

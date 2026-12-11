@@ -521,11 +521,14 @@ impl<'a> Annotator<'a> {
     fn pattern(&mut self, p: &'a Pattern) -> Result<(), Diagnostic> {
         match &p.kind {
             PatternKind::Int(n) if *n < 0 => self.unary(p.span, Punct::Minus)?,
-            PatternKind::BitVec(raw) if raw.starts_with('-') => self.unary(p.span, Punct::Minus)?,
+            PatternKind::BitVec(raw) | PatternKind::Float(raw) if raw.starts_with('-') => {
+                self.unary(p.span, Punct::Minus)?
+            }
             PatternKind::Wild
             | PatternKind::Path(_)
             | PatternKind::Int(_)
             | PatternKind::BitVec(_)
+            | PatternKind::Float(_)
             | PatternKind::Char(_)
             | PatternKind::Str(_)
             | PatternKind::Bool(_) => {}
@@ -563,7 +566,7 @@ impl<'a> Annotator<'a> {
                     self.unary(e.span, Punct::Minus)?;
                 }
             }
-            ExprKind::BitVec(raw) => {
+            ExprKind::BitVec(raw) | ExprKind::Float(raw) => {
                 if raw.starts_with('-') {
                     self.unary(e.span, Punct::Minus)?;
                 }

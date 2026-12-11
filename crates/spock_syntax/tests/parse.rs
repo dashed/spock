@@ -27,7 +27,7 @@ fn sexp(e: &Expr) -> String {
     match &e.kind {
         ExprKind::Bool(b) => b.to_string(),
         ExprKind::Int(n) => n.to_string(),
-        ExprKind::BitVec(raw) => raw.clone(),
+        ExprKind::BitVec(raw) | ExprKind::Float(raw) => raw.clone(),
         ExprKind::Char(c) => format!("{c:?}"),
         ExprKind::Str(s) => format!("{s:?}"),
         ExprKind::Path(p) => p.text(),

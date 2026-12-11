@@ -1811,6 +1811,7 @@ impl<'a> Lowerer<'a> {
             K::Bool(_)
             | K::Int(_)
             | K::BitVec(_)
+            | K::Float(_)
             | K::Char(_)
             | K::Str(_)
             | K::Atom(_, _)

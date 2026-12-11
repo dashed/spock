@@ -44,10 +44,12 @@ pub enum Kind {
     BitVec = 6,
     /// A UTF-8 string: `[byte_len, packed_le_u64s...]`.
     String = 7,
+    /// A sized floating-point scalar: `[type_code, canonical_bits]`.
+    Float = 8,
 }
 
 impl Kind {
-    const ALL: [Kind; 8] = [
+    const ALL: [Kind; 9] = [
         Kind::Big,
         Kind::Data,
         Kind::Tuple,
@@ -56,6 +58,7 @@ impl Kind {
         Kind::Map,
         Kind::BitVec,
         Kind::String,
+        Kind::Float,
     ];
 
     pub fn tag(self) -> Tag {
@@ -68,6 +71,7 @@ impl Kind {
             Kind::Map => Tag::Map,
             Kind::BitVec => Tag::BitVec,
             Kind::String => Tag::String,
+            Kind::Float => Tag::Float,
         }
     }
 }
