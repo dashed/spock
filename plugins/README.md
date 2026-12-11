@@ -1,27 +1,27 @@
-# Spock ecosystem plugins
+# Spock Ecosystem Plugins
 
-Publishable packages bridging each ecosystem's test framework to `spock trace`, organized as `./plugins/<pkg-registry>/<pkg-name>/` with natural, ecosystem-idiomatic package names.
+Publishable ecosystem packages organized by package registry (`plugins/<registry>/<package>/`). Each registry shares a zero- or minimal-dependency core trace library plus thin, idiomatic test-framework adapters, strict coverage defaults, rich `why:` + `trace:` failure diagnostics, and standalone runnable passing & failing examples (`examples/stock_ledger/`).
 
-| Registry | Package | Directory | Framework |
+| Registry | Package | Path | Description |
 | --- | --- | --- | --- |
-| `npm` | `jest-spock` | [`npm/jest-spock`](npm/jest-spock/) | Jest (JS/TS) |
-| `pypi` | `pytest-spock` | [`pypi/pytest-spock`](pypi/pytest-spock/) | pytest (Python) |
-| `go` | `github.com/leostera/spock/plugins/go/spocktest` | [`go/spocktest`](go/spocktest/) | Go `testing` |
-| `rubygems` | `minitest-spock` | [`rubygems/minitest-spock`](rubygems/minitest-spock/) | Minitest (Ruby) |
-| `hexpm` | `spock` | [`hexpm/spock`](hexpm/spock/) | Shared BEAM core + Erlang (`?SPOCK`, `:telemetry`) |
+| `hexpm` | `spock` | [`hexpm/spock`](hexpm/spock/) | Shared BEAM core + Erlang (`?SPOCK`, `:telemetry`, `gen_event`) |
 | `hexpm` | `ex_unit_spock` | [`hexpm/ex_unit_spock`](hexpm/ex_unit_spock/) | Elixir ExUnit (`use Spock`, `@spock`, `:telemetry`) |
 | `hexpm` | `gleeunit_spock` | [`hexpm/gleeunit_spock`](hexpm/gleeunit_spock/) | Gleam (`use <- spock.expect(...)`, Erlang & JS) |
-| `swiftpm` | `xctest-spock` (`XCTestSpock`, `SpockTrace`) | [`swiftpm/xctest-spock`](swiftpm/xctest-spock/) | XCTest / Swift Testing (Swift) |
-| `nuget` | `Spock.Xunit` | [`nuget/Spock.Xunit`](nuget/Spock.Xunit/) | xUnit (C# / .NET) |
-| `maven` | `dev.leostera.spock:spock-junit5` | [`maven/spock-junit5`](maven/spock-junit5/) | JUnit 5 (Kotlin / JVM) |
+| `go` | `spocktest` | [`go/spocktest`](go/spocktest/) | Go `testing` + `log/slog` (`spocktest.Expect`, `t.Cleanup`) |
+| `pypi` | `spock-trace` | [`pypi/spock-trace`](pypi/spock-trace/) | Shared pure-Python core (`logging`, `structlog`, OTel, `contextvars`) |
+| `pypi` | `pytest-spock` | [`pypi/pytest-spock`](pypi/pytest-spock/) | pytest plugin (`@pytest.mark.spock`, `spock` fixture) |
+| `npm` | `spock-trace` | [`npm/spock-trace`](npm/spock-trace/) | Shared JS/TS core (`diagnostics_channel`, `EventEmitter`, OTel) |
+| `npm` | `jest-spock` | [`npm/jest-spock`](npm/jest-spock/) | Jest matcher & lifecycle adapter (`toConformTo`, `spockTest`) |
+| `rubygems` | `spock-trace` | [`rubygems/spock-trace`](rubygems/spock-trace/) | Shared pure-Ruby core (`Logger`, `ActiveSupport::Notifications`) |
+| `rubygems` | `minitest-spock` | [`rubygems/minitest-spock`](rubygems/minitest-spock/) | Minitest adapter (`assert_spock`, `expect_spock`) |
+| `swiftpm` | `xctest-spock` | [`swiftpm/xctest-spock`](swiftpm/xctest-spock/) | Multi-product SwiftPM package (`SpockTrace`, `SpockLogging`, `XCTestSpock`) |
+| `nuget` | `Spock.Trace` | [`nuget/Spock.Trace`](nuget/Spock.Trace/) | Shared .NET 8 core (`ActivityListener`, `ILogger`) |
+| `nuget` | `Spock.Xunit` | [`nuget/Spock.Xunit`](nuget/Spock.Xunit/) | xUnit adapter (`SpockAssert.Conforms`, `SpockCoverageFixture`) |
+| `maven` | `spock-trace` | [`maven/spock-trace`](maven/spock-trace/) | Shared Kotlin/JVM core (SLF4J, OTel, Coroutines) |
+| `maven` | `spock-junit5` | [`maven/spock-junit5`](maven/spock-junit5/) | JUnit 5 Extension (`@SpockSpec`, `SpockExtension`) |
 
-Existing published packages under `npm/` (`vitest-spock`, `tear-spock`) and `crates/` (`tear_spock`, etc.) can migrate into `./plugins/npm/*` and `./plugins/crates/*` alongside these once the release workflow is updated.
+## Requirements
 
-## Shared contract
+All packages execute `spock trace <spec> - --json` against the `spock` CLI (found via `SPOCK_BIN` or `PATH`) and validate the v1 JSON report and exit codes (`0`, `12`, `13`, `14`, `16`, `150`).
 
-Every plugin provides:
-
-- **Snapshot-on-record `Trace` builder** (`init`, `step`, `observe`, `to_ndjson`) decoupled from any demo domain.
-- **Native `spock` CLI discovery** (`spock_bin` option → `SPOCK_BIN` → `PATH`, plus vendored `spock-cli` for npm).
-- **Strict v1 JSON report & exit-code validation** (`0/matches`, `12/invariant`, `13/step_property`, `14/diverges`, `16/coverage`, `150/error`), separating transport/protocol errors from model verdicts.
-- **Coverage gates** (`--require-all-actions`, `--require-actions`, `--require-all-fields`, `--require-fields`, `--max-stutters`) and suite-level coverage tracking.
+See [`.github/workflows/plugins.yml`](../.github/workflows/plugins.yml) for the exact CI commands per ecosystem.

@@ -123,7 +123,7 @@ jobs:
         with:
           name: spock-linux-x64
           path: ${{ runner.temp }}/spock-bin
-      - name: Run Go spocktest plugin tests
+      - name: Run Go spocktest plugin + example tests
         working-directory: plugins/go/spocktest
         env:
           SPOCK_BIN: ${{ runner.temp }}/spock-bin/spock
@@ -146,6 +146,7 @@ jobs:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
+      - uses: astral-sh/setup-uv@v5
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"
@@ -153,16 +154,16 @@ jobs:
         with:
           name: spock-linux-x64
           path: ${{ runner.temp }}/spock-bin
-      - name: Run pytest-spock plugin tests
-        working-directory: plugins/pypi/pytest-spock
+      - name: Run Python spock-trace, pytest-spock, and example tests
         env:
           SPOCK_BIN: ${{ runner.temp }}/spock-bin/spock
         run: |
           set -euo pipefail
           chmod +x "$SPOCK_BIN"
-          python3 -m venv .venv
-          .venv/bin/pip install -q -e .
-          .venv/bin/pytest -v
+          (cd plugins/pypi/spock-trace && uv run pytest -v && uv build)
+          (cd plugins/pypi/pytest-spock && uv run pytest -v && uv build)
+          (cd plugins/pypi/pytest-spock/examples/stock_ledger && uv run pytest -v)
+          (cd plugins/pypi/pytest-spock/examples/stock_ledger && ! SPOCK_FAILING_EXAMPLES=1 uv run pytest -v tests/test_failing_examples.py)
 
   js:
     needs: [build-spock]
@@ -179,8 +180,7 @@ jobs:
         with:
           name: spock-linux-x64
           path: ${{ runner.temp }}/spock-bin
-      - name: Run jest-spock plugin tests
-        working-directory: plugins/npm/jest-spock
+      - name: Run JS/TS spock-trace, jest-spock, and example tests
         env:
           SPOCK_BIN: ${{ runner.temp }}/spock-bin/spock
           SPOCK_CACHE_DIR: ${{ runner.temp }}/spock-cache
@@ -188,10 +188,10 @@ jobs:
         run: |
           set -euo pipefail
           chmod +x "$SPOCK_BIN"
-          npm install --package-lock=false --no-audit --no-fund
-          npm run typecheck
-          npm test
-          npm pack --dry-run
+          (cd plugins/npm/spock-trace && npm install --package-lock=false --no-audit --no-fund && npm run typecheck && npm test && npm pack --dry-run)
+          (cd plugins/npm/spock-trace/examples/stock_ledger && npm install --package-lock=false --no-audit --no-fund && npm test && ! npm run test:failing)
+          (cd plugins/npm/jest-spock && npm install --package-lock=false --no-audit --no-fund && npm run typecheck && npm test && npm pack --dry-run)
+          (cd plugins/npm/jest-spock/examples/stock_ledger && npm install --package-lock=false --no-audit --no-fund && npm test && ! npm run test:failing)
 
   ruby:
     needs: [build-spock]
@@ -208,15 +208,16 @@ jobs:
         with:
           name: spock-linux-x64
           path: ${{ runner.temp }}/spock-bin
-      - name: Run Ruby minitest-spock gem tests and build
-        working-directory: plugins/rubygems/minitest-spock
+      - name: Run Ruby spock-trace, minitest-spock, and example tests
         env:
           SPOCK_BIN: ${{ runner.temp }}/spock-bin/spock
         run: |
           set -euo pipefail
           chmod +x "$SPOCK_BIN"
-          ruby -Ilib test/minitest_spock_test.rb
-          gem build minitest-spock.gemspec
+          (cd plugins/rubygems/spock-trace && rake test && gem build spock-trace.gemspec)
+          (cd plugins/rubygems/minitest-spock && rake test && gem build minitest-spock.gemspec)
+          (cd plugins/rubygems/minitest-spock/examples/stock_ledger && ruby -I../../../spock-trace/lib -I../../lib test/stock_ledger_test.rb)
+          (cd plugins/rubygems/minitest-spock/examples/stock_ledger && ! SPOCK_FAILING_EXAMPLES=1 ruby -I../../../spock-trace/lib -I../../lib test/failing_examples_test.rb)
 
   kotlin:
     needs: [build-spock]
@@ -237,14 +238,16 @@ jobs:
         with:
           name: spock-linux-x64
           path: ${{ runner.temp }}/spock-bin
-      - name: Build and test Kotlin spock-junit5 Maven library
-        working-directory: plugins/maven/spock-junit5
+      - name: Build and test Kotlin spock-trace, spock-junit5, and examples
         env:
           SPOCK_BIN: ${{ runner.temp }}/spock-bin/spock
         run: |
           set -euo pipefail
           chmod +x "$SPOCK_BIN"
-          gradle test
+          (cd plugins/maven/spock-trace && gradle test build publishToMavenLocal --no-daemon)
+          (cd plugins/maven/spock-junit5 && gradle test build publishToMavenLocal --no-daemon)
+          (cd plugins/maven/examples/stock_ledger && gradle test --no-daemon)
+          (cd plugins/maven/examples/stock_ledger && ! SPOCK_FAILING_EXAMPLES=1 gradle test --no-daemon)
 
   csharp:
     needs: [build-spock]
@@ -258,8 +261,8 @@ jobs:
         with:
           name: spock-linux-x64
           path: ${{ runner.temp }}/spock-bin
-      - name: Install .NET 8 SDK and run Spock.Xunit NuGet tests & pack
-        working-directory: plugins/nuget/Spock.Xunit
+      - name: Install .NET 8 SDK and run Spock.Trace, Spock.Xunit, and example tests
+        working-directory: plugins/nuget
         env:
           SPOCK_BIN: ${{ runner.temp }}/spock-bin/spock
           DOTNET_SKIP_FIRST_TIME_EXPERIENCE: "1"
@@ -273,8 +276,12 @@ jobs:
           export DOTNET_ROOT="$RUNNER_TEMP/dotnet"
           export PATH="$DOTNET_ROOT:$PATH"
           dotnet --version
-          dotnet test tests/Spock.Xunit.Tests/Spock.Xunit.Tests.csproj --disable-build-servers
-          dotnet pack src/Spock.Xunit/Spock.Xunit.csproj -c Release --disable-build-servers
+          dotnet test Spock.Trace/tests/Spock.Trace.Tests/Spock.Trace.Tests.csproj --disable-build-servers
+          dotnet pack Spock.Trace/src/Spock.Trace/Spock.Trace.csproj -c Release --disable-build-servers
+          dotnet test Spock.Xunit/tests/Spock.Xunit.Tests/Spock.Xunit.Tests.csproj --disable-build-servers
+          dotnet pack Spock.Xunit/src/Spock.Xunit/Spock.Xunit.csproj -c Release --disable-build-servers
+          dotnet test Spock.Xunit/examples/stock_ledger/StockLedger.Example.csproj --disable-build-servers
+          ! SPOCK_FAILING_EXAMPLES=1 dotnet test Spock.Xunit/examples/stock_ledger/StockLedger.Example.csproj --filter "FullyQualifiedName~FailingExamplesTests" --disable-build-servers
 
   swift:
     runs-on: macos-15
@@ -286,12 +293,14 @@ jobs:
       - uses: dtolnay/rust-toolchain@df2a88e9fe4098bad09cb42c3dec7187f15861fc # master
         with:
           toolchain: "1.100.1"
-      - name: Build spock for macOS and run Swift xctest-spock XCTest tests
+      - name: Build spock for macOS and run Swift xctest-spock + example tests
         run: |
           set -euo pipefail
           cargo build --release -p spock-cli --locked
-          SPOCK_BIN="$PWD/target/release/spock" \
-            swift test --package-path plugins/swiftpm/xctest-spock --enable-xctest --disable-swift-testing
+          export SPOCK_BIN="$PWD/target/release/spock"
+          swift test --package-path plugins/swiftpm/xctest-spock --enable-xctest --disable-swift-testing
+          swift test --package-path plugins/swiftpm/xctest-spock/examples/stock_ledger --enable-xctest --disable-swift-testing
+          ! SPOCK_FAILING_EXAMPLES=1 swift test --package-path plugins/swiftpm/xctest-spock/examples/stock_ledger --enable-xctest --disable-swift-testing --filter FailingExamplesTests
 
   plugins:
     needs: [beam, go, python, js, ruby, kotlin, csharp, swift]
