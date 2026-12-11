@@ -1,4 +1,4 @@
-"""Subprocess transport and v1 JSON report validator for `spock trace`."""
+"""Subprocess transport, strict coverage defaults, and rich v1 JSON diagnostics."""
 
 from __future__ import annotations
 
@@ -23,6 +23,8 @@ EXIT_FOR_KIND: Mapping[str, int] = {
     "error": 150,
 }
 
+_MAX_MISSES_SHOWN = 5
+
 
 class SpockProtocolError(RuntimeError):
     """Missing binary, timeout, or invalid `spock trace` JSON/exit protocol."""
@@ -44,6 +46,81 @@ class TraceCoverage:
     stutters: int
 
 
+def _compact_json(value: Any) -> str:
+    return json.dumps(value, separators=(",", ":"))
+
+
+def _format_behavior(
+    steps: Sequence[Mapping[str, Any]],
+    fail_line: int | None,
+    tag: str,
+    observed_fail_step: Mapping[str, Any] | None = None,
+) -> str:
+    if not steps and observed_fail_step is None:
+        return ""
+    lines = ["\n\n  trace:"]
+    has_fail = False
+    for step in steps:
+        raw_line = step.get("line")
+        ln = raw_line if isinstance(raw_line, int) and not isinstance(raw_line, bool) else 0
+        raw_action = step.get("action")
+        act = raw_action if isinstance(raw_action, str) and raw_action else "init"
+        state_json = _compact_json(step.get("state", {}))
+        marker = ""
+        if fail_line is not None and ln == fail_line:
+            has_fail = True
+            marker = f"  <-- {tag}"
+        lines.append(f"\n    {ln:2d}  {act:<18} {state_json}{marker}")
+    if fail_line is not None and fail_line > 0 and not has_fail:
+        if isinstance(observed_fail_step, Mapping):
+            raw_action = observed_fail_step.get("action")
+            act = raw_action if isinstance(raw_action, str) and raw_action else "init"
+            state_json = _compact_json(observed_fail_step.get("state", {}))
+            lines.append(f"\n    {fail_line:2d}  x {act:<16} {state_json}  <-- {tag}")
+        else:
+            lines.append(f"\n    {fail_line:2d}  x {tag}")
+    return "".join(lines)
+
+
+def _format_misses(misses: Sequence[Any]) -> str:
+    if not misses:
+        return ""
+    out = ["\n\n  why:"]
+    for miss in misses[:_MAX_MISSES_SHOWN]:
+        if not isinstance(miss, Mapping):
+            out.append(f"\n    {_compact_json(miss)}")
+            continue
+        why = miss.get("why")
+        if not isinstance(why, Mapping):
+            out.append(f"\n    {_compact_json(miss)}")
+            continue
+        why_kind = why.get("kind")
+        if why_kind == "differs":
+            step = why.get("step")
+            act = "init"
+            if isinstance(step, Mapping) and isinstance(step.get("action"), str) and step["action"]:
+                act = step["action"]
+            parts: list[str] = []
+            for diff in why.get("differences", ()):
+                if isinstance(diff, Mapping):
+                    path = diff.get("path", "?")
+                    spec_val = _compact_json(diff.get("spec"))
+                    seen_val = _compact_json(diff.get("seen"))
+                    parts.append(f"{path}: spec expects {spec_val}, observed {seen_val}")
+            out.append(f"\n    {act} -> {', '.join(parts)}")
+        elif why_kind == "not_enabled":
+            from_step = miss.get("from")
+            from_act = "init"
+            if isinstance(from_step, Mapping) and isinstance(from_step.get("action"), str) and from_step["action"]:
+                from_act = from_step["action"]
+            out.append(f"\n    action is not enabled after {from_act}")
+        elif why_kind == "arguments":
+            out.append(f"\n    action enabled only with arguments: {_compact_json(why.get('arguments', []))}")
+        else:
+            out.append(f"\n    {_compact_json(why)}")
+    return "".join(out)
+
+
 @dataclass(frozen=True)
 class TraceReport:
     version: int
@@ -59,6 +136,7 @@ class TraceReport:
     behavior: tuple[Mapping[str, Any], ...]
     coverage: TraceCoverage | None
     exit_code: int
+    observed_fail_step: Mapping[str, Any] | None = None
 
     @property
     def kind(self) -> str:
@@ -81,39 +159,44 @@ class TraceReport:
     def summary(self) -> str:
         label = f"{self.spec} (model {self.model})" if self.model else self.spec
         kind = self.kind
+        line = self.line if self.line is not None else 0
         if kind == "matches":
             return f"trace conforms to {label} ({self.matched}/{self.states} states)"
         if kind == "diverges":
-            details: list[str] = []
-            for miss in self.outcome.get("misses", [])[:3]:
-                why = miss.get("why", {}) if isinstance(miss, Mapping) else {}
-                why_kind = why.get("kind")
-                if why_kind == "not_enabled":
-                    details.append("action is not enabled")
-                elif why_kind == "differs":
-                    diffs = [
-                        f"{d.get('path')}: seen {json.dumps(d.get('seen'))}, spec {json.dumps(d.get('spec'))}"
-                        for d in why.get("differences", [])
-                    ]
-                    details.append("; ".join(diffs))
-            suffix = f" — {' | '.join(details)}" if details else ""
-            return (
-                f"trace diverges from {label} at line {self.line} "
-                f"({self.matched}/{self.states} states matched){suffix}"
+            header = (
+                f"trace diverges from {label} at line {line} "
+                f"({self.matched}/{self.states} states matched)"
             )
+            misses = _format_misses(self.outcome.get("misses", ()))
+            trace_block = _format_behavior(
+                self.behavior,
+                self.line,
+                "diverges here",
+                observed_fail_step=self.observed_fail_step,
+            )
+            return f"{header}{misses}{trace_block}"
         if kind == "invariant":
-            return (
-                f"trace violates invariant {self.property_name!r} in {label} "
-                f"at line {self.line} ({self.matched}/{self.states} states)"
+            header = (
+                f"trace violates invariant {self.property_name} in {label} "
+                f"at line {line} ({self.matched}/{self.states} states)"
             )
+            trace_block = _format_behavior(self.behavior, self.line, "invariant violated")
+            return f"{header}{trace_block}"
         if kind == "step_property":
-            return (
-                f"trace violates step property {self.property_name!r} in {label} "
-                f"at line {self.line} ({self.matched}/{self.states} states)"
+            header = (
+                f"trace violates step property {self.property_name} in {label} "
+                f"at line {line} ({self.matched}/{self.states} states)"
             )
+            trace_block = _format_behavior(self.behavior, self.line, "step property violated")
+            return f"{header}{trace_block}"
         if kind == "coverage":
-            errors = self.outcome.get("errors", [])
-            return f"trace failed coverage gates for {label}: {'; '.join(str(e) for e in errors)}"
+            errors = self.outcome.get("errors", ())
+            bullets = "".join(f"\n    - {e}" for e in errors)
+            return (
+                f"trace failed coverage gates for {label} ({self.matched}/{self.states} states matched)"
+                f"\n\n  coverage errors:{bullets}"
+                f"\n\n  hint: pass partial=True or fields=False if a partial scenario is intentional"
+            )
         if kind == "error":
             return f"spock trace error for {label}: {self.outcome.get('message', '')}"
         return f"spock trace outcome {kind!r} (exit {self.exit_code})"
@@ -125,6 +208,35 @@ class SpockConformanceError(AssertionError):
     def __init__(self, report: TraceReport) -> None:
         self.report = report
         super().__init__(report.summary())
+
+
+def resolve_strict_coverage(
+    *,
+    partial: bool = False,
+    fields: bool = True,
+    actions: bool = True,
+    require_all_actions: bool | None = None,
+    require_all_fields: bool | None = None,
+    max_stutters: int | None = None,
+) -> tuple[bool, bool, int | None]:
+    """Compute effective coverage gates with strict defaults unless opted out.
+
+    By default (`partial=False`), enforces `require_all_actions=True`,
+    `require_all_fields=True`, and `max_stutters=0`. Passing `partial=True`
+    relaxes all three; passing `fields=False` disables `require_all_fields`;
+    passing `actions=False` disables `require_all_actions`. Explicit keyword
+    values always win.
+    """
+    if partial:
+        eff_actions = False if require_all_actions is None else require_all_actions
+        eff_fields = False if require_all_fields is None else require_all_fields
+        eff_stutters = max_stutters
+        return eff_actions, eff_fields, eff_stutters
+
+    eff_actions = actions if require_all_actions is None else require_all_actions
+    eff_fields = fields if require_all_fields is None else require_all_fields
+    eff_stutters = 0 if max_stutters is None else max_stutters
+    return eff_actions, eff_fields, eff_stutters
 
 
 def find_spock_binary(spock_bin: str | Path | None = None) -> Path:
@@ -193,9 +305,23 @@ def _parse_coverage(raw: Any) -> TraceCoverage | None:
     )
 
 
+def _extract_ndjson_line(ndjson: str, line_number: int | None) -> Mapping[str, Any] | None:
+    if line_number is None or line_number <= 0:
+        return None
+    raw_lines = [ln for ln in ndjson.splitlines() if ln.strip()]
+    if line_number > len(raw_lines):
+        return None
+    try:
+        parsed = json.loads(raw_lines[line_number - 1])
+    except json.JSONDecodeError:
+        return None
+    return parsed if isinstance(parsed, Mapping) else None
+
+
 def _parse_report(
     completed: subprocess.CompletedProcess[bytes],
     expected_model: str | None,
+    ndjson: str = "",
 ) -> TraceReport:
     stderr = completed.stderr.decode("utf-8", errors="replace").strip()
     if completed.returncode is None or completed.returncode < 0:
@@ -247,6 +373,9 @@ def _parse_report(
             completed.returncode,
             stderr,
         )
+    raw_line = outcome.get("line")
+    fail_line = raw_line if isinstance(raw_line, int) and not isinstance(raw_line, bool) else None
+    observed_fail_step = _extract_ndjson_line(ndjson, fail_line) if kind == "diverges" else None
     return TraceReport(
         version=1,
         spec=str(doc.get("spec", "")),
@@ -261,6 +390,7 @@ def _parse_report(
         behavior=tuple(doc.get("behavior", ())),
         coverage=_parse_coverage(doc.get("coverage")),
         exit_code=completed.returncode,
+        observed_fail_step=observed_fail_step,
     )
 
 
@@ -280,8 +410,16 @@ def check_trace(
     max_stutters: int | None = None,
     coverage: CoverageTracker | None = None,
 ) -> TraceReport:
-    """Validate `trace` against `spec` using `spock trace --json`."""
-    ndjson = trace.to_ndjson() if isinstance(trace, Trace) else trace.strip() + ("\n" if trace.strip() else "")
+    """Validate `trace` against `spec` using `spock trace --json`.
+
+    Unlike `assert_conforms`, this low-level function only enables coverage gates
+    that you pass explicitly.
+    """
+    ndjson = (
+        trace.to_ndjson()
+        if isinstance(trace, Trace)
+        else (trace.strip() + "\n" if trace.strip() else "")
+    )
     if not ndjson:
         raise SpockProtocolError("cannot check an empty trace")
 
@@ -314,7 +452,7 @@ def check_trace(
     except OSError as err:
         raise SpockProtocolError(f"failed to execute spock binary: {err}") from err
 
-    report = _parse_report(completed, model)
+    report = _parse_report(completed, model, ndjson)
     if report.matches and coverage is not None:
         coverage.record(report)
     return report
@@ -329,14 +467,31 @@ def assert_conforms(
     spock_bin: str | Path | None = None,
     max_states: int | None = None,
     timeout: float = 30.0,
-    require_all_actions: bool = False,
+    partial: bool = False,
+    fields: bool = True,
+    actions: bool = True,
+    require_all_actions: bool | None = None,
     require_actions: Sequence[str] = (),
-    require_all_fields: bool = False,
+    require_all_fields: bool | None = None,
     require_fields: Sequence[str] = (),
     max_stutters: int | None = None,
     coverage: CoverageTracker | None = None,
 ) -> TraceReport:
-    """Assert that `trace` conforms to `spec`, raising SpockConformanceError on failure."""
+    """Assert that `trace` conforms to `spec`, raising SpockConformanceError on failure.
+
+    Strict coverage defaults (`require_all_actions=True`, `require_all_fields=True`,
+    `max_stutters=0`) are enforced automatically unless `partial=True`,
+    `fields=False`, `actions=False`, or explicit overrides are supplied.
+    """
+    __tracebackhide__ = True
+    eff_actions, eff_fields, eff_stutters = resolve_strict_coverage(
+        partial=partial,
+        fields=fields,
+        actions=actions,
+        require_all_actions=require_all_actions,
+        require_all_fields=require_all_fields,
+        max_stutters=max_stutters,
+    )
     report = check_trace(
         trace,
         spec,
@@ -345,11 +500,11 @@ def assert_conforms(
         spock_bin=spock_bin,
         max_states=max_states,
         timeout=timeout,
-        require_all_actions=require_all_actions,
+        require_all_actions=eff_actions,
         require_actions=require_actions,
-        require_all_fields=require_all_fields,
+        require_all_fields=eff_fields,
         require_fields=require_fields,
-        max_stutters=max_stutters,
+        max_stutters=eff_stutters,
         coverage=coverage,
     )
     if not report.matches:

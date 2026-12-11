@@ -83,10 +83,24 @@ version = "0.15.0"
 source = { editable = "." }
 dependencies = [
     { name = "pytest" },
+    { name = "spock-trace" },
 ]
 
 [package.metadata]
-requires-dist = [{ name = "pytest", specifier = ">=7.0" }]
+requires-dist = [
+    { name = "pytest", specifier = ">=7.0" },
+    { name = "spock-trace", editable = "../spock-trace" },
+]
+
+[[package]]
+name = "spock-trace"
+version = "0.15.0"
+source = { editable = "../spock-trace" }
+
+[package.metadata]
+
+[package.metadata.requires-dev]
+dev = [{ name = "pytest", specifier = ">=7.0" }]
 
 [[package]]
 name = "tomli"

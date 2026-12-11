@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+import logging
+import uuid
 from pathlib import Path
 
 import pytest
@@ -11,16 +13,31 @@ from pytest_spock import (
     Trace,
     assert_conforms,
     check_trace,
+    emit_init,
+    emit_step,
 )
+
+pytest_plugins = ["pytester"]
 
 SPEC = Path(__file__).resolve().parents[4] / "examples" / "stock_ledger.spock"
 
 
 class Warehouse:
-    def __init__(self, initial_free: int, *, drop_credit: bool = False) -> None:
+    """Zero Spock dependency: uses only stdlib logging when provided."""
+
+    def __init__(
+        self,
+        initial_free: int,
+        *,
+        logger: logging.Logger | None = None,
+        drop_credit: bool = False,
+    ) -> None:
         self.free = initial_free
         self.held = 0
         self.drop_credit = drop_credit
+        self._logger = logger
+        if self._logger is not None:
+            self._logger.info("init", extra=self.snapshot())
 
     def snapshot(self) -> dict[str, int]:
         return {"free": self.free, "held": self.held}
@@ -28,14 +45,67 @@ class Warehouse:
     def reserve(self) -> None:
         self.free -= 1
         self.held += 1
+        if self._logger is not None:
+            self._logger.info("reserve", extra=self.snapshot())
 
     def cancel(self) -> None:
         self.held -= 1
         if not self.drop_credit:
             self.free += 1
+        if self._logger is not None:
+            self._logger.info("cancel", extra=self.snapshot())
 
 
-def test_healthy_run_via_fixture(spock_trace) -> None:
+@pytest.mark.spock(SPEC, model="conserved")
+def test_marker_with_spock_logger(spock) -> None:
+    w = Warehouse(2, logger=spock.logger())
+    w.reserve()
+    w.cancel()
+
+
+@pytest.mark.spock(SPEC, model="conserved", partial=True)
+def test_marker_partial_opt_out(spock) -> None:
+    w = Warehouse(2, logger=spock.logger())
+    w.reserve()
+
+
+@pytest.mark.spock(SPEC, model="conserved", fields=False, init={"free": 2, "held": 0})
+def test_marker_action_only_mode(spock) -> None:
+    spock.step("reserve")
+    spock.step("cancel")
+
+
+@pytest.mark.spock(SPEC, model="conserved")
+def test_marker_zero_fixture_via_context_emit() -> None:
+    emit_init({"free": 2, "held": 0})
+    emit_step("reserve", {"free": 1, "held": 1})
+    emit_step("cancel", {"free": 2, "held": 0})
+
+
+def test_imperative_spock_expect(spock) -> None:
+    rec = spock.expect(SPEC, model="conserved")
+    w = Warehouse(2, logger=rec.logger())
+    w.reserve()
+    w.cancel()
+
+
+def test_named_logger_marker_cleanup(spock) -> None:
+    name = f"pytest_spock.named.{uuid.uuid4().hex}"
+    log = logging.getLogger(name)
+    log.setLevel(logging.WARNING)
+    log.propagate = False
+
+    rec = spock.expect(SPEC, model="conserved", loggers=[name])
+    assert log.level == logging.DEBUG
+    w = Warehouse(2, logger=log)
+    w.reserve()
+    w.cancel()
+    rec.close()
+    assert log.level == logging.WARNING
+    assert len(log.handlers) == 0
+
+
+def test_healthy_run_via_legacy_spock_trace_fixture(spock_trace) -> None:
     w = Warehouse(2)
     trace = spock_trace.trace(w.snapshot())
     w.reserve()
@@ -47,9 +117,6 @@ def test_healthy_run_via_fixture(spock_trace) -> None:
         trace,
         SPEC,
         model="conserved",
-        require_all_actions=True,
-        require_all_fields=True,
-        max_stutters=0,
     )
     assert report.matches
     assert report.matched == 3
@@ -61,7 +128,7 @@ def test_healthy_run_via_fixture(spock_trace) -> None:
     )
 
 
-def test_dropped_credit_diverges_at_line_3() -> None:
+def test_dropped_credit_diverges_and_lost_unit_invariant() -> None:
     w = Warehouse(2, drop_credit=True)
     trace = Trace(w.snapshot())
     w.reserve()
@@ -69,30 +136,18 @@ def test_dropped_credit_diverges_at_line_3() -> None:
     w.cancel()
     trace.step("cancel", w.snapshot(), [])
 
-    report = check_trace(trace, SPEC, model="conserved")
-    assert report.exit_code == 14
-    assert report.kind == "diverges"
-    assert report.line == 3
-    assert report.matched == 2
-    assert report.states == 3
+    div = check_trace(trace, SPEC, model="conserved")
+    assert div.exit_code == 14
+    assert div.kind == "diverges"
+    assert div.line == 3
+    assert "why:" in div.summary()
+    assert "trace:" in div.summary()
 
-    with pytest.raises(SpockConformanceError) as exc:
-        assert_conforms(trace, SPEC, model="conserved")
-    assert exc.value.report.line == 3
-
-
-def test_lost_unit_expect_does_not_mask_invariant_violation() -> None:
-    w = Warehouse(2, drop_credit=True)
-    trace = Trace(w.snapshot())
-    w.reserve()
-    trace.step("reserve", w.snapshot(), [])
-    w.cancel()
-    trace.step("cancel", w.snapshot(), [])
-
-    report = check_trace(trace, SPEC, model="lost_unit")
-    assert report.exit_code == 12
-    assert report.kind == "invariant"
-    assert report.line == 3
+    inv = check_trace(trace, SPEC, model="lost_unit")
+    assert inv.exit_code == 12
+    assert inv.kind == "invariant"
+    assert inv.line == 3
+    assert "<-- invariant violated" in inv.summary()
 
 
 def test_coverage_gate_failure_and_tracker() -> None:
@@ -101,31 +156,69 @@ def test_coverage_gate_failure_and_tracker() -> None:
     w.reserve()
     trace.step("reserve", w.snapshot(), [])
 
-    report = check_trace(trace, SPEC, model="conserved", require_all_actions=True)
-    assert report.exit_code == 16
-    assert report.kind == "coverage"
+    with pytest.raises(SpockConformanceError) as exc:
+        assert_conforms(trace, SPEC, model="conserved")
+    assert exc.value.report.exit_code == 16
+    assert "hint:" in str(exc.value)
 
     tracker = CoverageTracker()
-    matched = assert_conforms(trace, SPEC, model="conserved", coverage=tracker)
+    matched = assert_conforms(trace, SPEC, model="conserved", partial=True, coverage=tracker)
     assert matched.matches
     res = tracker.check(require_all_actions=True)
     assert not res.ok
     assert any("cancel" in a for a in res.missing_actions)
 
 
-def test_snapshot_immutability_and_invalid_json_rejected() -> None:
-    state = {"free": 2, "held": 0}
-    trace = Trace(state)
-    state["free"] = 999
-    assert trace.lines()[0]["state"]["free"] == 2
-
-    with pytest.raises(ValueError):
-        Trace({"free": float("nan")})
-    with pytest.raises(ValueError):
-        Trace({"free": float("inf")})
-
-
 def test_missing_binary_raises_protocol_error() -> None:
     trace = Trace({"free": 2, "held": 0})
     with pytest.raises(SpockProtocolError):
         check_trace(trace, SPEC, model="conserved", spock_bin="/nonexistent/spock-binary")
+
+
+def test_pytester_reports_failed_not_error_and_skips_on_test_failure(pytester: pytest.Pytester) -> None:
+    spec_copy = pytester.path / "stock_ledger.spock"
+    spec_copy.write_text(SPEC.read_text(encoding="utf-8"), encoding="utf-8")
+
+    pytester.makepyfile(
+        """
+        import pytest
+
+        @pytest.mark.spock("stock_ledger.spock", model="conserved")
+        def test_pass(spock):
+            spock.init({"free": 2, "held": 0})
+            spock.step("reserve", {"free": 1, "held": 1})
+            spock.step("cancel", {"free": 2, "held": 0})
+
+        @pytest.mark.spock("stock_ledger.spock", model="conserved")
+        def test_diverge(spock):
+            spock.init({"free": 2, "held": 0})
+            spock.step("reserve", {"free": 1, "held": 1})
+            spock.step("cancel", {"free": 1, "held": 0})
+
+        @pytest.mark.spock("stock_ledger.spock", model="lost_unit")
+        def test_invariant(spock):
+            spock.init({"free": 2, "held": 0})
+            spock.step("reserve", {"free": 1, "held": 1})
+            spock.step("cancel", {"free": 1, "held": 0})
+
+        @pytest.mark.spock("stock_ledger.spock", model="conserved")
+        def test_strict_coverage(spock):
+            spock.init({"free": 2, "held": 0})
+            spock.step("reserve", {"free": 1, "held": 1})
+
+        @pytest.mark.spock("stock_ledger.spock", model="conserved")
+        def test_normal_assertion_not_masked(spock):
+            spock.init({"free": 2, "held": 0})
+            assert 1 == 2, "original_pytest_failure"
+        """
+    )
+
+    result = pytester.runpytest("--strict-markers", "-v")
+    result.assert_outcomes(passed=1, failed=4, errors=0)
+    out = result.stdout.str()
+    assert "why:" in out
+    assert "spec expects 2, observed 1" in out
+    assert "<-- invariant violated" in out
+    assert "hint: pass partial=True or fields=False" in out
+    assert "original_pytest_failure" in out
+    assert "cannot check an empty trace" not in out

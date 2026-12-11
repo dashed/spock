@@ -5,7 +5,7 @@ build-backend = "hatchling.build"
 [project]
 name = "pytest-spock"
 version = "0.15.0"
-description = "Pytest plugin, trace recorder, and coverage tracker for spock trace conformance"
+description = "Pytest plugin (@pytest.mark.spock + spock fixture) for spock trace conformance"
 readme = "README.md"
 license = "MIT"
 requires-python = ">=3.10"
@@ -22,7 +22,10 @@ classifiers = [
     "Programming Language :: Python :: 3.13",
     "Topic :: Software Development :: Testing",
 ]
-dependencies = ["pytest>=7.0"]
+dependencies = [
+    "pytest>=7.0",
+    "spock-trace>=0.15.0",
+]
 
 [project.urls]
 Homepage = "https://github.com/leostera/spock"
@@ -31,6 +34,9 @@ Issues = "https://github.com/leostera/spock/issues"
 
 [project.entry-points.pytest11]
 spock = "pytest_spock.plugin"
+
+[tool.uv.sources]
+spock-trace = { path = "../spock-trace", editable = true }
 
 [tool.hatch.build.targets.wheel]
 packages = ["src/pytest_spock"]

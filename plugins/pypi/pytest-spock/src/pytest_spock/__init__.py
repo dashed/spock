@@ -1,28 +1,59 @@
-"""Pytest plugin and trace conformance client for Spock (`spock trace`)."""
+"""Pytest plugin (`@pytest.mark.spock` and `spock` fixture) for `spock trace`."""
 
-from .coverage import CoverageResult, CoverageTracker
-from .runner import (
+from spock_trace import (
     EXIT_FOR_KIND,
+    CoverageResult,
+    CoverageTracker,
+    EventMapper,
+    LogMapper,
+    Recorder,
     SpockConformanceError,
+    SpockLogHandler,
     SpockProtocolError,
+    Trace,
     TraceCoverage,
+    TraceEvent,
     TraceReport,
     assert_conforms,
     check_trace,
+    current_recorder,
+    emit_init,
+    emit_observe,
+    emit_step,
+    expect,
     find_spock_binary,
+    resolve_strict_coverage,
+    sanitize_state,
+    sanitize_value,
 )
-from .trace import Trace
+
+from .plugin import SpockFixture, SpockTraceHelper
 
 __all__ = [
     "CoverageResult",
     "CoverageTracker",
     "EXIT_FOR_KIND",
+    "EventMapper",
+    "LogMapper",
+    "Recorder",
     "SpockConformanceError",
+    "SpockFixture",
+    "SpockLogHandler",
     "SpockProtocolError",
+    "SpockTraceHelper",
     "Trace",
     "TraceCoverage",
+    "TraceEvent",
     "TraceReport",
     "assert_conforms",
     "check_trace",
+    "current_recorder",
+    "emit_init",
+    "emit_observe",
+    "emit_step",
+    "expect",
     "find_spock_binary",
+    "resolve_strict_coverage",
+    "sanitize_state",
+    "sanitize_value",
 ]
