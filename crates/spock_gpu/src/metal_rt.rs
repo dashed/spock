@@ -523,6 +523,7 @@ fn lazy_pipeline<'a>(
     slot: &'a mut Option<ComputePipelineState>,
     device: &Device,
     lib: &metal::Library,
+    msl: &str,
     name: &str,
     compile_ms: &mut f64,
 ) -> Result<&'a ComputePipelineState, String> {
@@ -530,11 +531,8 @@ fn lazy_pipeline<'a>(
         Some(p) => Ok(p),
         None => {
             let t = Instant::now();
-            let f =
-                lib.get_function(name, None).map_err(|e| format!("missing kernel {name}: {e}"))?;
-            let p = device
-                .new_compute_pipeline_state_with_function(&f)
-                .map_err(|e| format!("pipeline {name}: {e}"))?;
+            let pipes = compile_pipelines_cached(device, lib, msl, &[name])?;
+            let p = pipes.into_iter().next().expect("single pipeline");
             *compile_ms += t.elapsed().as_secs_f64() * 1000.0;
             Ok(slot.insert(p))
         }
@@ -559,13 +557,14 @@ pub fn run_metal(
     if prog.layout.total_bits <= 28 && std::env::var_os("SPOCK_GPU_NO_DENSE_BITMAP").is_none() {
         let msl_dense = emit_msl_dense(prog)?;
         let (lib_d, pipes_d) =
-            compile_library_with_deadline(msl_dense, &["dense_expand_and_insert"])?;
+            compile_library_with_deadline(msl_dense.clone(), &["dense_expand_and_insert"])?;
         let [p_dense] = pipes_d.as_slice() else { unreachable!() };
         let compile_ms = t_compile.elapsed().as_secs_f64() * 1000.0;
         if let Some(res) = run_dense_bitmap(
             &device,
             &queue,
             &lib_d,
+            &msl_dense,
             prog,
             init_packed,
             init_generated,
@@ -584,13 +583,14 @@ pub fn run_metal(
         // Compile ONLY `expand_and_insert` upfront; lazily compile `rehash_table`,
         // `expand_scatter`, `insert_partitions`, and `quot32_prep_next` on first use so small
         // and medium models never pay AGX backend codegen for unused kernels.
-        let (lib, pipes) = compile_library_with_deadline(msl, &["expand_and_insert"])?;
+        let (lib, pipes) = compile_library_with_deadline(msl.clone(), &["expand_and_insert"])?;
         let [p_step] = pipes.as_slice() else { unreachable!() };
         let compile_ms = t_compile.elapsed().as_secs_f64() * 1000.0;
         if let Some(res) = run_quot32(
             &device,
             &queue,
             &lib,
+            &msl,
             prog,
             init_packed,
             init_generated,
@@ -603,7 +603,7 @@ pub fn run_metal(
         // Rare fallback if QUOT32 hit probe-distance or frontier-buffer overflow: try inline62, then SLAB.
         let msl2 = emit_msl_inline62(prog)?;
         let (lib2, pipes2) = compile_library_with_deadline(
-            msl2,
+            msl2.clone(),
             &["expand_frontier", "claim_candidates", "commit_winners"],
         )?;
         let [p_expand, p_claim, p_commit] = pipes2.as_slice() else { unreachable!() };
@@ -612,6 +612,7 @@ pub fn run_metal(
             &device,
             &queue,
             &lib2,
+            &msl2,
             prog,
             init_packed,
             init_generated,
@@ -647,7 +648,7 @@ pub fn run_metal(
 
     if prog.layout.total_bits <= 62 {
         let (lib, pipes) = compile_library_with_deadline(
-            msl,
+            msl.clone(),
             &["expand_frontier", "claim_candidates", "commit_winners"],
         )?;
         let [p_expand, p_claim, p_commit] = pipes.as_slice() else { unreachable!() };
@@ -656,6 +657,7 @@ pub fn run_metal(
             &device,
             &queue,
             &lib,
+            &msl,
             prog,
             init_packed,
             init_generated,
@@ -691,7 +693,7 @@ pub fn run_metal(
         // Fast flat direct SLAB up to 4M states (zero 2048-partition scatter/page-fault overhead);
         // lazily compiles and hands off to 2048-partition paged SLC-resident SLAB above 4M states.
         let (lib, pipes) = compile_library_with_deadline(
-            msl,
+            msl.clone(),
             &["expand_frontier_flat", "claim_candidates_flat", "commit_winners_flat"],
         )?;
         let [p_expand, p_claim, p_commit] = pipes.as_slice() else { unreachable!() };
@@ -700,6 +702,7 @@ pub fn run_metal(
             &device,
             &queue,
             &lib,
+            &msl,
             prog,
             init_packed,
             init_generated,
@@ -739,6 +742,7 @@ fn run_dense_bitmap(
     device: &Device,
     queue: &metal::CommandQueue,
     lib: &metal::Library,
+    msl: &str,
     prog: &PackedProgram,
     init_packed: &[Vec<u32>],
     init_generated: u64,
@@ -847,6 +851,7 @@ fn run_dense_bitmap(
                 &mut p_prep_slot,
                 device,
                 lib,
+                msl,
                 "dense_prep_next",
                 &mut lazy_compile_ms,
             )?;
@@ -1002,6 +1007,7 @@ fn run_quot32(
     device: &Device,
     queue: &metal::CommandQueue,
     lib: &metal::Library,
+    msl: &str,
     prog: &PackedProgram,
     init_packed: &[Vec<u32>],
     init_generated: u64,
@@ -1145,7 +1151,8 @@ fn run_quot32(
             let new_part_k = new_k.min(QUOT_PART_K);
             let new_part_mask = (1u32 << new_part_k) - 1;
             let new_disp_bits = quot32_disp_bits(total_bits, new_k);
-            let new_table = try_alloc_zeroed_gpu(device, queue, new_cap * 4)?;
+            let new_bytes = (new_cap * 4).max(8);
+            let new_table = try_alloc_uninit(device, new_bytes)?;
             let old_cap_u32 = checked_u32(table_cap, "quot32 rehash old_cap")?;
             write_pod(&status_buf, StatusWords::default());
             write_pod(
@@ -1168,10 +1175,18 @@ fn run_quot32(
                 &mut p_rehash_slot,
                 device,
                 lib,
+                msl,
                 "rehash_table",
                 &mut lazy_compile_ms,
             )?;
             let cmd = queue.new_command_buffer();
+            if new_bytes >= (1 << 20) {
+                let blit = cmd.new_blit_command_encoder();
+                blit.fill_buffer(&new_table, metal::NSRange::new(0, new_bytes as u64), 0);
+                blit.end_encoding();
+            } else {
+                zero_bytes(&new_table, new_bytes);
+            }
             dispatch_1d(cmd, p_rehash, table_cap, |enc| {
                 enc.set_buffer(0, Some(&seen_table), 0);
                 enc.set_buffer(1, Some(&new_table), 0);
@@ -1195,8 +1210,12 @@ fn run_quot32(
 
         let num_parts = 1usize << (table_k - part_k);
         let est_gen = ((frontier_len as f64) * avg_fanout).ceil() as usize;
-        // Only engage radix-partitioned scatter once the table exceeds SLC (num_parts >= 32 -> >= 64 MiB).
-        let use_partitioned = num_parts >= 32 && est_gen >= (table_cap / 64).max(1 << 20);
+        // Engage radix-partitioned scatter when either:
+        // - the table far exceeds SLC (`num_parts >= 128` => `>= 256 MiB`) with a non-trivial frontier, or
+        // - the table exceeds SLC (`num_parts >= 32` => `>= 64 MiB`) and a single level generates at
+        //   least `SCATTER_TOTAL_SLOTS` (32M) candidates, amortizing the scatter buffer & 2nd shader.
+        let use_partitioned = (num_parts >= 128 && est_gen >= (table_cap / 64).max(1 << 20))
+            || (num_parts >= 32 && est_gen >= SCATTER_TOTAL_SLOTS);
 
         // Multi-level indirect command-buffer batching for genuinely deep narrow frontiers:
         // only engages after 3 consecutive narrow levels (`frontier_len <= 1024`), ramping
@@ -1221,6 +1240,7 @@ fn run_quot32(
                 &mut p_prep_slot,
                 device,
                 lib,
+                msl,
                 "quot32_prep_next",
                 &mut lazy_compile_ms,
             )?;
@@ -1524,6 +1544,7 @@ fn run_inline62(
     device: &Device,
     queue: &metal::CommandQueue,
     lib: &metal::Library,
+    msl: &str,
     prog: &PackedProgram,
     init_packed: &[Vec<u32>],
     init_generated: u64,
@@ -1720,6 +1741,7 @@ fn run_inline62(
                         &mut p_rehash_slot,
                         device,
                         lib,
+                        msl,
                         "rehash_table",
                         &mut lazy_compile_ms,
                     )?;
@@ -1874,6 +1896,7 @@ fn run_inline62(
                         &mut p_rehash_slot,
                         device,
                         lib,
+                        msl,
                         "rehash_table",
                         &mut lazy_compile_ms,
                     )?;
@@ -1991,6 +2014,7 @@ fn run_inline62(
                         &mut p_rehash_slot,
                         device,
                         lib,
+                        msl,
                         "rehash_table",
                         &mut lazy_compile_ms,
                     )?;
@@ -2143,6 +2167,7 @@ fn run_slab_flat(
     device: &Device,
     queue: &metal::CommandQueue,
     lib: &metal::Library,
+    msl: &str,
     prog: &PackedProgram,
     init_packed: &[Vec<u32>],
     init_generated: u64,
@@ -2401,6 +2426,7 @@ fn run_slab_flat(
                         &mut p_rehash_slot,
                         device,
                         lib,
+                        msl,
                         "rehash_table_flat",
                         &mut lazy_compile_ms,
                     )?;
