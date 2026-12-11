@@ -190,7 +190,7 @@ jobs:
           name: spock-linux-x64
           path: ${{ runner.temp }}/spock-bin
       - name: Test vitest-spock against built spock binary
-        working-directory: npm/vitest-spock
+        working-directory: plugins/npm/vitest-spock
         env:
           SPOCK_BIN: ${{ runner.temp }}/spock-bin/spock
         run: |
@@ -219,7 +219,7 @@ jobs:
           name: spock-linux-x64
           path: ${{ runner.temp }}/spock-bin
       - name: Test tear-spock against built spock binary and @anomaly/tear
-        working-directory: npm/tear-spock
+        working-directory: plugins/npm/tear-spock
         env:
           SPOCK_BIN: ${{ runner.temp }}/spock-bin/spock
         run: |

@@ -30,7 +30,7 @@ import {
   spock,
 } from "../dist/node/index.js";
 
-const REPO_ROOT = resolve(import.meta.dirname, "../../..");
+const REPO_ROOT = resolve(import.meta.dirname, "../../../..");
 const SPOCK_BIN = process.env.SPOCK_BIN ?? resolve(REPO_ROOT, "target/release/spock");
 const COUNTER_SPEC = "crates/spock_trace/tests/counter.spock";
 

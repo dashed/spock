@@ -12,6 +12,8 @@ Publishable ecosystem packages organized by package registry (`plugins/<registry
 | `pypi` | `pytest-spock` | [`pypi/pytest-spock`](pypi/pytest-spock/) | pytest plugin (`@pytest.mark.spock`, `spock` fixture) |
 | `npm` | `spock-trace` | [`npm/spock-trace`](npm/spock-trace/) | Shared JS/TS core (`diagnostics_channel`, `EventEmitter`, OTel) |
 | `npm` | `jest-spock` | [`npm/jest-spock`](npm/jest-spock/) | Jest matcher & lifecycle adapter (`toConformTo`, `spockTest`) |
+| `npm` | `vitest-spock` | [`npm/vitest-spock`](npm/vitest-spock/) | Vitest matchers & Cloudflare Workers / Durable Objects bridge |
+| `npm` | `tear-spock` | [`npm/tear-spock`](npm/tear-spock/) | Tear DST, model-based & property-based testing bridge |
 | `rubygems` | `spock-trace` | [`rubygems/spock-trace`](rubygems/spock-trace/) | Shared pure-Ruby core (`Logger`, `ActiveSupport::Notifications`) |
 | `rubygems` | `minitest-spock` | [`rubygems/minitest-spock`](rubygems/minitest-spock/) | Minitest adapter (`assert_spock`, `expect_spock`) |
 | `swiftpm` | `xctest-spock` | [`swiftpm/xctest-spock`](swiftpm/xctest-spock/) | Multi-product SwiftPM package (`SpockTrace`, `SpockLogging`, `XCTestSpock`) |

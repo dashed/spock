@@ -17,7 +17,7 @@ For a complete project with a spec, an implementation, and a test you can delibe
 
 This guide targets 0.16.0. Keep the package, native CLI and specs from the same release
 or checkout. Specs using `exists`, `Nat` and rooted imports need the 0.14.0 CLI, not
-0.13.0. See the [migration guide](../../docs/migration.md).
+0.13.0. See the [migration guide](../../../docs/migration.md).
 
 Model-regression checks and runtime conformance answer different questions. In 0.14.0,
 `spock check` / `prove` grade `expect`; an expected bug can pass that suite while
