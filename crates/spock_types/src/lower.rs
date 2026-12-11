@@ -42,6 +42,7 @@ mod bitvec;
 mod branching;
 mod defunc;
 mod generics;
+mod ghost;
 mod history;
 mod hofs;
 mod make;
@@ -1078,6 +1079,7 @@ impl<'a> Lowerer<'a> {
         }
         self.check_spec_fn_isolation().map_err(one)?;
         self.check_commit_rules().map_err(one)?;
+        self.check_ghost_noninterference().map_err(one)?;
         if self.model.is_some() {
             self.in_unit(0, |this| this.lower_model()).map_err(one)?;
             if !self.pending_mono_bodies.is_empty() {
@@ -1087,6 +1089,7 @@ impl<'a> Lowerer<'a> {
                 }
                 self.check_spec_fn_isolation().map_err(one)?;
                 self.check_commit_rules().map_err(one)?;
+                self.check_ghost_noninterference().map_err(one)?;
             }
         }
         self.finalize_fn_types();
@@ -1518,6 +1521,13 @@ impl<'a> Lowerer<'a> {
         for decl in decls {
             if fields.iter().any(|f| f.name == decl.name.text) {
                 return err(decl.name.span, format!("field {} is declared twice", decl.name.text));
+            }
+            let bare = decl.name.text.strip_prefix('#').unwrap_or(&decl.name.text);
+            if fields.iter().any(|f| f.name.strip_prefix('#').unwrap_or(&f.name) == bare) {
+                return err(
+                    decl.name.span,
+                    format!("struct cannot declare both `{bare}` and `#{bare}`"),
+                );
             }
             let ty = self.ty(&decl.ty)?;
             fields.push(ir::Field { name: decl.name.text.clone(), ty, span: self.sp(decl.span) });
@@ -2827,7 +2837,7 @@ impl<'a> Lowerer<'a> {
                 let Some(index) = fields.iter().position(|f| f.name == field.text) else {
                     return err(
                         field.span,
-                        format!("{} has no field {}", self.show(base.ty), field.text),
+                        missing_field_msg(&self.show(base.ty), &field.text, &fields),
                     );
                 };
                 let ty = fields[index].ty;
@@ -3343,7 +3353,11 @@ impl<'a> Lowerer<'a> {
                         ty: Ty| match value {
             Some(v) => this.expr(b, v, Some(ty)),
             None => {
-                let local_path = ast::Path { segments: vec![name.clone()], span: name.span };
+                let local_name = ast::Ident {
+                    text: name.text.strip_prefix('#').unwrap_or(&name.text).to_owned(),
+                    span: name.span,
+                };
+                let local_path = ast::Path { segments: vec![local_name], span: name.span };
                 let e = this.path_expr(b, &local_path, Some(ty))?;
                 this.expect_ty(e.ty, ty, name.span)?;
                 Ok(this.coerce_expr(b, e, ty))
@@ -3415,7 +3429,7 @@ impl<'a> Lowerer<'a> {
             let mut order = Vec::new();
             for (field, value) in fields {
                 let Some(i) = decls.iter().position(|d| d.name == field.text) else {
-                    return err(field.span, format!("{} has no field {}", name.text, field.text));
+                    return err(field.span, missing_field_msg(&name.text, &field.text, &decls));
                 };
                 if given[i].is_some() {
                     return err(field.span, format!("field {} is given twice", field.text));
@@ -4913,7 +4927,7 @@ impl<'a> Lowerer<'a> {
                     let Some(i) = struct_fields.iter().position(|f| f.name == field.text) else {
                         return err(
                             field.span,
-                            format!("{} has no field {}", expected_name, field.text),
+                            missing_field_msg(&expected_name, &field.text, &struct_fields),
                         );
                     };
                     if seen[i] {
@@ -4932,13 +4946,19 @@ impl<'a> Lowerer<'a> {
                     );
                     let sub_pat = match sub {
                         Some(sub) => sub.clone(),
-                        None => ast::Pattern {
-                            kind: PatternKind::Path(ast::Path {
-                                segments: vec![field.clone()],
+                        None => {
+                            let local_id = ast::Ident {
+                                text: field.text.strip_prefix('#').unwrap_or(&field.text).to_owned(),
                                 span: field.span,
-                            }),
-                            span: field.span,
-                        },
+                            };
+                            ast::Pattern {
+                                kind: PatternKind::Path(ast::Path {
+                                    segments: vec![local_id],
+                                    span: field.span,
+                                }),
+                                span: field.span,
+                            }
+                        }
                     };
                     out.extend(self.let_pattern_opaque(b, &sub_pat, part, Opaque::None, span)?);
                 }
@@ -5286,7 +5306,7 @@ impl<'a> Lowerer<'a> {
                         else {
                             return err(
                                 field.span,
-                                format!("{} has no field {}", self.show(ty), field.text),
+                                missing_field_msg(&self.show(ty), &field.text, &struct_fields),
                             );
                         };
                         if subs[i].is_some() {
@@ -5299,9 +5319,13 @@ impl<'a> Lowerer<'a> {
                         subs[i] = Some(match sub {
                             Some(sub) => self.pattern(b, sub, fty, bound)?,
                             None => {
+                                let local_id = ast::Ident {
+                                    text: field.text.strip_prefix('#').unwrap_or(&field.text).to_owned(),
+                                    span: field.span,
+                                };
                                 let name = ast::Pattern {
                                     kind: PatternKind::Path(ast::Path {
-                                        segments: vec![field.clone()],
+                                        segments: vec![local_id],
                                         span: field.span,
                                     }),
                                     span: field.span,
@@ -7208,6 +7232,24 @@ impl StepPrefix {
     }
 }
 
+fn missing_field_msg(struct_name: &str, field: &str, fields: &[ir::Field]) -> String {
+    if let Some(bare) = field.strip_prefix('#') {
+        if fields.iter().any(|f| f.name == bare) {
+            return format!(
+                "field `{bare}` of {struct_name} is not a ghost field; write `{bare}` without `#`"
+            );
+        }
+    } else {
+        let ghost = format!("#{field}");
+        if fields.iter().any(|f| f.name == ghost) {
+            return format!(
+                "{struct_name} has ghost field `#{field}`; write `#{field}` explicitly"
+            );
+        }
+    }
+    format!("{struct_name} has no field {field}")
+}
+
 fn stmt_span(stmt: &Stmt) -> Span {
     match stmt {
         Stmt::Let { span, .. } | Stmt::Require { span, .. } | Stmt::RequireLet { span, .. } => {
@@ -7358,7 +7400,7 @@ fn names_in_inner<'e>(e: &'e Expr, out: &mut HashSet<&'e str>) {
                 match value {
                     Some(v) => names_in(v, out),
                     None => {
-                        out.insert(&name.text);
+                        out.insert(name.text.strip_prefix('#').unwrap_or(&name.text));
                     }
                 }
             }

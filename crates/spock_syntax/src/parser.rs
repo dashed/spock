@@ -623,7 +623,16 @@ impl Parser {
         let payload = if self.eat(Punct::LParen) {
             Payload::Positional(self.list(Punct::Comma, Punct::RParen, |p| p.type_expr())?)
         } else if self.eat(Punct::LBrace) {
-            Payload::Named(self.list(Punct::Comma, Punct::RBrace, |p| p.field_decl())?)
+            let fields = self.list(Punct::Comma, Punct::RBrace, |p| p.field_decl())?;
+            for f in &fields {
+                if f.name.text.starts_with('#') {
+                    return Err(Diagnostic::new(
+                        f.name.span,
+                        "ghost fields (`#field`) are only allowed on structs, not variant constructors",
+                    ));
+                }
+            }
+            Payload::Named(fields)
         } else {
             Payload::None
         };
@@ -631,8 +640,19 @@ impl Parser {
         Ok(CtorDecl { name, payload, span })
     }
 
+    /// Parses a field name, allowing an optional leading `#` for ghost fields (`#history`).
+    fn field_name(&mut self, what: &str) -> Result<Ident> {
+        if self.eat(Punct::Hash) {
+            let h = self.prev_span();
+            let ident = self.ident(what)?;
+            Ok(Ident { text: format!("#{}", ident.text), span: h.to(ident.span) })
+        } else {
+            self.ident(what)
+        }
+    }
+
     fn field_decl(&mut self) -> Result<FieldDecl> {
-        let name = self.ident("a field")?;
+        let name = self.field_name("a field")?;
         self.expect(Punct::Colon).map_err(|_| {
             Diagnostic::new(
                 self.span(),
@@ -1243,6 +1263,13 @@ impl Parser {
                     span: start.to(second_span),
                 });
             }
+            if self.eat(Punct::Hash) {
+                let h = self.prev_span();
+                let ident = self.ident("a ghost field")?;
+                let field = Ident { text: format!("#{}", ident.text), span: h.to(ident.span) };
+                let span = start.to(field.span);
+                return Ok(Expr { kind: ExprKind::Field { base: Box::new(expr), field }, span });
+            }
             let name = match self.peek() {
                 Tok::Keyword(Keyword::Any) => {
                     let span = self.bump().span;
@@ -1575,7 +1602,7 @@ impl Parser {
                     "`..base` comes first: `S { ..base, f: e }`",
                 ));
             }
-            let name = self.ident("a field")?;
+            let name = self.field_name("a field")?;
             let value = if self.eat(Punct::Colon) { Some(self.expr()?) } else { None };
             fields.push((name, value));
             if !self.eat(Punct::Comma) {
@@ -1861,7 +1888,7 @@ impl Parser {
                             self.expect(Punct::RBrace)?;
                             break;
                         }
-                        let name = self.ident("a field")?;
+                        let name = self.field_name("a field")?;
                         let sub = if self.eat(Punct::Colon) { Some(self.pattern()?) } else { None };
                         fields.push((name, sub));
                         if !self.eat(Punct::Comma) {

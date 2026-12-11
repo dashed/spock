@@ -743,7 +743,7 @@ pub(super) fn pattern_bound_names<'a>(p: &'a ast::Pattern, out: &mut std::collec
                 match sub {
                     Some(sub) => pattern_bound_names(sub, out),
                     None => {
-                        out.insert(ident.text.as_str());
+                        out.insert(ident.text.strip_prefix('#').unwrap_or(ident.text.as_str()));
                     }
                 }
             }

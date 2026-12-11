@@ -215,6 +215,13 @@ pub struct Field {
     pub span: Span,
 }
 
+impl Field {
+    /// Returns `true` if this is a `#field` ghost field.
+    pub fn is_ghost(&self) -> bool {
+        self.name.starts_with('#')
+    }
+}
+
 /// A constructor of a variant. Its payload is its fields, in order. A positional payload
 /// (`Some(T)`) has fields named `0`, `1`, and so on; a constructor without a payload has none.
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Eq)]
