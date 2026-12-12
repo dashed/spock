@@ -1,5 +1,5 @@
 //! Counterexamples found under partial-order reduction (POR): each step is named by the action
-//! that took it.
+//! that took it, and the trace is a shortest one, as exact BFS gives.
 
 mod common;
 
@@ -52,6 +52,33 @@ fn each_step_is_named_by_the_action_that_took_it() {
             let raised_a = pair[0].fields[0] != pair[1].fields[0];
             let took = if raised_a { "State::inc_a" } else { "State::inc_b" };
             assert_eq!(name, took, "{backend:?}: step {} of {names:?}", i + 1);
+        }
+    }
+}
+
+#[test]
+fn the_counterexample_is_exact_bfs_s() {
+    let program = load(TWO_COUNTERS, "m");
+    let exact = Options { workers: 1, ..Options::exact() };
+    for backend in [Backend::MachineCode, Backend::Vm] {
+        let want = check_on(&program, &exact, backend);
+        assert_eq!(actions(&program, trace(&want)), ["State::inc_a", "State::inc_a"]);
+        let reduce = || Options { workers: 1, ..Options::default() };
+        for (label, options) in [("por", por()), ("reduce", reduce())] {
+            let got = check_on(&program, &options, backend);
+            let (got_trace, want_trace) = (trace(&got), trace(&want));
+            assert_eq!(
+                actions(&program, got_trace),
+                actions(&program, want_trace),
+                "{label}, {backend:?}"
+            );
+            let fields = |t: &[State]| t.iter().map(|s| s.fields.clone()).collect::<Vec<_>>();
+            assert_eq!(fields(got_trace), fields(want_trace), "{label}, {backend:?}");
+            assert_eq!(
+                (got.distinct, got.depth),
+                (want.distinct, want.depth),
+                "{label}, {backend:?}"
+            );
         }
     }
 }

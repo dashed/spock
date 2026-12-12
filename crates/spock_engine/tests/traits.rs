@@ -410,12 +410,9 @@ model m { init = State::init; next = State::next; invariants = [State::ok]; dead
     assert!(matches!(base_dead.outcome, Outcome::Deadlock { .. }));
     assert!(matches!(por_dead.outcome, Outcome::Deadlock { .. }));
     assert!(matches!(red_dead.outcome, Outcome::Deadlock { .. }));
-    assert!(
-        por_dead.distinct < base_dead.distinct,
-        "POR must reduce deadlock search states ({} < {})",
-        por_dead.distinct,
-        base_dead.distinct
-    );
+    // A violation found under POR is searched again without it, so its report is exact BFS's.
+    assert_eq!(por_dead.distinct, base_dead.distinct);
+    assert_eq!(por_dead.outcome.trace().len(), base_dead.outcome.trace().len());
 
     // 3. Disjoint linear trait pipelines (zero dead fields): POR collapses O(STAGES^2) -> O(STAGES),
     //    and still catches an invariant violation (`rounds <= 1`) with genuine nested traces.

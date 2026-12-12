@@ -28,6 +28,8 @@ pub struct Options {
     /// genuine concrete counterexamples on violation.
     pub coi: bool,
     /// Safety + deadlock BFS Ample-Set Partial-Order Reduction (C0/C1/C2/C3-BFS proviso).
+    /// A violation it finds is searched again without it, so the trace is a shortest one and the
+    /// report is exact BFS's.
     pub por: bool,
 }
 

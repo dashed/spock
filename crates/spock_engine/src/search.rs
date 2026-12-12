@@ -410,6 +410,13 @@ fn checked(
     let coi = if options.coi && !cover { spock_ir::coi::project_dead_fields(active) } else { None };
     let search_prog = coi.as_ref().map_or(active, |c| &c.program);
     let (mut report, mut coverage) = checked_inner(search_prog, options, backend, cover);
+    // Delaying an independent action can lengthen a path, so a counterexample found under
+    // partial-order reduction may not be the shortest. Search again without it: BFS stops at
+    // the first violation, with exact BFS's trace and counts.
+    if options.por && !report.outcome.trace().is_empty() {
+        let exact = Options { por: false, ..*options };
+        (report, coverage) = checked_inner(search_prog, &exact, backend, cover);
+    }
     if let Some(c) = &coi {
         replay_coi_trace(active, &c.live_fields, &mut report, backend);
     }
