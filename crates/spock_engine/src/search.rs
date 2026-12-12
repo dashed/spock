@@ -2044,6 +2044,23 @@ impl Search<'_, '_> {
         State { action: Some(ActionId(site.action)), args: args.collect(), fields }
     }
 
+    /// The step from `parent` to `child`, its `k`th successor found, whose fields are `fields`.
+    /// Under partial-order reduction `k` counts only the ample set's successors, not `next`'s,
+    /// so there the step is the first successor of `parent` that is `child`.
+    fn step_found(
+        &mut self,
+        parent: StateId,
+        k: u64,
+        child: Vec<Word>,
+        fields: Vec<Value>,
+    ) -> State {
+        if self.shared.compiled.por_candidates.is_empty() {
+            self.step_of(parent, k, fields)
+        } else {
+            self.step_where(parent, |_, succ| succ == child.as_slice(), fields)
+        }
+    }
+
     /// The state found at `pos` in the frontier `level`, whose fields are `fields`, as a
     /// trace step.
     fn step_at(&mut self, frontier: &[StateId], pos: u64, fields: Vec<Value>) -> State {
@@ -2061,8 +2078,9 @@ impl Search<'_, '_> {
             // SAFETY: every id here came from this set.
             let words = &as_words(unsafe { self.shared.seen.get(id) })[..self.shared.compiled.vars];
             let fields = self.fields(words);
-            trace.push(self.step_at(&frontier, mark, fields));
-            id = frontier[(mark >> SUCC_BITS) as usize];
+            let parent = frontier[(mark >> SUCC_BITS) as usize];
+            trace.push(self.step_found(parent, mark & SUCC_MASK, words.to_vec(), fields));
+            id = parent;
             level -= 1;
         }
         trace.push(self.values(id));
@@ -2105,7 +2123,8 @@ impl Search<'_, '_> {
             // SAFETY: the id came from this set.
             let words = &as_words(unsafe { seen.get(id) })[..self.shared.compiled.vars];
             let fields = self.fields(words);
-            trace.push(self.step_at(&level.frontier, mark, fields));
+            let parent = parent_of(mark);
+            trace.push(self.step_found(parent, mark & SUCC_MASK, words.to_vec(), fields));
             let outcome = match result {
                 Ok(violation) => violation.outcome(trace),
                 Err(err) => Outcome::Error { message: err.message.clone(), span: err.span, trace },
